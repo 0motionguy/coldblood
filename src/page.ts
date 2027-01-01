@@ -3,7 +3,7 @@
 import { LARGE_WORK, LEFT, OPEN, opened, pageTold, TooMuchWork, WORK } from "./engine.ts";
 import { footLines } from "./foot.ts";
 import { contentOf, factsOf } from "./judge.ts";
-import { shownText, titleOf } from "./look.ts";
+import { shown } from "./look.ts";
 
 export type Link = { url: string; text: string };
 export type Page = {
@@ -85,8 +85,8 @@ function open(html: string | Uint8Array): string {
   }
 }
 const words = (html: string | Uint8Array, url: string): Page => {
-  const text = open(html);
-  return { url, title: titleOf(text), markdown: shownText(text), links: [], meta: {}, data: [], kind: "words" };
+  const { title, text } = shown(open(html));
+  return { url, title, markdown: text, links: [], meta: {}, data: [], kind: "words" };
 };
 
 function finished(
@@ -111,7 +111,7 @@ function finished(
   if (left & LEFT.CANONICAL) page.meta.canonical = absolute(page.meta.canonical, from) ?? page.meta.canonical;
   if (left & LEFT.FEW) {
     // nothing but menu, head and foot, and that does not say much either: then what a person would see, unless the page hides it
-    const seen = shownText(open(html));
+    const seen = shown(open(html)).text;
     if (seen.length - hidden >= 50 && hidden < seen.length / 2)
       return { page: { ...page, markdown: seen, kind: "whole" }, letters: -1, size };
   }

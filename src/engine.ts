@@ -17,6 +17,8 @@ type PageEngine = Common & {
   page_open(buffer: number, bufferBytes: number, pageBytes: number, asked: number): number;
   page_utf8(buffer: number, bufferBytes: number, from: number, letters: number): number;
   page_select(buffer: number, bufferBytes: number, pageBytes: number, question: number, questionBytes: number): number;
+  page_look(buffer: number, bufferBytes: number, pageBytes: number, letters: number): number;
+  page_shown(buffer: number, bufferBytes: number, pageBytes: number): number;
 };
 type PlacesEngine = Common & {
   places_tell(buffer: number, bufferBytes: number, bytes: number, name: number, nameBytes: number): number;
@@ -214,6 +216,12 @@ export const pageTold = <P>(
 export const OPEN = { MAILS: 1, ALL: 7 } as const;
 export const opened = (html: string, what: number): string =>
   page((e, at, room, bytes) => e.page_open(at, room, bytes, what), html, "", WORK, text) || html;
+/** A look at the raw page, beside reading it: 1, the site turned a reader away; 2, its scripts have to run before there is anything to read (engine/page/extract/look.blood). */
+export const pageLook = (html: string | Uint8Array, letters: number): number =>
+  page<number>((e, at, room, bytes) => e.page_look(at, room, bytes, letters), html, "", LARGE_WORK);
+/** Its title, and roughly what a person sees of it. */
+export const pageShown = (html: string): string[] =>
+  page((e, at, room, bytes) => e.page_shown(at, room, bytes), html, "", LARGE_WORK, text).split("\0");
 export function pageSelect(html: string, question: unknown): Record<string, unknown> {
   const answers = page(SELECT, html, JSON.stringify(question)) as Record<string, unknown> | null;
   if (!answers) throw new TooMuchWork("this page is too large or too deeply nested to answer all of it");
