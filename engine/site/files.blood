@@ -107,59 +107,124 @@ priv fn trimmed(d: [u8], from: u64, to: u64) -> Span {
     Span { from: a, to: b }
 }
 
-/// {"index":false,"urls":["https://...",...]}: the first address in each <url>, or in an index of sitemaps in each <sitemap>. "null" when it is neither.
+/// Only direct children of the root are entries. A nested image or video can have its own location.
 pub fn sitemap(d: [u8]) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(if d.len() < 1_000_000 { d.len() + 64 } else { 1_000_000 })
-    let index = has_tag(d, "sitemapindex")
-    if !index && !has_tag(d, "urlset") {
-        out.push_str("null")
-        return out
-    }
-    out.push_str(if index { "{\"index\":true,\"urls\":[" } else { "{\"index\":false,\"urls\":[" })
+    let out = std.bytes.Bytes.new()
+    let plain = std.bytes.Bytes.new()
+    let index = false
+    let prefix = Span {}
+    let depth: u64 = 0
     let n: u64 = 0
     let wants = false
     let at: u64 = 0
     while n < MOST_ADDRESSES {
-        at = std.bytes.find_byte(d, at, d.len(), '<')
-        if at == d.len() { break }
-        at += 1
-        if here(b"url>", d, at, true) || here(b"sitemap>", d, at, true) { wants = true; continue }
-        if !wants || !here(b"loc>", d, at, true) { continue }
-        let from = past_blanks(d, at + 4)
-        if here(b"<![cdata[", d, from, true) { from = past_blanks(d, from + 9) }
-        let to = from
-        while to < d.len() && d[to] != '<' && d[to] != ']' && blank_at(d, to) == 0 { to += 1 }
-        if to == from { continue }
+        let open = std.bytes.find_byte(d, at, d.len(), '<')
+        if open + 1 >= d.len() { break }
+        if here(b"!--", d, open + 1, false) {
+            at = std.bytes.find(d, open + 4, d.len(), b"-->")
+            if at == d.len() { break }
+            at += 3
+            continue
+        }
+        if here(b"![cdata[", d, open + 1, true) {
+            at = std.bytes.find(d, open + 9, d.len(), b"]]>")
+            if at == d.len() { break }
+            at += 3
+            continue
+        }
+        at = tag_end(d, open)
+        if d[open + 1] == '?' || d[open + 1] == '!' { continue }
+        if d[open + 1] == '/' {
+            if depth <= 1 { break }
+            depth -= 1
+            continue
+        }
+        let empty = d[at - 2] == '/'
+        if !empty { depth += 1 }
+        if depth > 3 { continue }
+        let tag = tag_name(d, open)
+        if tag.to >= d.len() || !(d[tag.to] == '>' || d[tag.to] == '/' || blank_at(d, tag.to) > 0) { continue }
+        if out.is_empty() {
+            let colon = std.bytes.find_byte(d, tag.from, tag.to, ':')
+            if colon < tag.to { prefix = Span { from: tag.from, to: colon + 1 } }
+            let root = d[tag.from + prefix.to - prefix.from..tag.to]
+            index = same(root, "sitemapindex")
+            if !index && !same(root, "urlset") { break }
+            out = std.bytes.Bytes.with_capacity(std.num.min(d.len() + 64, 1_000_000))
+            out.push_str(if index { "{\"index\":true,\"urls\":[" } else { "{\"index\":false,\"urls\":[" })
+            if empty { break }
+            continue
+        }
+        if empty { continue }
+        let name = tag.from + (prefix.to - prefix.from)
+        let ours = name <= tag.to && d[tag.from..name] == d[prefix.from..prefix.to]
+        if depth == 2 {
+            wants = ours && same(d[name..tag.to], if index { "sitemap" } else { "url" })
+            continue
+        }
+        if depth != 3 || !wants || !ours || !same(d[name..tag.to], "loc") { continue }
+        let from = past_blanks(d, at)
+        let literal = here(b"<![cdata[", d, from, true)
+        if literal { from += 9 }
+        let to = if literal { std.bytes.find(d, from, d.len(), b"]]>") } else { std.bytes.find_byte(d, from, d.len(), '<') }
+        if to == d.len() { break }
+        at = if literal { past_blanks(d, to + 3) } else { to }
+        if !here(b"</", d, at, false) { continue }
+        let value = trimmed(d, from, to)
+        if value.from == value.to { continue }
         if n > 0 { out.push_byte(',') }
-        address(mut out, d[from..to])
+        address(mut out, d[value.from..value.to], literal, mut plain)
         n += 1
         wants = false
-        at = to
     }
-    out.push_str("]}")
+    if out.is_empty() { out.push_str("null") } else { out.push_str("]}") }
     out
 }
 
-/// XML writes & as &amp;
-priv fn address(mut out: std.bytes.Bytes, d: [u8]) {
-    let plain = std.bytes.Bytes.with_capacity(d.len())
-    let at: u64 = 0
-    while at < d.len() {
-        plain.push_byte(d[at])
-        at += if here(b"&amp;", d, at, false) { 5 } else { 1 }
+/// Most addresses can go straight to JSON. Decode XML references once, outside CDATA only.
+priv fn address(mut out: std.bytes.Bytes, d: [u8], literal: bool, mut plain: std.bytes.Bytes) {
+    let amp = if literal { d.len() } else { std.bytes.find_byte(d, 0, d.len(), '&') }
+    if amp == d.len() { std.json.push_str_bytes(mut out, d); return }
+    plain.clear()
+    let from: u64 = 0
+    while amp < d.len() {
+        plain.push_bytes(d[from..amp])
+        from = amp + 1
+        if here(b"amp;", d, from, false) { plain.push_byte('&'); from += 4 }
+        else if here(b"apos;", d, from, false) { plain.push_byte('\''); from += 5 }
+        else if here(b"quot;", d, from, false) { plain.push_byte('"'); from += 5 }
+        else if here(b"lt;", d, from, false) { plain.push_byte('<'); from += 3 }
+        else if here(b"gt;", d, from, false) { plain.push_byte('>'); from += 3 }
+        else if character_ref(d, from) is .Some(pair) {
+            let (code, end) = pair
+            let buf: [u8; 4] = [0; 4]
+            let used = std.bytes.encode_utf8_at(mut buf, 0, code) ?? 0
+            plain.push_bytes(buf[..used])
+            from = end
+        }
+        else { plain.push_byte('&') }
+        amp = std.bytes.find_byte(d, from, d.len(), '&')
     }
+    plain.push_bytes(d[from..])
     std.json.push_str_bytes(mut out, plain.view_range(0, plain.len()))
 }
 
-/// Whether a tag begins with this name anywhere.
-priv fn has_tag(d: [u8], name: str) -> bool {
-    let at: u64 = 0
-    loop {
-        at = std.bytes.find_byte(d, at, d.len(), '<')
-        if at == d.len() { return false }
-        at += 1
-        if here(name, d, at, true) { return true }
+priv fn character_ref(d: [u8], from: u64) -> Option<(u32, u64)> {
+    if from >= d.len() || d[from] != '#' { return .None }
+    let i = from + 1
+    let radix: u32 = 10
+    if i < d.len() && d[i] == 'x' { radix = 16; i += 1 }
+    let code: u32 = 0
+    while i < d.len() && d[i] != ';' {
+        let c = d[i]
+        if digit(c) { code = code * radix + (c - '0').to_u32() }
+        else if radix == 16 && (c | 32) >= 'a' && (c | 32) <= 'f' { code = code * radix + ((c | 32) - 'a').to_u32() + 10 }
+        else { return .None }
+        if code > 0x10FFFF { return .None }
+        i += 1
     }
+    if i == d.len() || code < 32 || (code >= 0xD800 && code <= 0xDFFF) { return .None }
+    .Some((code, i + 1))
 }
 
 test "robots.txt: names above one set of rules, remarks, every end of a line" {

@@ -14,7 +14,7 @@ pub fn office_read(data: [u8], kind: u32, mut out: [u8]) -> u32 {
     try {
         if kind == 3 { read_epub(data, mut all)? } else {
             let options = OfficeOptions { max_pages: 5000 }
-            write_document(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? }, mut all)
+            return write_document(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? }, mut out)
         }
     } catch {
         OfficeError.Unreadable(why) | OfficeError.TooLarge(why) => {
@@ -27,24 +27,35 @@ pub fn office_read(data: [u8], kind: u32, mut out: [u8]) -> u32 {
     all.len().to_u32()
 }
 
-priv fn write_document(move document: OfficeDocument, mut all: std.bytes.Bytes) {
-    all.push_byte('+')
-    let first = true
+priv fn write_document(move document: OfficeDocument, mut out: [u8]) -> u32 {
+    let head = std.bytes.Bytes.new()
+    head.push_byte('+')
     if document.unsaved > 0 { document.notes.push("${document.unsaved} formulas have no saved result and are shown as they are") }
     if document.total_pages > document.pages.len() { document.notes.push("${document.pages.len()} of ${document.total_pages} sheets or slides are read") }
     for n in document.notes {
-        if !first { all.push_byte('\n') }
-        first = false
-        all.push_str(n)
+        if head.len() > 1 { head.push_byte('\n') }
+        // This switch belongs to bloodparse's CLI.
+        head.push_str(n.strip_suffix(" (--include-hidden shows them)") ?? n)
     }
-    all.push_byte(0)
-    first = true
+    head.push_byte(0)
+    // Count before writing. The caller may need a larger buffer, and the sheets already hold all the text.
+    let size = head.len()
     for p in document.pages {
-        if p.content.trim().is_empty() { continue }
-        if !first { all.push_byte('\n') }
-        first = false
-        all.push_str(p.content)
+        if p.content.trim_start_view().is_empty() { continue }
+        if size > head.len() { size += 1 }
+        size += p.content.len()
     }
+    if size > out.len() { return size.to_u32() }
+    let at = out.copy_bytes(head)
+    for p in document.pages {
+        if p.content.trim_start_view().is_empty() { continue }
+        if at > head.len() {
+            out[at] = '\n'
+            at += 1
+        }
+        at += std.slice.copy_bytes(mut out[at..], p.content)
+    }
+    at.to_u32()
 }
 
 /// The most that the chapters of a book may have together.
@@ -78,17 +89,30 @@ priv fn read_epub(d: [u8], mut all: std.bytes.Bytes) fails { OfficeError } {
         }
     }
     all.push_byte('+')
-    for b in title.view_of() { if b != 0 { all.push_byte(b) } }
+    push_book_text(mut all, title)
     let some = false
     for id in line {
         let .Some(href) = places.get_cloned(id) else { continue }
-        let .Some(p) = z.find(part_path(folder, without_percent(href))) else { continue }
-        if all.len() + p.size > MOST_BOOK { fail .TooLarge("the book has more than ${MOST_BOOK >> 20} MB of text") }
+        let name = part_path(folder, without_percent(href))
+        let .Some(p) = z.find(name) else { continue }
+        if all.len() + 1 + p.size > MOST_BOOK { fail .TooLarge("the book has more than ${MOST_BOOK >> 20} MB of text") }
+        let .Some(chapter) = z.read_xml(d, name)? else { continue }
+        if all.len() + 1 + chapter.len() > MOST_BOOK { fail .TooLarge("the book has more than ${MOST_BOOK >> 20} MB of text") }
         all.push_byte(0)
-        for b in z.read(d, p)? { if b != 0 { all.push_byte(b) } }
+        push_book_text(mut all, chapter)
         some = true
     }
     if !some { fail .Unreadable("no chapter of the book can be read") }
+}
+
+/// A zero separates chapters. Strip any in the text only after converting UTF-16 to UTF-8.
+priv fn push_book_text(mut all: std.bytes.Bytes, text: [u8]) {
+    let from: u64 = 0
+    while from < text.len() {
+        let to = find_byte(text, from, 0)
+        all.push_bytes(text[from..to])
+        from = to + 1
+    }
 }
 
 /// "Kapitel%201.xhtml" lies in the file as "Kapitel 1.xhtml".

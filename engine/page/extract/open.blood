@@ -11,19 +11,34 @@ pub const PAIRS: u32 = 8
 
 /// The page with those of the repairs that were asked for; `.None` when it stays as it is.
 pub fn opened(page: [u8], asked: u32) -> Option<std.bytes.Bytes> {
+    let p = prepared(page, asked, false)
+    if p.changed { .Some(p.text) } else { .None }
+}
+
+/// Borrow the input until a repair produces its replacement, which can itself be empty.
+priv struct Prepared { text: std.bytes.Bytes, changed: bool = false, size: u64 = 0 }
+
+priv fn page_bytes(p: Prepared, page: [u8]) -> [u8] from { p, page } {
+    if p.changed { p.text.view_range(0, p.text.len()) } else { page }
+}
+
+/// The judge counts UTF-16 units after the visible repairs but before expanding XHTML tags.
+priv fn prepared(page: [u8], asked: u32, sized: bool) -> Prepared {
     let need = needs(page) & asked
-    if asked & PAIRS != 0 && is_xhtml(page) { need |= PAIRS }
-    if need == 0 { return .None }
-    let text = std.bytes.Bytes.with_capacity(page.len() + 1024)
-    text.push_bytes(page)
+    let p = Prepared { text: std.bytes.Bytes.new() }
     if need & OPEN_MAILS != 0 {
-        text = open_tags(text.view_range(0, text.len()))
-        text = open_links(text.view_range(0, text.len()))
+        let tags = open_tags(page)
+        p.text = open_links(tags.view_range(0, tags.len()))
+        p.changed = true
     }
-    if need & NO_SEAL != 0 { text = without_seal(text.view_range(0, text.len())) }
-    if need & SAID != 0 { text = as_said(text.view_range(0, text.len())) }
-    if need & PAIRS != 0 { text = closed_pairs(text.view_range(0, text.len())) }
-    .Some(text)
+    if need & NO_SEAL != 0 { p.text = without_seal(page_bytes(p, page)); p.changed = true }
+    if need & SAID != 0 { p.text = as_said(page_bytes(p, page)); p.changed = true }
+    if sized {
+        p.size = units(page_bytes(p, page))
+        if has_at(page, 0, b"\xEF\xBB\xBF") { p.size -= 1 }
+    }
+    if asked & PAIRS != 0 && is_xhtml(page) { p.text = closed_pairs(page_bytes(p, page)); p.changed = true }
+    p
 }
 
 // --- one look ---

@@ -2,17 +2,22 @@
 namespace extract
 
 /// The text of an element, blanks collapsed, cut after `most` bytes: thousands of links around half a page each stay cheap. It is left in `into`.
-priv fn gather_text(doc: dom.Document, top: base.NodeId, most: u64, mut into: Plain) {
+priv fn gather_text(doc: dom.Document, top: base.NodeId, most: u64, mut into: Plain, link: bool = false) {
     into.bytes.clear()
     into.gap = false
     // Bytes of all the texts so far, before their blanks are collapsed.
     let size: u64 = 0
     let steps: u64 = 0
+    let alt: view str = ""
     let at = doc.next_in(top, top)
     while at.is_some() && size < most * 2 && steps < 2000 {
         steps += 1
         let x: view dom.Node = doc.nodes[at.ix]
         if x.kind is .Element && (x.name == base.atom.SCRIPT || x.name == base.atom.STYLE || x.name == base.atom.SVG) { at = doc.next_skipping(at, top); continue }
+        if link && x.kind is .Element {
+            if x.name == base.atom.BR { into.gap = true }
+            if x.name == base.atom.IMG && into.bytes.is_empty() && alt.is_empty() { alt = attr_or(doc, at, base.atom.ALT).trim_view() }
+        }
         if x.kind is .Text | .CData {
             let to = doc.say(x.text).floor_char_boundary(most * 2)
             let t: [u8] = doc.say(x.text)
@@ -20,6 +25,15 @@ priv fn gather_text(doc: dom.Document, top: base.NodeId, most: u64, mut into: Pl
             size += to
         }
         at = doc.next_in(at, top)
+    }
+    if link && into.bytes.is_empty() {
+        // A picture or an icon can be all the visitor sees. Prefer a name for the whole link.
+        for i in 0..3u64 {
+            let label: view str = if i == 1 { alt } else { attr_or(doc, top, if i == 0 { base.atom.ARIA_LABEL } else { base.atom.TITLE }).trim_view() }
+            if label.is_empty() || spells_address(label) || names_glyph(doc, top, label) { continue }
+            plain_run(mut into, label[..label.floor_char_boundary(most * 2)])
+            break
+        }
     }
     let end = into.bytes.len()
     if end > most {
