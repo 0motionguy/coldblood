@@ -1,0 +1,36 @@
+name: race of the crawlers
+# The crawl race, run in the open: one website in a box, each crawler alone in a box beside it, no way to the internet for any of them.
+# Press "Run workflow", or push to the branch `race-crawl`. The table stands in the summary of the run, and race-crawl.json with every page and every time hangs at its foot.
+on:
+  workflow_dispatch:
+    inputs: { rounds: { description: "How many rounds", default: "3" } }
+  push: { branches: [race-crawl] }
+permissions: { contents: read }
+concurrency: { group: race-crawl, cancel-in-progress: true }
+
+jobs:
+  crawlers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - name: Coldblood
+        run: npm ci --ignore-scripts && npm run build
+      - name: The others
+        shell: bash # (with pipefail)
+        run: docker build --progress=plain -t race bench/race-crawl 2>&1 | grep -vE "^#[0-9]+ [0-9.]+ *$" | tail -n 120
+      - name: The website
+        run: |
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs && ls docs
+      - name: The race
+        run: bash bench/race-crawl/race.sh docs/* "${{ inputs.rounds || '3' }}" rows.jsonl
+      - name: The count
+        if: always()
+        run: node bench/race-crawl/count.mjs rows.jsonl docs/* race-crawl.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: race-crawl, path: "race-crawl.json\nrows.jsonl", retention-days: 90 }
