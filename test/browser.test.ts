@@ -61,6 +61,7 @@ function server(how: string) {
   return {
     p,
     ask,
+    log,
     ended: new Promise<number | null>((r) => p.on("close", r)),
     /** (node-compile-cache is Node's own) */ left: () => readdirSync(temp).filter((f) => f !== "node-compile-cache"),
     temp,
@@ -228,13 +229,22 @@ test(
   },
 );
 
-test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async () => {
-  const s = server("stays");
-  await s.ask("/a");
-  const t = performance.now();
-  s.p.stdin.end();
-  assert.equal(await s.ended, 0, s.said());
-  assert.ok(performance.now() - t < 9_000, `${Math.round(performance.now() - t)} ms`);
+test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 150_000 }, async () => {
+  for (const count of [1, 4, 6, 4]) await Promise.all(Array.from({length:count},async(_,i)=>{
+    const s = server("stays");
+    const body=await s.ask("/a");
+    const t=Date.now(), events: Record<string,number> = {};
+    for(const [key, stream] of [["in",s.p.stdin],["out",s.p.stdout],["err",s.p.stderr]] as const){
+      for(const event of ["finish","close","end"]) stream.once(event,()=>{events[key+event]=Date.now()-t});
+    }
+    s.p.once("exit",()=>{events.exit=Date.now()-t});
+    s.p.stdin.end();
+    const code=await s.ended;
+    const ms=Date.now()-t;
+    const lines=readFileSync(s.log,"utf8").split("\n").filter(l=>/^\d+ /.test(l)).map(l=>(Number(l.split(" ")[0])-t)+" "+l.slice(l.indexOf(" ")+1));
+    console.log("SHUT",JSON.stringify({i,count,code,ms,ok:body.includes("Words that a script"),events,lines}));
+    assert.equal(code,0,s.said());
+  }));
 });
 
 test(

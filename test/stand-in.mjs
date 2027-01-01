@@ -26,7 +26,18 @@ if (process.argv[2] !== "as-browser") {
       [fileURLToPath(import.meta.url), "as-browser", ...args.filter((a) => a.startsWith("--user-data-dir="))],
       options,
     );
-    if (how === "stays") child.kill = () => true;
+    if (how === "stays") {
+      const note=k=>appendFileSync(log,Date.now()+" "+k+" "+process.getActiveResourcesInfo().join(",")+"\n");
+      child.kill=()=>{note("kill");return true};
+      const unref=child.unref.bind(child);
+      child.unref=()=>{note("unref");unref();setImmediate(()=>note("disposed")).unref()};
+      child.once("exit",()=>note("browser-exit"));
+      process.once("beforeExit",()=>note("beforeExit"));
+      process.once("exit",()=>note("exit"));
+      process.stdin.once("end",()=>note("read-end"));
+      process.stdin.once("close",()=>note("read-close"));
+      setInterval(()=>note("still"),2000).unref();
+    }
     return child;
   };
   syncBuiltinESMExports();
