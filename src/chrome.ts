@@ -9,7 +9,7 @@ import type { Readable, Writable } from "node:stream";
 import "./engines.ts";
 import { openGate } from "./gate.ts";
 import { isCheck } from "./look.ts";
-import { mustBePublic, Problem } from "./net.ts";
+import { mustBePublic, Problem, waitOf } from "./net.ts";
 import { shapeOfText } from "./shape.ts";
 
 /** They count visitors and bring no words: a page that still talks to them stands. */
@@ -248,7 +248,7 @@ export async function render(
       page: Tab,
     ) => Promise<void>;
   } = {},
-): Promise<{ url: string; status: number; html: string }> {
+): Promise<{ url: string; status: number; html: string; waitMs?: number }> {
   const timeout = o.timeoutMs ?? 20_000,
     deadline = performance.now() + timeout;
   const check = () => {
@@ -277,10 +277,8 @@ export async function render(
   }
   // everything it asks for goes through a gate that knows no address inside a private network; without "<-loopback>" it would go to this computer by itself
   check();
-  const { browserContextId } = await b.send(
-    "Target.createBrowserContext",
-    o.private ? {} : { proxyServer: (await (gate ??= openGate())).at, proxyBypassList: "<-loopback>" },
-  );
+  const local = o.private ? undefined : await (gate ??= openGate()),
+    { browserContextId } = await b.send("Target.createBrowserContext", local ? { proxyServer: local.at, proxyBypassList: "<-loopback>" } : {});
   let attached: string | undefined,
     wake: (() => void) | undefined,
     closing: Promise<unknown> | undefined;
@@ -299,6 +297,8 @@ export async function render(
       tab: Tab = { ask, frame: targetId, flying: new Map() };
     attached = sessionId;
     let status = 0,
+      waitMs: number | undefined,
+      fromGate = false,
       ready = false,
       loaded = 0,
       changes = 0,
@@ -336,8 +336,19 @@ export async function render(
       ) {
         if (pending.delete(p.requestId)) changes++;
       }
-      if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
-      else if (method === "Page.loadEventFired") {
+      if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) {
+        status = p.response.status;
+        const headers = p.response.headers ?? {};
+        waitMs = undefined;
+        fromGate = false;
+        if (status >= 400) {
+          for (const name in headers) {
+            const key = name.toLowerCase();
+            if (key === "retry-after") waitMs = waitOf({ [key]: headers[name] });
+            if (key === "x-coldblood-gate" && local && headers[name] === local.mark) fromGate = true;
+          }
+        }
+      } else if (method === "Page.loadEventFired") {
         loaded = performance.now();
         wake?.();
       } else if (method === "Page.frameNavigated" && p.frame.id === targetId && p.type !== "BackForwardCacheRestore") {
@@ -398,6 +409,7 @@ export async function render(
       const expression = "[document.body?document.body.innerText.length:0,document.scripts.length]";
       for (let before = -1, last = -1, calm = 0; performance.now() < until; ) {
         check();
+        if (fromGate) return;
         if (!loaded) {
           await within(new Promise<void>((done) => (wake = done)), Math.min(until, performance.now() + 250));
           wake = undefined;
@@ -432,7 +444,7 @@ export async function render(
           most,
         )
       )?.result?.value ?? ["", ""]) as [string, string];
-      if (!isCheck(title, text)) break;
+      if (fromGate || !isCheck(title, text)) break;
       await new Promise((r) => setTimeout(r, 500));
       await settled(most);
     }
@@ -447,7 +459,12 @@ export async function render(
       performance.now() + 5000,
     );
     const [url, html] = (seen?.result?.value ?? [u.href, ""]) as [string, string];
-    const firstStatus = status || 200;
+    const firstStatus = status || 200,
+      firstWait = waitMs;
+    if (fromGate) {
+      if (status === 403) throw new Problem("private", "the local browser gate stopped a private address");
+      throw new Problem("connection", "the local browser gate could not reach the address");
+    }
     if (!html) throw new Problem("time", `${u.hostname} did not finish in the browser in time`);
     if (!o.private && url !== u.href && /^https?:/.test(url)) await mustBePublic(new URL(url));
     if (answers.length) await within(Promise.all(answers), performance.now() + 2_000);
@@ -486,7 +503,7 @@ export async function render(
       o.opened.again = { firstMs, largestMs, loadedMs, requests: again, bytes: more };
     }
     check();
-    return { url, status: firstStatus, html: `<!doctype html>${html}` };
+    return { url, status: firstStatus, waitMs: firstWait, html: `<!doctype html>${html}` };
   } catch (e) {
     check();
     throw e;

@@ -1,6 +1,7 @@
 // The browser's only way out: a proxy on this computer. All that a page asks for goes through it: the page itself, its parts, and wherever it sends the browser on. Each name is looked up and
 // checked here as for a plain request (net.ts), and the line goes to the very address that was checked, never to one inside a private network. What a website answers is handed on as it comes,
 // byte for byte: to judge it is the browser's work.
+import { randomUUID } from "node:crypto";
 import { connect, createServer, isIP, type AddressInfo, type LookupFunction, type Socket } from "node:net";
 import { Problem } from "./address.ts";
 import { mustBePublic, publicLookup } from "./net.ts";
@@ -31,13 +32,14 @@ function asked(head: string): { u: URL; port: number; first?: string } | undefin
 }
 
 /** Opens it; tells where it listens. It keeps no program from ending. */
-export function openGate({ check, look }: Ways = { check: mustBePublic, look: publicLookup }): Promise<{ at: string; close(): void }> {
-  const open = new Set<Socket>();
+export function openGate({ check, look }: Ways = { check: mustBePublic, look: publicLookup }): Promise<{ at: string; mark: string; close(): void }> {
+  const open = new Set<Socket>(),
+    mark = randomUUID();
   const server = createServer((from) => {
     open.add(from);
     from.on("error", () => from.destroy()).on("close", () => open.delete(from));
     from.setTimeout(HEAD_MS, () => from.destroy());
-    const no = (status: string) => void from.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`),
+    const no = (status: string) => void from.end(`HTTP/1.1 ${status}\r\nX-Coldblood-Gate: ${mark}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`),
       failed = (e: unknown) => no(e instanceof Problem && e.code === "private" ? "403 Forbidden" : "502 Bad Gateway");
     let said = Buffer.alloc(0);
     from.on("data", function read(data: Buffer) {
@@ -72,6 +74,7 @@ export function openGate({ check, look }: Ways = { check: mustBePublic, look: pu
       server.unref();
       done({
         at: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        mark,
         close() {
           server.close();
           for (const s of open) s.destroy();

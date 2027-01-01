@@ -192,6 +192,10 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
   const hands = crew(),
     maps = new AbortController();
 
+  const pause = (ms = 15_000) => {
+    if (paused < Date.now()) speed.much(); // replies already on the way can ask for the same pause
+    paused = Math.max(paused, Date.now() + Math.min(ms, 60_000));
+  };
   /** `come`: told when the site has answered and is waited for no more. */
   const one = async ({ url, depth }: { url: string; depth: number }, come: () => void) => {
     let page: Result | undefined;
@@ -216,17 +220,18 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
           see: (...a) => (come(), hands.see(...a)),
           heard: speed.heard,
         });
+        if (page.limited) pause(page.limited.waitMs);
       } catch (e) {
         const p = e as Problem;
         if (out.stopped) return; // it was on its way when all of it ended
         if (p.status !== 429 && p.status !== 503) return void out.skipped.push({ url, why: p.message });
         if (again) {
+          out.skipped.push({ url, why: p.message });
           out.stopped = `the site asks for fewer requests (HTTP ${p.status})`;
           maps.abort();
           return;
         }
-        if (paused < Date.now()) speed.much(); // (those that were on their way with it say the same thing)
-        paused = Math.max(paused, Date.now() + Math.min(p.waitMs ?? 15_000, 60_000)); // one pause for all of them, as long as the site wants, and one more try
+        pause(p.waitMs);
       }
     }
     if (!page || o.signal?.aborted || out.count >= max) return;
@@ -274,6 +279,8 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     await one(line[asked++], () => {});
     let mapping = deep > 0 && first.pathname === "/" && out.count > 0 && out.count < max && !out.stopped;
     if (mapping) {
+      if (paused > Date.now()) await sleep(paused - Date.now(), o.signal);
+      if (out.stopped) return out;
       const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
       mapped = sitemap(root, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
         if (signal.aborted) return;
