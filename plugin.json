@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "coldblood",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Web pages, PDFs and whole websites as clean Markdown, what a site is built with and who stands behind it. On your own computer, no key.",
   "author": { "name": "Coldblood", "url": "https://coldblood.dev" },
   "homepage": "https://coldblood.dev",

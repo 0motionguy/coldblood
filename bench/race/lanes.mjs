@@ -45,7 +45,7 @@ writeFileSync(
       second: r.second,
       ...(i ? {} : { plain: [plain.right, plain.seconds, plain.second] }),
     })),
-    ran: of.size,
+    ran: new Set([...of.keys()].map((n) => n.replace(/-sharp$/, ""))).size, // (ours stands in the table twice, with and without --sharp)
     quicker: [...of.values()]
       .filter((r) => r.second > plain.second && !r.name.startsWith("coldblood"))
       .map((r) => SHOWN.find(([id]) => id === r.name)?.[1] ?? r.name),
