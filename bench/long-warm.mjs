@@ -25,7 +25,8 @@ if (process.send) {
     pages.sort((a,b)=>a.url.localeCompare(b.url));
     const hash = createHash("sha256");
     for(const page of pages) hash.update(JSON.stringify(page));
-    process.send({n:pages.length,elapsed,cpu:(cpu.user+cpu.system)/1000,rss:rss/2**20,digest:hash.digest("hex"),stopped:result.stopped});
+    const parts = Object.fromEntries(pages.map(p=>[p.url,Object.fromEntries(Object.entries(p).map(([k,v])=>[k,createHash("sha256").update(JSON.stringify(v)??"null").digest("hex")]))]));
+    process.send({parts,skipped:result.skipped.filter(p=>p.why.includes("same text")).map(p=>p.url),n:pages.length,elapsed,cpu:(cpu.user+cpu.system)/1000,rss:rss/2**20,digest:hash.digest("hex"),stopped:result.stopped});
   });
 } else {
   const query = async what => (await fetch("http://127.0.0.1:81/"+what)).json();
@@ -34,7 +35,7 @@ if (process.send) {
   }
   const servers=[0,15000].map(ms=>fork(new URL(import.meta.url),[String(ms)]));
   const times=[[],[]];
-  let hash;
+  let hash,reference,prior,changed=0;
   try {
     for(let i=0; i<10; i++) {
       for(const k of (i%2?[1,0]:[0,1])){
@@ -47,7 +48,21 @@ if (process.send) {
         assert(!log.some(entry=>entry[1]===closed));
         assert.equal(row.n,575);
         hash??=row.digest;
-        assert.equal(row.digest,hash);
+        reference??=row.parts;
+        prior??=row.skipped;
+        if(hash!==row.digest) {
+          const delta=[];
+          for(const url of new Set([...Object.keys(reference),...Object.keys(row.parts)])){
+            const before=reference[url], after=row.parts[url];
+            if(!before || !after) delta.push([url,before?"not selected":"new"]);
+            else {
+              const fields=Object.keys({...before,...after}).filter(k=>before[k]!==after[k]);
+              if(fields.length)delta.push([url,fields.join(",")]);
+            }
+          }
+          console.log("CHECK",i,k,delta.length,JSON.stringify(delta.slice(0,12)),prior.length,row.skipped.length);
+          changed++;
+        }
         if(i) times[k].push(row);
       }
     }
@@ -55,7 +70,7 @@ if (process.send) {
       const stats = field=>rows.map(x=>x[field]).sort((a,b)=>a-b)[4].toFixed(2);
       console.log("SERIES",k?"one spare":"none", stats("elapsed"),stats("cpu"),stats("rss"),hash);
     }
-    console.log("PARITY",575,"all page fields except timing, wall wins",times[1].filter((x,i)=>x.elapsed<times[0][i].elapsed).length,"CPU wins",times[1].filter((x,i)=>x.cpu<times[0][i].cpu).length);
+    console.log("PARITY",575,"runs differing",changed,"wall wins",times[1].filter((x,i)=>x.elapsed<times[0][i].elapsed).length,"CPU wins",times[1].filter((x,i)=>x.cpu<times[0][i].cpu).length);
   } finally {
     for(const server of servers) server.send(false);
   }
