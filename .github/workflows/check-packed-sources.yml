@@ -15,11 +15,12 @@ jobs:
       - run: |
           npm ci --ignore-scripts
           npm run build
-          mkdir clean
-          npm pack --ignore-scripts --pack-destination clean --json > packed.json
+          mkdir "$RUNNER_TEMP/clean"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/clean" --json > packed.json
           node -e "const p=require('./packed.json')[0]; console.log('Package bytes',p.size); if(!p.files.find(f=>f.path==='docs/sources/README.md')) throw Error('missing docs')"
-          cp bench/check-source-package.mjs clean/
-          cd clean
+          cp bench/check-source-package.mjs "$RUNNER_TEMP/clean/"
+          cd "$RUNNER_TEMP/clean"
+          echo '{"private":true}' > package.json
           npm install --ignore-scripts --offline --no-audit --no-fund ./coldblood-*.tgz
           node check-source-package.mjs
           wc -c node_modules/coldblood/dist/source*.js node_modules/coldblood/dist/data-command.js
