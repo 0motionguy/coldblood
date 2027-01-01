@@ -40,7 +40,7 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
 
-**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
+**A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
 | Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
 |---|---|---:|---:|---:|

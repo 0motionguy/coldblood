@@ -128,6 +128,33 @@ const files = () => {
       .replaceAll("{{run}}", run)
       .replaceAll("{{plain}}", `${lanes[0].plain[0]}, in ${lanes[0].plain[1].toFixed(1)}&nbsp;s`);
   };
+  // two more races to choose from, each out of its own file (bench/race-crawl/page.mjs, bench/stack.mjs)
+  const site = JSON.parse(readFileSync(at("site/sample/race-site.json"), "utf8")),
+    stack = JSON.parse(readFileSync(at("site/sample/race-stack.json"), "utf8")),
+    PROGRAMS = { coldblood: ["Coldblood", "autopsy", "blood"], httpx: ["httpx", "-td", "go"], webanalyze: ["webanalyze", "-crawl 0", "go"], whatweb: ["WhatWeb", "--aggression 1", "ruby"] };
+  const more = (html) => {
+    const lane = ({ name, tool, icon, code }, i, big, small, first) =>
+        `<li${i ? "" : ' class="us"'} data-name="${words(name)}"><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
+      took = (s) => (s < 9.95 ? s.toFixed(1) : String(Math.round(s))),
+      fill = (race, of, rows) => {
+        html = html.replace(new RegExp(`(<ol class="field" data-race="${race}"[^>]*data-of=")\\d+("[^>]*>)`), (_, a, b) => `${a}${of}${b}\n      ${rows.join("\n      ")}\n    `);
+      },
+      by = (id) => site.lanes.find((l) => l.id === id);
+    const [ours, ...others] = site.lanes;
+    if (others.some((l) => l.text && l.seconds <= ours.seconds)) throw new Error("the words on the page do not know that another crawler brings clean text first");
+    if (stack.lanes.some((l, i) => i && l.right >= stack.lanes[0].right)) throw new Error("the words on the page do not know that another program names more");
+    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, took(l.seconds), site.came[i].length, !i)));
+    fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
+    return html
+      .replaceAll("{{finds}}", String(stack.finds.length))
+      .replaceAll("{{stackday}}", stack.at)
+      .replaceAll("{{siteday}}", site.at)
+      .replaceAll("{{siterun}}", site.run)
+      .replaceAll("{{crawlers}}", NUMBER[site.crawlers])
+      .replaceAll("{{spider}}", (ours.seconds - by("spider").seconds).toFixed(1))
+      .replaceAll("{{fire16}}", by("firecrawl-blood").at16.toFixed(1))
+      .replaceAll("{{ours16}}", ours.at16.toFixed(1));
+  };
   // the numbers of the crawl come out of the crawl itself
   const crawl = JSON.parse(readFileSync(at("site/sample/crawl.json"), "utf8")),
     told = {
@@ -137,7 +164,7 @@ const files = () => {
     };
   writeFileSync(
     new URL("index.html", out),
-    drawn(raced(operated(readFileSync(at("site/index.html"), "utf8"))))
+    drawn(more(raced(operated(readFileSync(at("site/index.html"), "utf8")))))
       .replace("<!-- card -->\n", card && `${card}\n`)
       .replace(/(data-crawl="(\w+)">)[^<]*/g, (_, tag, what) => tag + told[what])
       .replace("{{engines}}", NUMBER[ENGINES.length])

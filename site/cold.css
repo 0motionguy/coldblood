@@ -226,6 +226,21 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .field time { font-size: var(--text-small); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .field time.on { color: var(--color-thaw); } /* (still running) */
 .field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
+.field[data-race="site"] i { aspect-ratio: 144 / 4; } /* (576) */
+.field[data-race="stack"] i { aspect-ratio: 88 / 10; } /* (880: four lanes, as much room as the twelve have) */
+/* the three races lie on one another, and so do their words: whichever is chosen, nothing on the screen moves */
+@media (min-width: 60.01rem) {
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .field { grid-area: 1 / 1; align-content: space-between; }
+  .claim { grid-area: 1 / 1; }
+  .after > .how { grid-area: 1 / 2; }
+  #race [data-race][hidden] { visibility: hidden; }
+  #race .field[hidden] { display: grid; }
+  #race :is(.claim, .how)[hidden] { display: block; }
+}
+@media (max-width: 60rem) { #race [data-race][hidden] { display: none; } }
+#races span { white-space: pre; }
+#races { margin-bottom: 0.125rem; } /* (the heads of the columns stand at the end of the same line) */
 .field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; z-index: 1; } /* (the thread passes behind it) */
 .field.home small { opacity: 1; transition-duration: 320ms; }
 .field.home.traced small { opacity: 0; transition-duration: 120ms; } /* (under a hand the cells themselves are looked at) */
@@ -240,14 +255,17 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .claim, .how { text-wrap: pretty; }
 .touch { display: none; }
 @media (pointer: coarse) { .mouse { display: none; } .touch { display: inline; } }
-.after { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-5); }
+.after { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: var(--space-2) var(--space-5); }
 /* the other races: our number, what it is, and the one most people know beside it */
 .races { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: clamp(var(--space-2), 2.4vw, var(--space-4)); padding-top: 0.75rem; box-shadow: inset 0 1px var(--color-line); }
-.races ul { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) minmax(0, 1fr); gap: clamp(var(--space-2), calc(10vw - 7rem), var(--space-4)); } /* (three lines each: the two with two rivals have what they are in one) */
+.races ul { display: flex; flex-wrap: wrap; gap: var(--space-1) clamp(var(--space-3), 5vw, var(--space-5)); }
+.races li a { grid-template-columns: auto auto minmax(0, 1fr); } /* (two lines each: the rivals stand beside each other) */
+.races li span { grid-column: 2 / -1; }
 .races a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; column-gap: 0.75rem; font-size: var(--text-small); line-height: 1.4; }
 .races b { grid-row: 1 / 3; font: 900 2.25rem / 1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .races a span { text-decoration: underline; text-decoration-color: var(--color-line); text-underline-offset: 0.3em; }
-.races small { grid-column: 2; font-size: inherit; color: var(--color-thaw); }
+.races small { font-size: inherit; color: var(--color-thaw); }
+@media (pointer: fine) { #races button { min-height: 2.125rem; } }
 .races .all svg { grid-row: 1 / 3; width: 2.25rem; height: 2.25rem; }
 .races .all b { grid-row: 1; text-transform: uppercase; }
 .races .all span { grid-column: 2; }
@@ -319,7 +337,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
 .drop[hidden] { display: none; }
 
 @media (hover: hover) and (pointer: fine) {
-  .cmd:hover, .tabs button:hover, .bodies button:hover { background: var(--color-ice); color: var(--color-black); }
+  .cmd:hover, .tabs button:not(#races [aria-pressed="true"]):hover, .bodies button:hover { background: var(--color-ice); color: var(--color-black); }
   .cmd:hover :is(i, .said) { color: inherit; }
   .bar nav a:hover, footer a:hover { color: var(--color-ice); text-decoration: underline; text-underline-offset: 0.35em; }
   .races a:hover span { text-decoration-color: currentColor; }
@@ -337,7 +355,6 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
 }
 @keyframes feed { from { scale: 0 1; } }
 @keyframes drink { from { color: var(--color-line); } }
-@media (min-width: 96rem) { .races ul { grid-template-columns: repeat(4, max-content); justify-content: space-between; } }
 @media (min-width: 105rem) { .field li { grid-template-columns: 12rem 11rem minmax(0, 1fr) 4.5rem 4.5rem; } .heads span:last-child { min-width: 4.5rem; } }
 /* on a big screen everything grows together */
 @media (min-width: 121rem) { html { font-size: max(1rem, min(calc(100vw / 120), calc(100svh / 67.5))); } }
@@ -361,8 +378,8 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   :is(.lines, .wired) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
   :is(.split, .split.three, .after) { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .races { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-  .races ul { grid-template-columns: minmax(0, 1fr); }
-  .races li a { grid-template-columns: 5rem minmax(0, 1fr); }
+  .races ul { display: grid; gap: var(--space-3); }
+  .races li a { grid-template-columns: 5rem auto minmax(0, 1fr); }
   :is(#speed .split, .after) { position: relative; isolation: isolate; }
   :is(#speed .split, .after)::before { content: ""; position: absolute; inset: -1.25rem calc(-1 * var(--edge)) -3rem; z-index: -1; background: linear-gradient(var(--color-clear), var(--color-veil) 3rem); } /* (the blade ends where there are words to read) */
   .rows { margin-top: 0.75rem; }
@@ -405,6 +422,11 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .head { grid-template-columns: minmax(0, 1fr); }
   .finds:not(.ribs) button { font-size: 1.375rem; }
   .field i { aspect-ratio: 64 / 8; }
+  #races { margin-inline-end: 0; }
+  #races button { flex: auto; padding-inline: 0.5rem; }
+  #races span { display: none; }
+  .field[data-race="site"] i { aspect-ratio: 72 / 8; }
+  .field[data-race="stack"] i { aspect-ratio: 44 / 20; }
   .rivals dt { flex-wrap: wrap; row-gap: 0; padding-top: 0.375rem; line-height: 1.3; }
   .rivals dt small { flex-basis: 100%; padding-inline-start: 1.75rem; } /* (never the company alone: what was measured is its tool) */
   .field li { column-gap: var(--space-1); }
@@ -443,8 +465,8 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .op:has([role="columnheader"]) { min-height: 1.5rem; }
   .came pre { padding-block: 0.375rem; }
 }
+@media (max-height: 50rem) and (min-width: 62.01rem) { .field { gap: 0.125rem; } #races button { min-height: 1.875rem; } }
 @media (max-height: 44rem) and (min-width: 62.01rem) {
-  .field { gap: 0.25rem; }
   #race .wide, #cold .low { gap: 0.625rem; }
 }
 /* a phone held sideways: the first screen has to hold what the high one holds */
