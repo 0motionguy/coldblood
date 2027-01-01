@@ -1,4 +1,5 @@
 // What the tools of an agent do. mcp.ts talks to the agent and brings this in with the first question that needs it, so that a server nobody asks anything stays small.
+import { createHash } from "node:crypto";
 import { webAddress } from "./address.ts";
 import { withAttachments } from "./attachments.ts";
 import { autopsy } from "./autopsy.ts";
@@ -18,7 +19,7 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${url}`,
+      key = pageKey(here, a, url, a.revision),
       before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
     let page: Saved;
     if (before) page = before;
@@ -37,15 +38,11 @@ export const WORK: Record<string, Work> = {
       page = { head: headOf(r), markdown: withAttachments(r) };
     }
     const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
-    if (!before && here.goesOn) {
-      forget(key);
-      if (text.length > a.from + a.max_chars) {
-        if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
-        page.timer = setTimeout(forget, KEPT_MS, key).unref();
-        pages.set(key, page);
-      }
-    }
-    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again")}`;
+    if (a.revision && a.revision !== revision(page, a.links))
+      throw new Error("the page or its options changed: read_page again from the beginning without revision");
+    if (!before && here.goesOn) remember(key, page, text.length > a.from + a.max_chars);
+    const flags = a.revision ? ` revision="${a.revision}"` : "";
+    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again", flags)}`;
   },
   crawl_site: crawled,
   inspect_site: (a, o, here) => autopsy(web(a.url), { signal: o.signal, private: here.private }),
@@ -56,9 +53,23 @@ export const WORK: Record<string, Work> = {
   use_page: usedPage,
 };
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
-type Saved = { head: string; markdown: string; plain?: string; timer?: ReturnType<typeof setTimeout> };
+type Saved = { head: string; markdown: string; plain?: string; digest?: string; timer?: ReturnType<typeof setTimeout> };
 const pages = new Map<string, Saved>(),
   MOST_PAGES = 4;
+const pageKey = (here: Here, a: Args, url: string, edition = "") =>
+  `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${edition} ${url}`;
+/** A crawl may have more clipped pages than we can keep. Check the text before resuming a fresh reading. */
+function revision(page: Saved, links: boolean): string {
+  page.digest ??= createHash("sha256").update(page.head).update("\0").update(page.markdown).digest("hex").slice(0, 16);
+  return (links ? "l" : "p") + page.digest;
+}
+function remember(key: string, page: Saved, more: boolean): void {
+  forget(key);
+  if (!more) return;
+  if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
+  page.timer = setTimeout(forget, KEPT_MS, key).unref();
+  pages.set(key, page);
+}
 function forget(key: string): void {
   clearTimeout(pages.get(key)?.timer);
   pages.delete(key);
@@ -145,11 +156,18 @@ function begun(a: Args, o: Around, here: Here): Run {
     exclude: a.exclude,
     signal: run.stop.signal,
     onPage: (p) => {
-      const head = `---\n${headOf(p)}\n\n`,
-        all = withAttachments(p),
-        body = a.links === false ? unlinked(all) : all,
+      const page: Saved = { head: headOf(p), markdown: withAttachments(p) },
+        head = `---\n${page.head}\n\n`,
+        body = a.links === false ? (page.plain = unlinked(page.markdown)) : page.markdown,
         room = here.goesOn ? Math.max(1, here.letters - head.length - 256) : Infinity,
-        text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page", flags);
+        most = Math.min(room, a.max_chars_per_page);
+      let resume = flags;
+      if (body.length > most) {
+        const edition = revision(page, a.links !== false);
+        resume += ` revision="${edition}"`;
+        if (here.goesOn) remember(pageKey(here, a, p.url, edition), page, true);
+      }
+      const text = head + cut(body, 0, most, "read_page", resume);
       run.texts.push(text);
       run.unread += text.length;
       run.at = p.url;
