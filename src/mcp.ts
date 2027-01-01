@@ -53,41 +53,48 @@ const shape = (properties: Record<string, object>) => ({
   found = many(shape({ value: text, page: text }));
 /** An agent with many tools sees only their names and these words until it looks one up. */
 const FOR =
-  "Coldblood reads the public web from this computer, free and without a key. Use it to get a web page, an online PDF or an Office file as clean Markdown (read_page), to read a whole website or its documentation (crawl_site), to find out what a site is built with: framework, hosting, analytics, payments, mail and DNS (inspect_site), how it gets its data: the API addresses its programs ask, WebSockets, libraries, routes (drill_site), and who stands behind it: e-mail, phone, address, people (find_contacts). It needs an address: it does not search the web.";
+  "Read the public web locally without a key. Give a URL. Web search is unavailable. read_page reads a web page, PDF, Office file or picture. crawl_site reads a website. inspect_site reports what it is built with. drill_site summarizes its programs. find_contacts cites public contact details.";
 const USES =
-  " What a page shows only after a click, a filter or a search: open it with open_page, then press, type, choose and scroll in it with use_page.";
+  " For interactive pages, call open_page then use_page.";
+
+const reading = {
+  links: { type: "boolean", description: "Keep link URLs", default: true },
+  sharp: { type: "boolean", description: "Reduce article clutter", default: false },
+  foot: { type: "boolean", description: "Include hours and contact details from headers and footers", default: false },
+} as const;
 
 /** What the tools are and take. What they do stands in work.ts, under the same names. */
 const toolsOf = (here: Here): Tool[] => [
   {
     name: "read_page",
     title: "Read a web page or document",
-    description: `Read a web page, a PDF (a scanned one too), an Office file (Word, Excel, PowerPoint, OpenDocument, EPUB, CSV) or the print on a picture by its URL as clean Markdown: text, tables, code and numbers stay, menus, ads and cookie notices go. For fetching, scraping, quoting or summing up one page.${here.browser ? " Pages made by scripts are opened in the browser on this computer." : ""} For a long text, ask again with \`from\`.`,
+    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
     fields: {
-      url: str("The address of the page or document"),
-      from: { type: "integer", description: "Start at this letter of the text", default: 0, minimum: 0 },
-      max_chars: num("How many letters at most", 40_000, 400_000),
-      links: { type: "boolean", description: "Keep the addresses of links", default: true },
+      url: str("Page or document URL"),
+      from: { type: "integer", description: "Text offset", default: 0, minimum: 0 },
+      max_chars: num("Text limit", 40_000, 400_000),
+      ...reading,
     },
   },
   {
     name: "crawl_site",
     title: "Crawl a website",
-    description: `Crawl a website: many of its pages in one go, found through its links (and its sitemap, when you start at the front page), each as clean Markdown. For documentation, a blog, a knowledge base; \`include\` keeps it in one part of the site, for example ["/docs"]. Obeys robots.txt and waits when the site asks for it.${here.goesOn ? " What does not fit into one answer comes when you call it again with `next`." : ""}`,
+    description: `Read website pages as Markdown via links and root sitemaps. Respects robots.txt and rate limits.${here.goesOn ? " Continue with \`next\`." : ""}`,
     fields: {
-      url: str("Where to start"),
-      max_pages: num("How many pages at most", 10, here.pages),
-      include: list("Only addresses whose path holds one of these"),
-      exclude: list("None whose path holds one of these"),
-      max_chars_per_page: num("How many letters of each page", 8_000, 100_000),
-      ...(here.goesOn && { next: str("The word from the end of the last answer: gives the pages after it") }),
+      url: str("Starting URL"),
+      max_pages: num("Page limit", Math.min(10, here.pages), here.pages),
+      depth: { type: "integer", description: "Link depth, 0 for the start page", minimum: 0, default: 3 },
+      include: list("Keep paths containing any of these"),
+      exclude: list("Skip paths containing any of these"),
+      max_chars_per_page: num("Text limit per page", 8_000, 100_000),
+      ...reading,
+      ...(here.goesOn && { next: str("Continuation from the last answer") }),
     },
   },
   {
     name: "inspect_site",
     title: "What a website is built with",
-    description:
-      "Find out what a website is built with (its tech stack) and what its domain gives away: framework, site builder, hosting, CDN, analytics, payments, bot protection, mail provider, and the services proven in its DNS records. Every finding names the place where it was seen. Asks one page of the site.",
+    description: "Summarize the website’s technology and hosting with evidence for each finding.",
     fields: { url: str("The website, for example stripe.com") },
     output: shape({
       url: text,
@@ -100,7 +107,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "drill_site",
     title: "How a website gets its data",
-    description: `Look into a website's own programs: the addresses they ask for data (API paths with their method, GraphQL questions, server functions), open lines (WebSockets, event streams), libraries with their versions, routes, how the site loads and what it keeps. Each finding names the program it was read in; none of the addresses is tried. For finding a site's API, technical research and integrations.${here.browser ? " With `live` the page is also opened in the browser on this computer: what it really asks for, and the names of the fields that come back." : ""}`,
+    description: `Summarize page resources, libraries, routes and loading behavior with source references.${here.browser ? " Set live to include the browser visit." : ""}`,
     fields: {
       url: str("The website or one of its pages"),
       ...(here.browser && { live: { type: "boolean", description: "Also open the page in the browser and listen", default: false } }),
@@ -109,8 +116,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "find_contacts",
     title: "Who stands behind a website",
-    description:
-      "Find who stands behind a website: e-mail addresses, phone numbers, postal address and the people it names, each with the page it stands on, and its social profiles, out of its front, contact, about and legal pages.",
+    description: "Find published contact details, people and social profiles with source pages.",
     fields: { url: str("The website") },
     output: shape({
       url: text,
