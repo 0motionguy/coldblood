@@ -334,6 +334,7 @@ function measure() {
 }
 
 // ── scrolling moves the camera ─────────────────────────────────────────────
+let second = 0; // the second picture of a screen that stands still
 function scrolled() {
   if (!tops.length) return;
   const y = scrollY,
@@ -372,10 +373,13 @@ function scrolled() {
     if (id() === "cold") ask().catch(() => {}); // (what the page says without asking stays there)
     if (frozen[id()]) picture?.text(frozen[id()]);
   }
-  if (calm) {
-    picture?.once();
-    picture?.once();
-  } // (twice: what a picture hands to the shaders, the veins of the crawl among it, is seen in the next one)
+  if (calm && picture) {
+    picture.once();
+    cancelAnimationFrame(second);
+    second = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => picture.once());
+    });
+  } // (and once more when the screen has come: until then the browser still says that nothing of it is seen, and the race would stand there without its cells. What a picture hands to the shaders, the veins of the crawl among it, is seen in the next one too)
 }
 /** What stands in the ice at which screen, and puts it there when that one is in front. */
 const frozen = { top: ROWS };
