@@ -1,14 +1,14 @@
 name: pdf
 # The PDFs of olmOCR-bench that the rules were made on (bench/pdf-seen.txt), by this state, by 0.1.0 and by variants of the first reader, counted by the benchmark's own counter.
 on:
-  push: { branches: [pdf-count] }
+  push: { branches: [try-edges-078a] }
 permissions: { contents: read }
 
 jobs:
   count:
     strategy:
       fail-fast: false
-      matrix: { name: [as-it-is] }
+      matrix: { name: [by-position] }
     name: "${{ matrix.name }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -17,6 +17,10 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24" }
+      - name: Build the first reader
+        run: |
+          docker build -f engine/paper/Dockerfile -o candidate engine
+          node -e 'const w = require("node:zlib").brotliDecompressSync(require("node:fs").readFileSync("candidate/paper.wasm.br")); console.log("paper", w.length, require("node:crypto").createHash("sha256").update(w).digest("hex")); if (WebAssembly.Module.imports(new WebAssembly.Module(w)).length) process.exit(1)'
       - name: The questions and the PDFs
         run: |
           H=https://huggingface.co/datasets/allenai/olmOCR-bench/resolve/main/bench_data
@@ -38,12 +42,12 @@ jobs:
         env: { NAME: "${{ matrix.name }}" }
         run: |
           REF=HEAD; [ "$NAME" = v0.1.0 ] && REF=v0.1.0
-          git worktree add -q --detach r $REF && cd r && bash ../bench/pdf-variant.sh "$NAME" && cp ../bench/pdf.mjs bench/pdf.mjs
+          git worktree add -q --detach r $REF && cd r && cp ../candidate/paper.wasm.br wasm/
           cp ../bench/eyes-cost.mjs bench/ && npm ci --ignore-scripts && npm run build && node bench/pdf.mjs ../b/data
           [ -f wasm/eyes.wasm.br ] && cp ../bench/pictures.txt ../b/data/ && node bench/eyes-cost.mjs ../b/data
       - name: Counted
         run: |
           PYTHONPATH=b/code b/py/bin/python -W ignore -m olmocr.bench.benchmark --dir b/data --candidate coldblood --skip_baseline --bootstrap_samples 50 > b/count.txt 2>&1 || true; tail -n 5 b/count.txt
-          mkdir out && cp b/count.txt out/ && cp -r b/data/coldblood out/answers
+          mkdir out && cp b/count.txt candidate/paper.wasm.br out/ && cp -r b/data/coldblood out/answers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "pdf-${{ matrix.name }}", path: out, retention-days: 5 }

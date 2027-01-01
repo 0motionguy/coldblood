@@ -26,6 +26,7 @@ pdf/pdf_save.blood
 -write_html_table
 -is_weight_switch
 -weight_pieces
+-page_chrome
 +LoadedTesseract
 +padded
 +FileWriter

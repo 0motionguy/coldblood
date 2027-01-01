@@ -1,0 +1,56 @@
+/// An isolated row at the top or bottom of the sheet. Distances are fractions of the page height,
+/// spaces and type sizes are in units of the body type. A page with no neighbours has to speak for itself.
+namespace bloodparse;
+
+struct MarginRow {
+    top: bool
+    edge: f32
+    gap: f32
+    size: f32
+    bold: bool
+    italic: bool
+    pieces: u64
+    numbered: bool
+}
+
+fn running_row(row: MarginRow, text: str) -> bool {
+    if text.is_empty() || text.len() > 320 || row.edge > 0.135 || row.size <= 0.0 || row.size > 1.15 { return false }
+    if row.gap < 0.45 || row.pieces > 3 { return false }
+    let upper: u64 = 0
+    let lower: u64 = 0
+    let digits: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 'A' && c <= 'Z' { upper += 1 }
+        if c >= 'a' && c <= 'z' { lower += 1 }
+        if c >= '0' && c <= '9' { digits += 1 }
+    }
+    let page = digits > 0 && digits <= 5 && digits == text.len()
+    if !page && upper + lower == 0 && digits > 0 { return false }
+    let caps = upper >= 4 && lower == 0
+    let imprint = text.contains("©") || text.contains("www.") || text.contains("://") || text.contains("Vol.") || text.contains("ISSN")
+    if row.top && row.bold && row.size > 1.0 && !row.numbered && !imprint { return false }
+    if !page && !imprint && !row.numbered && (text.ends_with(".") || text.ends_with(":") || text.ends_with(",")) { return false }
+    let points: i32 = if row.edge <= 0.045 { 3 } else if row.edge <= 0.075 { 2 } else if row.edge <= 0.1 { 1 } else { 0 }
+    points += if row.gap >= 1.8 { 3 } else if row.gap >= 1.0 { 2 } else { 1 }
+    if row.size < 0.94 { points += 1 }
+    if row.size > 1.04 { points -= 2 }
+    if row.bold && row.top { points -= 1 }
+    if row.italic || caps { points += 1 }
+    if row.numbered || page || imprint { points += 2 }
+    if row.pieces == 2 { points += 1 }
+    points >= 6
+}
+
+test "a running head needs space and a margin, a large heading and a busy table stay" {
+    let row = MarginRow { top: true, edge: 0.059, gap: 1.2, size: 0.9, bold: false, italic: true, pieces: 1, numbered: false }
+    assert running_row(row, "Journal of the North")
+    row.gap = 0.2
+    assert !running_row(row, "Journal of the North")
+    row.gap = 3.0
+    row.size = 1.4
+    assert !running_row(row, "Journal of the North")
+    row.size = 0.9
+    row.pieces = 4
+    assert !running_row(row, "Price")
+}

@@ -2,6 +2,55 @@
 /// pages; this is for the rest, by what the first and the last lines of a page say. Ours, like coldblood.blood.
 namespace bloodparse;
 
+/// Replaces page_chrome in bloodparse's page_markdown.blood. Its two detectors still run before ours.
+fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
+    if keep_running || page.page_height <= 0.0 { return detect_margin_line_numbers(page, body) }
+    let out = detect_single_page_chrome(page, body)
+    for i in model_chrome(page).items_view() { out.insert(i) }
+    if page.projected_lines.len() >= 6 && body > 0.0 {
+        for top in [true, false] { outer_row(page, body, top, mut out) }
+    }
+    out
+}
+
+/// Look inwards from either edge, in physical order even on a page of several columns.
+priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
+    let lines: view Vec<ProjectedLine> = page.projected_lines
+    let height = page.page_height
+    let edge = height
+    for l in lines {
+        let b = l.bbox
+        let y = if top { b.y } else { height - b.y - b.height }
+        if y >= 0.0 && y < edge && b.height > 0.0 && !l.in_figure && !is_rotated_line(l) { edge = y }
+    }
+    if edge > height * 0.135 { return }
+    let row: Vec<u64> = []
+    let number = false
+    let end = edge
+    let next = height
+    for i in 0..lines.len() {
+        let l: view ProjectedLine = lines[i]
+        let b = l.bbox
+        let y = if top { b.y } else { height - b.y - b.height }
+        if y < edge || y >= next || b.height <= 0.0 || l.in_figure || is_rotated_line(l) { continue }
+        if y > edge + body * 0.55 { next = y; continue }
+        row.push(i)
+        if row.len() > 3 { return }
+        end = end.max(y + b.height)
+        let t = trim_both(l.text)
+        if t.len() <= 5 && !t.is_empty() && is_digits(t) { number = true }
+    }
+    if next == height || next <= end { return }
+    for i in row {
+        let l: view ProjectedLine = lines[i]
+        let mark = MarginRow {
+            top, edge: edge / height, gap: (next - end) / body, size: l.dominant_font_size / body
+            bold: l.all_bold, italic: l.all_italic, pieces: row.len(), numbered: number
+        }
+        if running_row(mark, trim_both(l.text)) { out.insert(i) }
+    }
+}
+
 priv const SHEET_WORDS: [str; 14] = ["page", "pg", "p", "seite", "página", "pagina", "pág", "pag", "стр", "blad", "sida", "side", "strona", "str"]
 priv const COUNT_WORDS: [str; 10] = ["of", "von", "de", "di", "sur", "av", "z", "van", "/", "из"]
 /// The words that own the number behind them: "Chapter 4", "May 12", "a meal for 2".
