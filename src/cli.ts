@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import node from "node:module";
 import { constants } from "node:os";
 import { join } from "node:path";
@@ -150,6 +151,9 @@ async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./i
   if (what === "contacts") return console.log(JSON.stringify(await contacts(rest[0] ?? bad("which website?"), options), null, 2));
   if (what === "crawl") {
     if (v.out) mkdirSync(v.out, { recursive: true });
+    // (written beside the crawl: one after the other, they held up what the site had answered meanwhile)
+    const files: Promise<void>[] = [];
+    let broke: Error | undefined;
     const c = await crawl(rest[0] ?? bad("which website?"), {
       ...options,
       max: number(v.max),
@@ -159,14 +163,19 @@ async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./i
       include: v.include,
       exclude: v.exclude,
       onPage(page, n) {
+        if (broke) throw broke; // (a full disk: not one page more)
         console.error(`${String(n).padStart(4)}  ${page.url}  (${page.markdown.length} letters)`);
         if (v.out)
-          writeFileSync(
-            join(v.out, `${String(n).padStart(4, "0")}-${fileName(page.url)}.md`),
-            `---\nurl: ${page.url}\ntitle: ${JSON.stringify(page.title)}\n---\n\n${text(page)}\n`,
+          files.push(
+            writeFile(
+              join(v.out, `${String(n).padStart(4, "0")}-${fileName(page.url)}.md`),
+              `---\nurl: ${page.url}\ntitle: ${JSON.stringify(page.title)}\n---\n\n${text(page)}\n`,
+            ).catch((e: Error) => void (broke ??= e)),
           );
       },
     });
+    await Promise.all(files);
+    if (broke) throw broke;
     if (!v.out)
       console.log(v.json ? JSON.stringify(c, null, 2) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
     console.error(
