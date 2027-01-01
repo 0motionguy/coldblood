@@ -1,0 +1,64 @@
+name: Count public sitemap locations
+on:
+  push: { branches: [try-sitemap-count-078a] }
+permissions: { contents: read }
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Count sitemap hints on sixty development sites
+        run: |
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD -- dev/ground-truth
+          node --input-type=module <<'EOF'
+          import "./src/engines.ts";
+          import {readdirSync,readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import {setTimeout as wait} from 'node:timers/promises';
+          import {get,decode,closeConnections} from './src/net.ts';
+          import {parseRobots,listed} from './src/robots.ts';
+          const sites = new Set();
+          const dir='wcxb/dev/ground-truth/';
+          for (const f of readdirSync(dir).sort()){
+            if(!f.endsWith('.json'))continue;
+            const u=URL.parse(JSON.parse(readFileSync(dir+f,"utf8")).url);
+            if(u&&/^https?:$/.test(u.protocol)&&!u.port&&!u.username&&!u.password&&/^[a-z0-9.-]+\.[a-z]{2,}$/.test(u.hostname))sites.add(u.hostname);
+          }
+          const rank=h=>createHash("sha256").update("coldblood-public-routes-v1/"+h).digest('hex');
+          const q=[...sites].map(h=>[rank(h),h]).sort().slice(0,60).map(x=>x[1]);
+          if(q.length!==60)throw Error("need sixty hosts");
+          const paths=["/sitemap.xml","/sitemap_index.xml"];
+          const counts={hosts:q.length,requests:0,robotsText:0,withHints:0,extra:0,extraSameSite:0,extraWithoutStandard:0,standard:0,stopped:0,miss:0};
+          const bare=h=>h.replace(/^www\./,'');
+          const ask=async u=>{counts.requests++;try{return await get(u,{timeoutMs:6500,maxBytes:600000})}catch{counts.miss++;return null}};
+          async function sample(host){
+            const origin="https://"+host;
+            const r=await ask(origin+"/robots.txt");
+            if(!r||[401,403,429].includes(r.status)||r.status>=500){counts.stopped++;return}
+            let extra=false,standard=false;
+            if(r.status===200&&!/html/i.test(r.type)){
+              counts.robotsText++;
+              const hints=parseRobots(decode(r.body,r.type)).sitemaps.map(s=>URL.parse(s)).filter(u=>u&&/^https?:$/.test(u.protocol));
+              if(hints.length)counts.withHints++;
+              const other=hints.filter(u=>!paths.includes(u.pathname)||u.search);
+              extra=other.length>0;
+              if(extra)counts.extra++;
+              if(other.some(u=>bare(u.hostname)===bare(host)))counts.extraSameSite++;
+            }
+            for (const path of paths){
+              await wait(500);
+              const m=await ask(origin+path);
+              if(!m||[401,403,429].includes(m.status)||m.status>=500){counts.stopped++;return}
+              if(m.status!==200||/html/i.test(m.type))continue;
+              if(listed(decode(m.body,m.type))?.urls.length)standard=true;
+            }
+            if(standard)counts.standard++;
+            if(extra&&!standard)counts.extraWithoutStandard++;
+          }
+          try{await Promise.all(Array.from({length:4},async()=>{for(let h;h=q.shift();){try{await sample(h)}catch{counts.miss++}}}));console.log("MAPS",JSON.stringify(counts))}finally{closeConnections()}
+          EOF
