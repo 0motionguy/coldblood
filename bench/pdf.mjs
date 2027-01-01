@@ -17,8 +17,8 @@ const pdfs = new Set(
       .map((l) => JSON.parse(l).pdf),
   ),
 );
-let ms = 0,
-  empty = 0;
+const took = {};
+let empty = 0;
 for (const pdf of pdfs) {
   const file = readFileSync(join(folder, "pdfs", pdf)),
     t = performance.now();
@@ -28,7 +28,7 @@ for (const pdf of pdfs) {
   } catch {
     /* a file that cannot be read has no text */
   }
-  ms += performance.now() - t;
+  took[pdf] = +(performance.now() - t).toFixed(1);
   if (!/[\p{L}\p{N}]/u.test(text)) {
     text = "";
     empty++;
@@ -37,4 +37,7 @@ for (const pdf of pdfs) {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, text);
 }
+const ms = Object.values(took).reduce((a, b) => a + b, 0),
+  { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+writeFileSync(join(folder, "times-coldblood.json"), JSON.stringify({ reader: "coldblood", version, start: 0, broke: [], ms: took }));
 console.log(`${pdfs.size} PDFs, ${(ms / pdfs.size).toFixed(1)} ms each, ${empty} without a letter in them (scans)`);

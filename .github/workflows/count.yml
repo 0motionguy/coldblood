@@ -1,0 +1,71 @@
+name: count
+# What a change does to the answers: the main branch and this one, built and run on the same machine, one after the other.
+# Pages: the 511 test pages of WCXB. PDFs: 256 pages of olmOCR-bench that are counted and never looked at. Press "Run workflow", or push to a branch named count-something.
+on:
+  workflow_dispatch:
+  push: { branches: ["count-**"] }
+permissions: { contents: read }
+concurrency: { group: "count-${{ github.ref }}", cancel-in-progress: true }
+env:
+  WCXB: c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, path: before }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - name: Both, built
+        run: |
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build && rm -rf bench && cp -r ../bench bench)
+      - name: The benchmark
+        run: git init -q wcxb && git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark $WCXB && git -C wcxb checkout -q FETCH_HEAD
+      - name: In turns, three times each
+        run: |
+          for round in 1 2 3; do for r in coldblood coldblood-sharp; do
+            node before/bench/race/readers.mjs $r wcxb before-$round
+            node bench/race/readers.mjs $r wcxb after-$round
+          done; done
+          node before/bench/race/readers.mjs coldblood twelve before-1
+          node bench/race/readers.mjs coldblood twelve after-1
+      - name: The count
+        run: |
+          { for x in before after; do echo "### $x"; node bench/race/count.mjs wcxb $x-1; done
+            node bench/race/changed.mjs before after wcxb
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pdfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, path: before }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: |
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          python3 -m venv py && py/bin/pip install -q huggingface_hub pypdfium2==5.16.1 pypdf==7.4.2 pdfminer.six==20260107 && py/bin/python bench/race/pdf_set.py olm
+      - name: Both, in turns
+        run: |
+          D=olm/bench_data
+          for round in 1 2 3; do
+            (cd before && node bench/pdf.mjs ../$D) && rm -rf $D/before && mv $D/coldblood $D/before
+            node bench/pdf.mjs $D && rm -rf $D/after && mv $D/coldblood $D/after
+          done
+          for r in pypdfium2 pypdf pdfminer; do PYTHONWARNINGS=ignore py/bin/python bench/race/pdfs.py $r $D; done
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" } # (the counter does not start with 3.14)
+      - name: The benchmark's own counter
+        run: |
+          python -m venv counter && counter/bin/pip install -q numpy "olmocr[bench] @ git+https://github.com/allenai/olmocr@f7cfe4c"
+          mkdir out; for r in before after; do
+            counter/bin/python -W ignore -m olmocr.bench.benchmark --dir olm/bench_data --candidate $r --skip_baseline --bootstrap_samples 200 > out/count-$r.txt 2>&1 || tail -5 out/count-$r.txt
+          done
+          node bench/race/pdf-count.mjs olm/bench_data out | tee -a "$GITHUB_STEP_SUMMARY"
