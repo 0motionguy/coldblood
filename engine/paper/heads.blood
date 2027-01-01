@@ -1,5 +1,4 @@
-/// Page numbers, and the running heads and feet that they stand in, go out of a page: they belong to the paper and not to the text. bloodparse leaves out what stands alike on several
-/// pages; this is for the rest, by what the first and the last lines of a page say. Ours, like coldblood.blood.
+/// Running heads, feet and page numbers. Check their place before layout, then their words and the count on nearby pages.
 namespace bloodparse;
 
 /// Replaces page_chrome in bloodparse's page_markdown.blood. Its two detectors still run before ours.
@@ -13,42 +12,91 @@ fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
     out
 }
 
-/// Look inwards from either edge, in physical order even on a page of several columns.
+@derive(Copy)
+priv struct MarginPiece { index: u64, start: f32, end: f32 }
+
+/// Look inwards in physical order, even across columns. Only the first few lines can be a running head.
 priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
     let lines: view Vec<ProjectedLine> = page.projected_lines
     let height = page.page_height
-    let edge = height
-    for l in lines {
-        let b = l.bbox
-        let y = if top { b.y } else { height - b.y - b.height }
-        if y >= 0.0 && y < edge && b.height > 0.0 && !l.in_figure && !is_rotated_line(l) { edge = y }
-    }
-    if edge > height * 0.135 { return }
-    let row: Vec<u64> = []
-    let number = false
-    let end = edge
+    let near: Vec<MarginPiece> = []
     let next = height
     for i in 0..lines.len() {
         let l: view ProjectedLine = lines[i]
         let b = l.bbox
         let y = if top { b.y } else { height - b.y - b.height }
-        if y < edge || y >= next || b.height <= 0.0 || l.in_figure || is_rotated_line(l) { continue }
-        if y > edge + body * 0.55 { next = y; continue }
-        row.push(i)
-        if row.len() > 3 { return }
-        end = end.max(y + b.height)
+        if y < 0.0 || y >= next || b.height <= 0.0 || l.in_figure || is_rotated_line(l) { continue }
+        if y > height * 0.2 { next = y; continue }
+        if near.len() >= 32 { return }
+        near.push(MarginPiece { index: i, start: y, end: y + b.height })
+    }
+    if near.is_empty() { return }
+    near.sort_by { a, b => total_cmp(a.start, b.start) }
+    let edge = near[0].start
+    if edge > height * 0.145 { return }
+    let end = near[0].end
+    let n: u64 = 1
+    while n < near.len() && near[n].start < end + body * 0.45 {
+        if n == 4 { return }
+        end = end.max(near[n].end)
+        n += 1
+    }
+    if n < near.len() { next = near[n].start }
+    if next == height { return }
+    let gap = (next - end) / body
+    // A tightly set group of lines must identify itself as publication details.
+    let stack = near[n - 1].start > edge + body * 0.55
+    let numbered = false
+    let imprint = false
+    for k in 0..n {
+        let l: view ProjectedLine = lines[near[k].index]
         let t = trim_both(l.text)
-        if t.len() <= 5 && !t.is_empty() && is_digits(t) { number = true }
-    }
-    if next == height || next <= end { return }
-    for i in row {
-        let l: view ProjectedLine = lines[i]
-        let mark = MarginRow {
-            top, edge: edge / height, gap: (next - end) / body, size: l.dominant_font_size / body
-            bold: l.all_bold, italic: l.all_italic, pieces: row.len(), numbered: number
+        if t.is_empty() || t.len() > 320 { return }
+        let page_number = t.len() <= 5 && is_digits(t)
+        if page_number { numbered = true }
+        if stack {
+            if edge > height * 0.075 || gap < 1.25 || t.len() > 150 || caption_label(t) || (!page_number && l.dominant_font_size > body * 1.04) { return }
+            if publication_line(t) { imprint = true }
         }
-        if running_row(mark, trim_both(l.text)) { out.insert(i) }
     }
+    if stack && !imprint { return }
+    for k in 0..n {
+        let i = near[k].index
+        if stack { out.insert(i); continue }
+        let l: view ProjectedLine = lines[i]
+        let t = trim_both(l.text)
+        let mark = MarginRow {
+            top, edge: edge / height, gap, size: l.dominant_font_size / body
+            bold: l.all_bold, italic: l.all_italic, pieces: n, numbered: numbered || has_folio(t, gap, top)
+        }
+        if running_row(mark, t) { out.insert(i) }
+    }
+}
+
+/// A title and its number may come in one piece. Keep years, chapters and prices as in the text pass.
+priv fn has_folio(t: str, gap: f32, top: bool) -> bool {
+    if t.len() < 9 || t.len() > 140 || gap < 0.8 { return false }
+    let first = first_char(t)
+    if first == 'i' || first == 'x' || first == 'v' {
+        let w = words_of(t)
+        if w.len() >= 3 && is_small_roman(w[0]) && is_uppercase(first_char(w[1])) { return true }
+    }
+    let before = is_ascii_digit(first)
+    if !before && (!is_ascii_digit(last_char(t)) || gap >= 4.0) { return false }
+    let .Some((kind, num)) = edge_kind(t, top, false) else { return false }
+    if kind == .Page { return true }
+    let .Some(value) = num else { return false }
+    if value < 10 || is_a_year(value) { return false }
+    kind == .Before || kind == .Behind
+}
+
+test "a number may be part of a running title, or belong to the words before it" {
+    assert has_folio("164 Adam North", 1.5, true)
+    assert has_folio("xxiv The handbook of water", 1.5, true)
+    assert has_folio("The study of ice 39", 1.5, true)
+    assert !has_folio("Chapter 21", 1.5, true)
+    assert !has_folio("Total price 50", 1.5, false)
+    assert !has_folio("Winter of 1993", 1.5, true)
 }
 
 priv const SHEET_WORDS: [str; 14] = ["page", "pg", "p", "seite", "página", "pagina", "pág", "pag", "стр", "blad", "sida", "side", "strona", "str"]

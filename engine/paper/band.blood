@@ -13,8 +13,20 @@ struct MarginRow {
     numbered: bool
 }
 
+fn publication_line(t: str) -> bool {
+    t.contains("©") || t.contains("Copyright") || t.contains("ISSN") || t.contains("Vol.") || t.contains("Volume ") ||
+        t.contains(", v. ") || t.contains("et al.") || t.starts_with("www.") || t.starts_with("https://") || t.starts_with("http://")
+}
+
+fn caption_label(t: str) -> bool {
+    for label in ["Figure ", "Fig. ", "Table ", "FIGURE ", "FIG. ", "TABLE "] {
+        if t.starts_with(label) { return true }
+    }
+    false
+}
+
 fn running_row(row: MarginRow, text: str) -> bool {
-    if text.is_empty() || text.len() > 320 || row.edge > 0.135 || row.size <= 0.0 || row.size > 1.15 { return false }
+    if text.is_empty() || text.len() > 320 || row.edge > 0.145 || row.size <= 0.0 || row.size > 1.26 { return false }
     if row.gap < 0.45 || row.pieces > 3 { return false }
     let upper: u64 = 0
     let lower: u64 = 0
@@ -28,23 +40,25 @@ fn running_row(row: MarginRow, text: str) -> bool {
     let page = digits > 0 && digits <= 5 && digits == text.len()
     if !page && upper + lower == 0 { return false }
     let caps = upper >= 4 && lower == 0
-    let imprint = text.contains("©") || text.contains("www.") || text.contains("://") || text.contains("Vol.") || text.contains("ISSN")
+    let imprint = publication_line(text)
+    if caption_label(text) { return false }
+    if row.numbered && row.gap >= 0.8 && (row.edge < 0.08 || (row.top && row.gap >= 1.5 && row.size < 1.16)) { return true }
+    if imprint && row.gap >= 0.75 && row.edge < 0.08 && row.size < 1.2 { return true }
+    if row.size > 1.15 { return false }
     if !page && !row.numbered && !imprint {
         if row.top && row.bold && row.size >= 1.0 { return false }
         if row.top && row.pieces == 1 && row.size >= 0.94 && !row.italic && (!caps || digits > 0 || row.gap >= 4.0) { return false }
-        for label in ["Figure ", "Fig. ", "Table ", "FIGURE ", "FIG. ", "TABLE "] {
-            if text.starts_with(label) { return false }
-        }
+        if text.ends_with(".") || text.ends_with(":") || text.ends_with(",") { return false }
     }
-    if !page && !imprint && !row.numbered && (text.ends_with(".") || text.ends_with(":") || text.ends_with(",")) { return false }
     let points: i32 = if row.edge <= 0.045 { 3 } else if row.edge <= 0.075 { 2 } else if row.edge <= 0.1 { 1 } else { 0 }
     points += if row.gap >= 1.8 { 3 } else if row.gap >= 1.0 { 2 } else { 1 }
     if row.size < 0.94 { points += 1 }
+    if row.size < 0.85 { points += 1 }
     if row.size > 1.04 { points -= 2 }
     if row.bold && row.top { points -= 1 }
     if row.italic || caps { points += 1 }
     if row.numbered || page || imprint { points += 2 }
-    if row.pieces == 2 { points += 1 }
+    if row.pieces == 2 { points += 2 }
     points >= 6
 }
 
