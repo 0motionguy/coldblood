@@ -208,8 +208,16 @@ export async function pictureAside(picture: Uint8Array, ms: number, { signal, lo
   }
   return text;
 }
+let resting: ReturnType<typeof setTimeout> | undefined;
+/** Let go of the last reader between crawls. Another crawl may already have taken it. */
+export function releaseReader(): void {
+  clearTimeout(resting);
+  resting = undefined;
+  if (!crews) for (const { w } of hands.splice(0)) void w.terminate();
+}
 export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))) {
   let pages = 0;
+  clearTimeout(resting);
   crews++;
   return {
     async see(html: string | Uint8Array, url: string, status: number, o: PageOptions): Promise<Seen> {
@@ -227,8 +235,11 @@ export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))
         return seen(html, url, status, o); // that thread is gone
       }
     },
-    close(): void {
-      if (--crews === 0) for (const { w } of hands.splice(0)) void w.terminate();
+    close(keepMs = 0): void {
+      if (--crews || !hands.length) return;
+      if (keepMs <= 0) return releaseReader();
+      for (const { w } of hands.splice(1)) void w.terminate();
+      resting = setTimeout(releaseReader, keepMs).unref();
     },
   };
 }
