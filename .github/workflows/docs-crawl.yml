@@ -1,0 +1,30 @@
+name: crawl of docs.python.org
+# The crawl the page plays back, recorded on one of GitHub's own machines: docs.python.org itself, 400 pages, three takes, the middle one counts. The first version reads the same beside it, in turn.
+# Press "Run workflow". crawl.json for site/sample/ hangs at the foot of the run.
+on:
+  workflow_dispatch:
+  push: { branches: ["try-docs-crawl"] }
+permissions: { contents: read }
+concurrency: { group: docs-crawl }
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts && npm run build && mkdir ../first && cd ../first && npm init -y > /dev/null && npm i --ignore-scripts --no-audit --no-fund coldblood@0.1.0
+      - name: The crawl
+        shell: bash # (with pipefail)
+        run: |
+          {
+            echo '```'; grep -m1 "model name" /proc/cpuinfo
+            echo "0.1.0"; node bench/docs.mjs 1 first-1.json "$PWD/../first/node_modules/coldblood/dist/index.js"
+            echo "this one"; node bench/docs.mjs 3 crawl.json
+            echo "0.1.0"; node bench/docs.mjs 1 first-2.json "$PWD/../first/node_modules/coldblood/dist/index.js"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: crawl, path: crawl.json, retention-days: 90 }
