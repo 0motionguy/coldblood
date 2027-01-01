@@ -225,6 +225,8 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 
 It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
 
+It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
+
 It counts nothing and sends nothing home; [PRIVACY.md](PRIVACY.md) says what leaves your computer, to whom, and why.
 
 ## Do not take our word for it
