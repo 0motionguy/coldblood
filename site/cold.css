@@ -382,6 +382,8 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
 @media (max-width: 88rem) { :is(.lines, .wired) .cmd { font-size: var(--text-small); } }
 /* a laptop with a low window: two screens would be a hand higher than it */
 @media (max-height: 50rem) and (min-width: 62.01rem) {
+  #asks { line-height: 1.3; }
+  #cold .low { gap: 0.625rem; }
   .how { max-width: none; }
   :is(#hands, #speed, #race) { --text-head: clamp(3.5rem, min(8.4vw, 13.5svh), 9.5rem); padding-top: 4.875rem; }
   :is(#hands, #race) .wide { gap: 0.625rem; }
