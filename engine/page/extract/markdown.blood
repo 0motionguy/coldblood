@@ -975,7 +975,7 @@ priv fn note_refs(mut k: Walk, doc: dom.Document, sup: base.NodeId) -> bool {
 }
 
 /// The best source an image names: `src`, or what lazy loaders keep until it's needed.
-priv fn image_src(mut k: Walk, doc: dom.Document, n: base.NodeId) -> str {
+priv fn image_src(mut pictures: Map<u32, str>, doc: dom.Document, n: base.NodeId) -> str {
     let src = base.own(attr_or(doc, n, base.atom.SRC))
     let real = !src.is_empty() && !src.starts_with("data:")
     if real { return src }
@@ -994,14 +994,14 @@ priv fn image_src(mut k: Walk, doc: dom.Document, n: base.NodeId) -> str {
     // <picture>: any source will do.
     let up = doc.nodes[n.ix].parent
     if up.is_none() || !doc.is_element(up, base.atom.PICTURE) { return "" }
-    if k.pictures.get_cloned(up.ix) is .Some(v) { return v }
+    if pictures.get_cloned(up.ix) is .Some(v) { return v }
     let v = ""
     let c = doc.nodes[up.ix].first
     while c.is_some() && v.is_empty() {
         if doc.is_element(c, base.atom.SOURCE) { v = largest(attr_or(doc, c, base.atom.SRCSET)) }
         c = doc.nodes[c.ix].next
     }
-    k.pictures.insert(up.ix, v.clone())
+    pictures.insert(up.ix, v.clone())
     v
 }
 
@@ -1054,7 +1054,7 @@ priv fn put_image(mut k: Walk, doc: dom.Document, n: base.NodeId) {
     if role == "presentation" || role == "none" { return }
     // Tracking pixels.
     if num_attr(doc, n, base.atom.WIDTH, 99) <= 1 || num_attr(doc, n, base.atom.HEIGHT, 99) <= 1 { return }
-    let src = image_src(mut k, doc, n)
+    let src = image_src(mut k.pictures, doc, n)
     let url = std.bytes.Bytes.with_capacity(160)
     if !src.is_empty() {
         let kind = resolve(mut url, k.w.base, src)
