@@ -405,14 +405,18 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .rivals dt small { flex-basis: 100%; padding-inline-start: 1.75rem; } /* (never the company alone: what was measured is its tool) */
   .field li { column-gap: var(--space-1); }
   .field strong { font-size: 0.9375rem; }
-  .field .long span { grid-row: 2; grid-column: 1 / -1; margin-top: -0.25rem; padding-inline-start: 1.75rem; } /* (what does not fit beside the name stands under it) */
-  .field .long i { grid-row: 3; }
+  .field .long > span { grid-row: 2; grid-column: 1 / -1; margin-top: -0.5rem; padding-inline-start: 1.75rem; } /* (what does not fit beside the name stands under it) */
+  .field .long > b { grid-column: 3; }
+  .field .long > time { grid-column: 4; }
+  .field .long > i { grid-row: 3; }
   .which { height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
   .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
   .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
 }
 @media (max-width: 23.5rem) { .field span { gap: 0; font-size: 0; } } /* (the narrowest phones: the language is its icon) */
 @media (max-width: 88rem) { :is(.lines, .wired) .cmd { font-size: var(--text-small); } }
+/* the race ends with the way to the others: all of it stands in one window */
+@media (max-height: 60rem) and (min-width: 62.01rem) { #race { padding-bottom: 0.625rem; } #race .wide { gap: 0.625rem; } }
 /* a laptop with a low window: two screens would be a hand higher than it */
 @media (max-height: 50rem) and (min-width: 62.01rem) {
   #asks { line-height: 1.3; }
