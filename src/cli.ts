@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import node from "node:module";
 import { constants } from "node:os";
@@ -18,6 +18,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   ${NAME} autopsy <address> ...        what a website is built with, and what its domain gives away
   ${NAME} drill <address> ...          deeper: its data doors, open lines (WebSockets), libraries, routes, how it loads and what is kept
   ${NAME} contacts <address>           who stands behind a website: mail, phone, address, profiles, people
+  ${NAME} do <address> "<task>"        uses a website for you: presses, types, searches, goes from page to page, and brings back what you asked for as data
   ${NAME} connect [agent ...]          enter it into the AI agents on this computer, all or these; shows first what it would do (disconnect takes it out again)
   ${NAME} mcp                          the same for an AI agent (MCP over stdin and stdout)
   ${NAME} proof                        what the engines in this package could reach: nothing
@@ -36,6 +37,10 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
          --at-once <requests> at the most (16; it begins with eight and goes up while the site stays quick)  --delay <ms> between two requests (0)
   drill: --live          also open the page in the browser on this computer and listen to what it asks for
          --twice         and open it a second time: what does the browser's cache save?   --files <programs> to read (200)
+  do:    --want <shape>  how the data shall look: '[{ "plan": text, "price": number }]'   --turns <questions> to the model at the most (15)
+         --recipe <file> the steps of a task that worked are written there; the next time it begins with them, and the model only reads the answer
+         needs a model: COLDBLOOD_MODEL (its name), COLDBLOOD_MODEL_URL (http://127.0.0.1:11434/v1, Ollama on this computer), COLDBLOOD_MODEL_KEY,
+         COLDBLOOD_MODEL_EFFORT (how long it thinks: none, low ...). An AI agent needs none: connected, it uses the page itself
 `;
 
 const {
@@ -59,6 +64,9 @@ const {
     live: { type: "boolean" },
     twice: { type: "boolean" },
     files: { type: "string" },
+    want: { type: "string" },
+    turns: { type: "string" },
+    recipe: { type: "string" },
     out: { type: "string" },
     include: { type: "string", multiple: true },
     exclude: { type: "string", multiple: true },
@@ -118,7 +126,7 @@ async function main(): Promise<void> {
   }
 }
 
-async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./index.ts"), what: string): Promise<void> {
+async function use({ autopsy, contacts, crawl, drill, read, task }: typeof import("./index.ts"), what: string): Promise<void> {
   const { unlinked } = await import("./page.ts"),
     text = (r: Result) => (v["no-links"] ? unlinked(r.markdown) : r.markdown);
   if (what === "autopsy") {
@@ -146,6 +154,42 @@ async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./i
         console.error(`${NAME}: ${(e as Error).message}`);
         process.exitCode = 1;
       }
+    return;
+  }
+  if (what === "do") {
+    const [site, ...words] = rest,
+      {
+        COLDBLOOD_MODEL: name,
+        COLDBLOOD_MODEL_URL: url = "http://127.0.0.1:11434/v1",
+        COLDBLOOD_MODEL_KEY: key,
+        COLDBLOOD_MODEL_EFFORT: effort,
+      } = process.env;
+    if (!site || !words.length)
+      bad(`where, and what? For example: ${NAME} do quotes.toscrape.com "How many quotes by Albert Einstein are there?"`);
+    if (!name)
+      bad(
+        "this needs a model: COLDBLOOD_MODEL=<its name>, and COLDBLOOD_MODEL_URL and COLDBLOOD_MODEL_KEY unless it is Ollama on this computer",
+      );
+    const t = await task(site, words.join(" "), {
+      model: { url, name, key, effort },
+      want: v.want,
+      turns: number(v.turns),
+      timeoutMs: options.timeoutMs,
+      private: v.private,
+      recipe: v.recipe && existsSync(v.recipe) ? JSON.parse(readFileSync(v.recipe, "utf8")) : undefined,
+      onStep: (s) => console.error(`${((s.at + s.ms) / 1000).toFixed(1).padStart(6)} s  ${s.ok ? "" : "not done: "}${s.said}`),
+    });
+    if (v.recipe && t.recipe) writeFileSync(v.recipe, `${JSON.stringify(t.recipe, null, 2)}\n`);
+    console.log(
+      v.json
+        ? JSON.stringify(t, null, 2)
+        : [t.answer, t.data !== null && typeof t.data !== "string" ? JSON.stringify(t.data, null, 2) : t.data].filter(Boolean).join("\n\n"),
+    );
+    if (t.notSeen.length) console.error(`${NAME}: on none of the pages it has seen: ${t.notSeen.slice(0, 10).join(", ")}`);
+    if (!t.done) {
+      console.error(`${NAME}: not done: ${t.why}`);
+      process.exitCode = 1;
+    }
     return;
   }
   if (what === "contacts") return console.log(JSON.stringify(await contacts(rest[0] ?? bad("which website?"), options), null, 2));
