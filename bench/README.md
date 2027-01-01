@@ -43,7 +43,7 @@ The page of this project reads the same twelve on the cores of your own machine 
 
 ## Bringing a whole website home
 
-**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53134846277) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
+**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them contain a sentence that no other page has, and that sentence tells whether the page arrived. [The run](https://github.com/0motionguy/coldblood/actions/runs/53134846277) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
 
 | Crawler | Version | Hands over | As it comes | Requests at once then | At most 16 at once | Pages | Right of 518 | Processor time | Memory |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -59,7 +59,7 @@ The page of this project reads the same twelve on the cores of your own machine 
 | [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 61 s | 5 | 48 s | 575 | 515 | 42.6 s | 503 MB |
 | Crawl4AI, with its browser | 0.9.7 | Markdown | 190 s | 347 | 165 s | 574 | 514 | 367.3 s | 866 MB |
 
-AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to. Neither does Coldblood since 0.3.0: this run is its default, and `--robots` follows the file. So it brings one page more, the one that robots.txt closes here; its time holds that page.
+AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. On default settings Coldblood is the first of those that return clean text. Spider is quicker and returns the HTML. With 16 requests at a time for both, Firecrawl is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to. Neither does Coldblood since 0.3.0: this run is its default, and `--robots` follows the file. So it brings one page more, the one that robots.txt closes here; its time holds that page.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 
@@ -122,16 +122,16 @@ Each is called as its README shows it, with its defaults for a computer without 
 
 ## What a website is built with
 
-Sixty websites drawn by lot out of the hosts of WCXB's development pages. Each front page was asked once, on 31 December 2026, and the same answer was given to all four programs in a box without a network:
+Sixty websites picked at random from the hosts of WCXB's development pages. Each front page was asked once, on 31 December 2026, and the same answer was given to all four programs in a box without a network:
 
-| Program | Products it names | Of those that two others agree on |
+| Program | Products it finds | Of those that two others agree on |
 |---|---:|---:|
 | **Coldblood**, the page alone | 789 | 276 of 312 |
 | httpx 1.13.1, `-td` | 433 | 276 of 290 |
 | webanalyze 0.4.6, with the open list of webappanalyzer | 278 | 238 of 370 |
 | WhatWeb 0.6.4, `--aggression 1` | 119 | 100 of 394 |
 
-All four together name 874, and [the page](https://coldblood.dev/#race) plays that back, website after website: Coldblood has 90 of a hundred of them, httpx 50, webanalyze 32, WhatWeb 14. With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: forty were drawn by lot and looked up by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
+All four together find 874, and [the page](https://coldblood.dev/#race) plays that back, website after website: Coldblood has 90 of a hundred of them, httpx 50, webanalyze 32, WhatWeb 14. With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: we picked forty of them at random and checked them by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
 
 ```sh
 npm run build && node bench/stack.mjs record pages/ hosts.txt    # your own hosts, one a line
@@ -167,7 +167,7 @@ node bench/doors.mjs count kept/ katana=katana/ draw=40
 
 [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) is a public benchmark of 2,008 web pages with their content marked by hand: articles, documentation, forums, products, listings. These are its 511 test pages and its own formula: the words a reader found against the words that belong to the content (F1).
 
-**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
+**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4). Coldblood 0.3.0 has the same engines as the 0.2.2 in this table, byte for byte:
 
 | Reader | Version | F1 | Precision | Words kept | Right of 511 | All 511 in | Of the twelve pages a second |
 |---|---|---:|---:|---:|---:|---:|---:|
