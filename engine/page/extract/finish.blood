@@ -28,6 +28,7 @@ priv struct Answer {
     data: std.bytes.Bytes
     markdown: std.bytes.Bytes
     article: bool = false
+    literal: bool = false
     /// Bytes of text that the page does not show.
     hidden: u64 = 0
     told: u32 = 0
@@ -78,7 +79,7 @@ priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> F
         }
     }
     let a = read_answer(mut doc, own, how & ROUGH != 0)
-    if how & ROUGH != 0 || plain_length(a.markdown.view_range(0, a.markdown.len())) >= FEW_LETTERS || page.len() >= 1_000_000 && units(page) >= 1_000_000 {
+    if how & ROUGH != 0 || a.literal || plain_length(a.markdown.view_range(0, a.markdown.len())) >= FEW_LETTERS || page.len() >= 1_000_000 && units(page) >= 1_000_000 {
         let kind = if a.article { "article" } else { "page" }
         return written(move a, kind, own, how, size)
     }
@@ -91,7 +92,7 @@ priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> F
     let wide = boxes_opened(page)
     let again = html.parse_page(wide.view_range(0, wide.len()), max_nodes, false, false)
     let b = read_answer(mut again, own, false)
-    if plain_length(b.markdown.view_range(0, b.markdown.len())) >= FEW_LETTERS {
+    if b.literal || plain_length(b.markdown.view_range(0, b.markdown.len())) >= FEW_LETTERS {
         if b.title.is_empty() { b.title = a.title }
         return written(move b, "whole", own, how, size)
     }
@@ -282,8 +283,22 @@ priv fn read_answer(mut doc: dom.Document, own: str, rough: bool) -> Answer {
     let fences: Vec<Fence> = []
     let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown, mut fences)
     let article = !listing && at_least(md.view_range(0, md.len()), 200)
+    let literal = fences.len() > 0 && enough_code(md.view_range(0, md.len()), fences)
     let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own, mut fences) }
-    Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, hidden: text.saturating_sub(shown), told }
+    Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, literal, hidden: text.saturating_sub(shown), told }
+}
+
+/// Punctuation and example URLs in a code sample are visible text. Do not flatten it into a single line.
+priv fn enough_code(d: [u8], fences: [Fence]) -> bool {
+    let n: u64 = 0
+    for f in fences {
+        for c in d[f.start..f.end] {
+            if c & 0xC0 == 0x80 || is_ws(c) || c == '`' { continue }
+            n += 1
+            if n >= FEW_LETTERS { return true }
+        }
+    }
+    false
 }
 
 priv fn waiting(page: str) -> bool { let d: [u8] = page; waits(html.parse_page(d, 1000, false, false)) }

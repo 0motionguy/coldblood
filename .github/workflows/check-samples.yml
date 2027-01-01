@@ -49,6 +49,11 @@ jobs:
               if(m1!==m2){
                 diff++;
                 if(m1.replace(/\s+/g," ")!==m2.replace(/\s+/g," "))words++;
+                if(label==="dev" && !opt.sharp && !opt.foot && m1.replace(/\s+/g," ")!==m2.replace(/\s+/g," ")){
+                  let a=m1.replace(/\s+/g," "),b=m2.replace(/\s+/g," "),ix=0;
+                  while(ix<a.length && a[ix]===b[ix])ix++;
+                  console.log("CHANGE",ix,a.length,b.length,b.slice(0,2)==="# ",a===b.replace(/^# .*? /,""),a.startsWith("# "),b.endsWith(a),b.includes(a),a.includes(b));
+                }
               }
               if(content!==undefined){
                 const one=score(m1,content)[0],two=score(m2,content)[0];

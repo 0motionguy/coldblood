@@ -147,6 +147,8 @@ test("a code sample keeps its spaces, empty lines, headings and example links", 
   assert.ok(md.includes("````js\n" + body + "\n````"), md);
   assert.ok(md.includes("```\na\t\n\n\nb\n```"), md);
   assert.ok(md.includes("Start") && md.includes("End") && !md.includes("[End]("), md);
+  const article = readPage(`<main><p>${"This guide keeps the example as written. ".repeat(9)}</p>${html}</main>`, own);
+  assert.ok(article.markdown.includes(body), article.markdown);
 });
 
 test("the notice above every page of an American authority is no text of the page", () => {
