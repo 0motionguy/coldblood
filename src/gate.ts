@@ -1,70 +1,81 @@
 // The browser's only way out: a proxy on this computer. All that a page asks for goes through it: the page itself, its parts, and wherever it sends the browser on. Each name is looked up and
-// checked here as for a plain request (net.ts), and the line goes to the very address that was checked, never to one inside a private network.
-import http from "node:http";
-import { connect, isIP, type AddressInfo, type LookupFunction, type Socket } from "node:net";
-import type { Duplex } from "node:stream";
+// checked here as for a plain request (net.ts), and the line goes to the very address that was checked, never to one inside a private network. What a website answers is handed on as it comes,
+// byte for byte: to judge it is the browser's work.
+import { connect, createServer, isIP, type AddressInfo, type LookupFunction, type Socket } from "node:net";
+import { Problem } from "./address.ts";
 import { mustBePublic, publicLookup } from "./net.ts";
 
 export type Ways = {
   /** Throws for an address that nobody may go to. (Node looks no name up when it is an address already.) */ check(u: URL): Promise<void>;
   look: LookupFunction;
 };
+/** How much a question may say before its body, and how long it may take for that. */
+const HEAD = 128 * 1024,
+  HEAD_MS = 30_000;
+
+/** Where a question wants to go, and what is said there first: nothing for a line that stays open, as for https. */
+function asked(head: string): { u: URL; port: number; first?: string } | undefined {
+  const [start, ...lines] = head.split("\r\n"),
+    [, method, target, version] = /^(\S+) (\S+) (HTTP\/1\.[01])$/.exec(start) ?? [];
+  if (!target) return;
+  const u = URL.parse(method === "CONNECT" ? `http://${target}` : target);
+  if (u?.protocol !== "http:" || !u.hostname) return;
+  if (method === "CONNECT") return { u, port: Number(/:(\d+)$/.exec(target)?.[1] ?? 443) };
+  const path = target.replace(/^http:\/\/[^/?#]*/i, ""),
+    kept = lines.filter((l) => !/^(?:connection|proxy-[\w-]+):/i.test(l));
+  return {
+    u,
+    port: Number(u.port || 80),
+    first: [`${method} ${path.startsWith("/") ? "" : "/"}${path} ${version}`, ...kept, "Connection: close", "", ""].join("\r\n"),
+  };
+}
+
 /** Opens it; tells where it listens. It keeps no program from ending. */
 export function openGate({ check, look }: Ways = { check: mustBePublic, look: publicLookup }): Promise<{ at: string; close(): void }> {
-  const allowed = async (u: URL): Promise<string> => {
-    const host = u.hostname.replace(/^\[|\]$/g, "");
-    if (isIP(host)) await check(u);
-    return host;
-  };
-  const line = async (to: string): Promise<Socket> => {
-    const u = new URL(`http://${to}`),
-      host = await allowed(u),
-      port = Number(/:(\d+)$/.exec(to)?.[1] ?? 443);
-    return new Promise((done, no) => {
-      const s = connect({ host, port, lookup: look }, () => done(s.off("error", no))).on("error", no);
+  const open = new Set<Socket>();
+  const server = createServer((from) => {
+    open.add(from);
+    from.on("error", () => from.destroy()).on("close", () => open.delete(from));
+    from.setTimeout(HEAD_MS, () => from.destroy());
+    const no = (status: string) => void from.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`),
+      failed = (e: unknown) => no(e instanceof Problem && e.code === "private" ? "403 Forbidden" : "502 Bad Gateway");
+    let said = Buffer.alloc(0);
+    from.on("data", function read(data: Buffer) {
+      said = Buffer.concat([said, data]);
+      const end = said.indexOf("\r\n\r\n");
+      if (end < 0 && said.length <= HEAD) return;
+      from.off("data", read).pause().setTimeout(0);
+      const to = end < 0 ? undefined : asked(said.toString("latin1", 0, end));
+      if (!to) return no("400 Bad Request");
+      const host = to.u.hostname.replace(/^\[|\]$/g, "");
+      void (isIP(host) ? check(to.u) : Promise.resolve()).then(() => {
+        if (from.destroyed) return;
+        let there = false;
+        const line = connect({ host, port: to.port, lookup: look }, () => {
+          there = true;
+          if (to.first === undefined) from.write("HTTP/1.1 200 OK\r\n\r\n");
+          else line.write(to.first, "latin1");
+          line.write(said.subarray(end + 4));
+          line.pipe(from).pipe(line);
+        });
+        line.on("error", (e) => {
+          if (!there) failed(e);
+        });
+        // (what has come is still handed over before the other side is closed)
+        line.on("close", () => from.destroySoon());
+        from.on("close", () => line.destroy());
+      }, failed);
     });
-  };
-  const server = http
-    .createServer((asks, answer) => {
-      const u = URL.parse(asks.url ?? ""),
-        refuse = () => void (answer.headersSent ? answer.destroy() : answer.writeHead(403).end());
-      if (u?.protocol !== "http:") return refuse();
-      const { "proxy-connection": _, ...headers } = asks.headers;
-      void allowed(u).then(
-        () =>
-          asks.pipe(
-            http
-              .request(u, { method: asks.method, headers, lookup: look, agent: false }, (r) =>
-                r.pipe(answer.writeHead(r.statusCode ?? 502, r.headers)),
-              )
-              .on("error", refuse),
-          ),
-        refuse,
-      );
-    })
-    .on("connect", (asks, from: Duplex, first: Buffer) => {
-      // https, and the lines that stay open
-      from.on("error", () => from.destroy());
-      void line(asks.url ?? "").then(
-        (to) => {
-          for (const [a, b] of [
-            [from, to],
-            [to, from],
-          ])
-            a.on("error", () => b.destroy()).on("close", () => b.destroy());
-          from.write("HTTP/1.1 200 OK\r\n\r\n");
-          if (first.length) to.write(first);
-          to.pipe(from).pipe(to);
-        },
-        () => from.end("HTTP/1.1 403 Forbidden\r\n\r\n"),
-      );
-    });
+  });
   return new Promise((done, no) =>
     server.on("error", no).listen(0, "127.0.0.1", () => {
       server.unref();
       done({
         at: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        close: () => void (server.closeAllConnections(), server.close()),
+        close() {
+          server.close();
+          for (const s of open) s.destroy();
+        },
       });
     }),
   );
