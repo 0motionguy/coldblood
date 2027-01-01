@@ -20,6 +20,8 @@ jobs:
           curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
           echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
           unzip -q docs.zip -d docs
+      - name: Document addresses
+        run: node --test --test-name-pattern="a discovered document" test/coldblood.test.ts
       - name: Compare repeated crawls inside an isolated network
         run: |
           image=node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e

@@ -71,6 +71,7 @@ if (process.send) {
       console.log("SERIES",k?"one spare":"none", stats("elapsed"),stats("cpu"),stats("rss"),hash);
     }
     console.log("PARITY",575,"runs differing",changed,"wall wins",times[1].filter((x,i)=>x.elapsed<times[0][i].elapsed).length,"CPU wins",times[1].filter((x,i)=>x.cpu<times[0][i].cpu).length);
+    assert.equal(changed,0);
   } finally {
     for(const server of servers) server.send(false);
   }
