@@ -1,0 +1,206 @@
+// What is written on a picture: pages of a PDF without a letter in them, and picture files. The words here are drawn out of plain bars, so nobody else's picture is needed.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
+import { isPicture, Problem, read, readPdf, readPicture } from "../src/index.ts";
+
+type Bar = [number, number, number, number];
+/** Letters as bars on a field 10 wide and 14 high, measured from the top left: x, y, width, height. */
+const LETTERS: Record<string, Bar[]> = {
+  T: [
+    [0, 0, 10, 2],
+    [4, 0, 2, 14],
+  ],
+  H: [
+    [0, 0, 2, 14],
+    [8, 0, 2, 14],
+    [0, 6, 10, 2],
+  ],
+  E: [
+    [0, 0, 2, 14],
+    [0, 0, 9, 2],
+    [0, 6, 8, 2],
+    [0, 12, 9, 2],
+  ],
+  F: [
+    [0, 0, 2, 14],
+    [0, 0, 9, 2],
+    [0, 6, 8, 2],
+  ],
+  L: [
+    [0, 0, 2, 14],
+    [0, 12, 9, 2],
+  ],
+  I: [[4, 0, 2, 14]],
+  " ": [],
+};
+/** The bars of a line of text whose upper left corner is (x, y), `size` high. */
+const bars = (text: string, x: number, y: number, size: number): Bar[] =>
+  [...text].flatMap((c, i) =>
+    LETTERS[c].map(([a, b, w, h]): Bar => [x + (i * 13 + a) * (size / 14), y + b * (size / 14), w * (size / 14), h * (size / 14)]),
+  );
+const LINES: [string, number, number][] = [
+  ["THE LIFE", 60, 28],
+  ["TILE THE HILL", 130, 18],
+  ["LET IT FILL THE FILE", 170, 18],
+];
+const ALL = LINES.map(([t]) => t).join(" ");
+
+type Kind = "text" | "shapes" | "nothing";
+/** A PDF whose pages hold text, or the lines above as shapes, or nothing. */
+function pdf(...pages: Kind[]): Buffer {
+  const shapes = LINES.flatMap(([t, y, s]) => bars(t, 60, y, s)).map(
+    ([x, y, w, h]) => `${x.toFixed(2)} ${(792 - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`,
+  );
+  const draw: Record<Kind, string> = {
+    text: "BT /F 12 Tf 60 700 Td (Every word of this page is set in a font.) Tj ET",
+    shapes: shapes.join("\n"),
+    nothing: "",
+  };
+  const objects = [
+    "<</Type/Catalog/Pages 2 0 R>>",
+    `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ")}]>>`,
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+    ...pages.flatMap((p, i) => [
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R>>>>/Contents ${5 + i * 2} 0 R>>`,
+      `<</Length ${draw[p].length}>>stream\n${draw[p]}\nendstream`,
+    ]),
+  ];
+  let out = "%PDF-1.4\n";
+  const at = objects.map((o, i) => {
+    const from = out.length;
+    out += `${i + 1} 0 obj${o}endobj\n`;
+    return from;
+  });
+  return Buffer.from(
+    `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((p) => `${String(p).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`,
+    "latin1",
+  );
+}
+
+/** The same lines as a PNG, black on white. */
+function png(w = 700, h = 260): Buffer {
+  const rows = Buffer.alloc((w + 1) * h, 255);
+  for (let y = 0; y < h; y++) rows[y * (w + 1)] = 0;
+  for (const [x, y, bw, bh] of LINES.flatMap(([t, y, s]) => bars(t, 40, y - 30, s * 1.4)))
+    for (let r = Math.round(y); r < Math.round(y + bh); r++) rows.fill(0, r * (w + 1) + 1 + Math.round(x), r * (w + 1) + 1 + Math.round(x + bw));
+  const part = (kind: string, data: Buffer) => {
+    const b = Buffer.concat([Buffer.from(kind, "latin1"), data]),
+      out = Buffer.alloc(b.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    b.copy(out, 4);
+    out.writeUInt32BE(crc32(b), b.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  return Buffer.concat([
+    Buffer.from([0x89, 80, 78, 71, 13, 10, 26, 10]),
+    part("IHDR", head),
+    part("IDAT", deflateSync(rows)),
+    part("IEND", Buffer.alloc(0)),
+  ]);
+}
+const words = (s: string) =>
+  s
+    .toUpperCase()
+    .replace(/[^A-Z ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+test("letters drawn as shapes are read off the page; one that holds text is read as before, and one that holds nothing stays empty", () => {
+  const got = readPdf(pdf("text", "shapes", "nothing"));
+  assert.equal(got.text.split("\n")[0], "Every word of this page is set in a font.");
+  assert.equal(words(got.text.slice(got.text.indexOf("\n"))), ALL);
+  assert.deepEqual({ ...got, text: "" }, { text: "", pages: 3, read: 3, seen: 1 });
+  assert.deepEqual(readPdf(pdf("text")), { text: "Every word of this page is set in a font.", pages: 1, read: 1 });
+});
+
+test("what is written on a picture file; one that is damaged, or none at all, says so", () => {
+  const file = png();
+  assert.equal(words(readPicture(file)), ALL);
+  assert.throws(() => readPicture(file.subarray(0, 200)), /damaged/);
+  assert.throws(() => readPicture(Buffer.from("GIF89a and then nothing of the kind")), /damaged/);
+  const begins = { "\xff\xd8\xff\xe0": true, "\x89PNG\r\n\x1a\n": true, GIF89a: true, "RIFF\x10\0\0\0WEBPVP8 ": true, "II*\0": true, "MM\0*": true };
+  for (const [head, is] of Object.entries({ ...begins, "BM and other words": false, "%PDF-1.4": false, "<!doctype": false, "": false }))
+    assert.equal(isPicture(Buffer.from(head, "latin1")), is, head);
+});
+
+let site: http.Server,
+  at = "";
+const box = mkdtempSync(join(tmpdir(), "coldblood-eyes-"));
+before(async () => {
+  const files: Record<string, [string, Buffer]> = {
+    "/both.pdf": ["application/pdf", pdf("text", "shapes")],
+    "/sheet.png": ["image/png", png()],
+    "/broken.png": ["image/png", png().subarray(0, 300)],
+    "/blank.pdf": ["application/pdf", pdf("nothing")],
+  };
+  site = http
+    .createServer((req, res) => {
+      const [type, body] = files[req.url!];
+      res.writeHead(200, { "content-type": type }).end(body);
+    })
+    .listen(0, "127.0.0.1");
+  await new Promise((go) => site.once("listening", go));
+  at = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+});
+after(() => {
+  site.close();
+  rmSync(box, { recursive: true });
+});
+const open = { private: true, browser: "never" } as const;
+
+test("a PDF of which one page is a picture comes whole and says what was read off it; so does a picture, and one that cannot be read says why", async () => {
+  const both = await read(`${at}/both.pdf`, open);
+  assert.equal(words(both.markdown), `EVERY WORD OF THIS PAGE IS SET IN A FONT ${ALL}`);
+  assert.deepEqual(
+    [both.kind, both.pages, both.notes],
+    ["pdf", 2, ["1 of 2 pages is a picture and was read off it, so a letter or a figure here and there may be wrong"]],
+  );
+  const sheet = await read(`${at}/sheet.png`, open);
+  assert.deepEqual([words(sheet.markdown), sheet.kind, sheet.title, sheet.notes.length], [ALL, "picture", "sheet.png", 1]);
+  await assert.rejects(read(`${at}/broken.png`, open), (e: Problem) => e.code === "unreadable" && /^this picture cannot be read: it is damaged/.test(e.message));
+  assert.deepEqual((await read(`${at}/blank.pdf`, open)).notes, ["this PDF holds no letters, and no print was found on its pictures"]);
+});
+
+test("pages that are pictures are read side by side and come in their order; when the time is over the letters are there and the rest is named; called off, it ends", async () => {
+  const file = join(box, "scan.pdf");
+  writeFileSync(file, pdf("shapes", "text", "shapes", "shapes"));
+  const all = await read(file);
+  assert.equal(words(all.markdown), `${ALL} EVERY WORD OF THIS PAGE IS SET IN A FONT ${ALL} ${ALL}`);
+  const short = await read(file, { timeoutMs: 1 });
+  assert.equal(short.markdown, "Every word of this page is set in a font.");
+  assert.deepEqual(short.notes, ["3 pages without letters were not looked at in time: they may be pictures, and more time reads more of them"]);
+  assert.equal(readPdf(pdf("shapes"), 0).unseen, 1);
+  const off = new AbortController(),
+    going = read(file, { signal: off.signal });
+  setTimeout(() => off.abort(), 30);
+  await assert.rejects(going, /called off/);
+});
+
+test("a page that breaks the engine costs only itself", () => {
+  const Real = WebAssembly.Instance;
+  let asked = 0;
+  try {
+    (WebAssembly as { Instance: unknown }).Instance = function (mod: WebAssembly.Module, given: WebAssembly.Imports) {
+      const { exports } = new Real(mod, given) as { exports: Record<string, (...a: unknown[]) => number> };
+      const eyes_page = (...a: unknown[]) => {
+        if (asked++ === 0) throw new WebAssembly.RuntimeError("unreachable");
+        return exports.eyes_page(...a);
+      };
+      return { exports: "eyes_page" in exports ? { ...exports, eyes_page } : exports };
+    };
+    const got = readPdf(pdf("shapes", "text", "shapes"));
+    assert.deepEqual([words(got.text), got.seen, got.unseen], [`EVERY WORD OF THIS PAGE IS SET IN A FONT ${ALL}`, 1, undefined]);
+  } finally {
+    WebAssembly.Instance = Real;
+  }
+});

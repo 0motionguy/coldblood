@@ -1,0 +1,218 @@
+/// What does a line of text say? It is cut out of the picture, made forty rows high, and the second network tells of every four places which letter stands there.
+namespace eyes
+
+/// A word and where on its line it stands: parts of the line's length, from its left end on.
+pub struct Said { pub s: str, pub from: f64, pub to: f64 }
+/// What a line says. `sure`: the mean over its letters, from 0 to 1.
+pub struct Line { pub at: Box, pub words: Vec<Said>, pub sure: f64 }
+
+priv const HIGH: u64 = 40
+/// The network makes four places of the line into one; the line's length is a multiple of eight.
+priv const STEP: u64 = 4
+/// A line longer than this many times its height is no line.
+priv const MOST_LONG: f64 = 200.0
+
+/// Both networks, the letters of the second one, and for every letter its number as a capital or small one (0: there is none).
+pub struct Eyes { find: Net, read: Net, letters: Vec<str>, other: Vec<u32> }
+
+/// Reads the file that `pack.mjs` wrote.
+pub fn eyes_of(d: [u8]) -> Option<Eyes> {
+    if d.len() < 8 || !d[..4].eq(b"EYES") { return .None }
+    let at: u64 = 4
+    if size(d, mut at) != 1 { return .None }
+    let find = net_of(d, mut at)
+    let read = net_of(d, mut at)
+    let n = size(d, mut at)
+    let letters: Vec<str> = []
+    for _ in 0..n {
+        let k = d[at].to_u64()
+        letters.push(std.text.from_utf8_lossy(d[at + 1..at + 1 + k]))
+        at += 1 + k
+    }
+    let other: Vec<u32> = []
+    for i in 0..n {
+        let c = turned(code(letters[i]))
+        let found: u32 = 0
+        if c != 0 { for j in 1..n { if code(letters[j]) == c { found = j.to_u32(); break } } }
+        other.push(found)
+    }
+    .Some(Eyes { find, read, letters, other })
+}
+
+/// The number of a text's only letter.
+priv fn code(s: str) -> u32 {
+    for c in s.chars() { return c }
+    0
+}
+
+/// The same letter as a capital or a small one, for the Latin letters whose two forms stand beside each other; 0 for others.
+priv fn turned(c: u32) -> u32 {
+    if c >= 'A' && c <= 'Z' { return c + 32 }
+    if c >= 'a' && c <= 'z' { return c - 32 }
+    if c >= 0xC0 && c <= 0xDE && c != 0xD7 { return c + 32 }
+    if c >= 0xE0 && c <= 0xFE && c != 0xF7 { return c - 32 }
+    let odd = c % 2 == 1
+    if (c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177) { return if odd { c - 1 } else { c + 1 } }
+    if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E) { return if odd { c + 1 } else { c - 1 } }
+    0
+}
+
+// --- cutting out ---
+
+/// The line `b` of the picture as the field that the second network reads, and how many places of it the line fills; none when it is too small or too long to be one. What stands upright is laid down.
+priv fn cut(pic: image.Image, b: Box, mut fields: Vec<Field>) -> Option<u64> {
+    let wide = std.f64.max(length(b, 0, 1), length(b, 3, 2))
+    let high = std.f64.max(length(b, 0, 3), length(b, 1, 2))
+    if wide < 2.0 || high < 2.0 { return .None }
+    let upright = high / wide >= 1.5
+    let (long, low) = if upright { (high, wide) } else { (wide, high) }
+    if long / low > MOST_LONG { return .None }
+    let f = HIGH.to_f64() / low
+    let n = std.f64.max(1.0, std.f64.round_ties_even(long * f)).to_u64()
+    let w = (n + 7) / 8 * 8
+    let d = std.mem.take(mut fields[0].d)
+    if d.len() < HIGH * w * 3 { d = Vec.filled(HIGH * w * 3, 0.0) }
+    // one place to the right in the field is (ax, ay) in the picture, one row down (bx, by)
+    let (ax, ay) = if upright { ((b.x[3] - b.x[0]) / n.to_f64(), (b.y[3] - b.y[0]) / n.to_f64()) } else { ((b.x[1] - b.x[0]) / n.to_f64(), (b.y[1] - b.y[0]) / n.to_f64()) }
+    let (bx, by) = if upright { ((b.x[0] - b.x[1]) / HIGH.to_f64(), (b.y[0] - b.y[1]) / HIGH.to_f64()) } else { ((b.x[3] - b.x[0]) / HIGH.to_f64(), (b.y[3] - b.y[0]) / HIGH.to_f64()) }
+    let x0 = if upright { b.x[1] + bx } else { b.x[0] }
+    let y0 = if upright { b.y[1] + by } else { b.y[0] }
+    // where the line gets smaller, every place is the mean of several
+    let fine: u64 = if f < 0.75 { std.f64.ceil(1.0 / f).to_u64() } else { 1 }
+    let p: [u8] = pic.pixels
+    for r in 0..HIGH {
+        for i in 0..w {
+            let at = (r * w + i) * 3
+            if i >= n { d[at] = 0.0; d[at + 1] = 0.0; d[at + 2] = 0.0; continue }
+            let sum: [f32; 3] = [0.0; 3]
+            if fine == 1 {
+                let x = x0 + ax * i.to_f64() + bx * r.to_f64()
+                let y = y0 + ay * i.to_f64() + by * r.to_f64()
+                curved(p, pic.w, pic.h, x, y, mut sum)
+            } else {
+                for u in 0..fine {
+                    for v in 0..fine {
+                        let s = i.to_f64() + (u.to_f64() + 0.5) / fine.to_f64() - 0.5
+                        let t = r.to_f64() + (v.to_f64() + 0.5) / fine.to_f64() - 0.5
+                        straight(p, pic.w, pic.h, x0 + ax * s + bx * t, y0 + ay * s + by * t, mut sum)
+                    }
+                }
+                for k in 0..3 { sum[k] = sum[k] / (fine * fine).to_f32() }
+            }
+            for k in 0..3 { d[at + k] = std.f32.clamp(sum[2 - k], 0.0, 255.0) * 0.007843138 - 1.0 }
+        }
+    }
+    fields[0] = Field { h: HIGH, w, c: 3, d }
+    .Some(n)
+}
+
+/// Where the point's four bytes begin; outside of the picture its edge goes on.
+@inline
+priv fn dot(w: u32, h: u32, x: i64, y: i64) -> u64 {
+    let a = std.num.clamp(x, 0, w.to_i64() - 1).to_u64()
+    let b = std.num.clamp(y, 0, h.to_i64() - 1).to_u64()
+    (b * w.to_u64() + a) * 4
+}
+
+/// The colour between four points, on top of `sum`. White stands behind what can be seen through.
+priv fn straight(p: [u8], w: u32, h: u32, x: f64, y: f64, mut sum: [f32; 3]) {
+    let fx = std.f64.floor(x)
+    let fy = std.f64.floor(y)
+    let (u, v) = ((x - fx).to_f32(), (y - fy).to_f32())
+    for j in 0..2 {
+        for i in 0..2 {
+            let part = (if i == 0 { 1.0 - u } else { u }) * (if j == 0 { 1.0 - v } else { v })
+            mixed(p, dot(w, h, fx.to_i64() + i.to_i64(), fy.to_i64() + j.to_i64()), part, mut sum)
+        }
+    }
+}
+
+/// The colour on the curve through sixteen points, on top of `sum`.
+priv fn curved(p: [u8], w: u32, h: u32, x: f64, y: f64, mut sum: [f32; 3]) {
+    let fx = std.f64.floor(x)
+    let fy = std.f64.floor(y)
+    let u = bow((x - fx).to_f32())
+    let v = bow((y - fy).to_f32())
+    for j in 0..4 {
+        for i in 0..4 { mixed(p, dot(w, h, fx.to_i64() + i.to_i64() - 1, fy.to_i64() + j.to_i64() - 1), u[i] * v[j], mut sum) }
+    }
+}
+
+@inline
+priv fn mixed(p: [u8], at: u64, part: f32, mut sum: [f32; 3]) {
+    let a = p[at + 3]
+    if a == 255 {
+        for k in 0..3 { sum[k] = sum[k] + p[at + k].to_f32() * part }
+    } else {
+        let s = a.to_f32() * 0.003921569
+        for k in 0..3 { sum[k] = sum[k] + (p[at + k].to_f32() * s + 255.0 * (1.0 - s)) * part }
+    }
+}
+
+/// How much each of four neighbours counts at `t` between the second and the third (OpenCV's cubic).
+priv fn bow(t: f32) -> [f32; 4] {
+    let a: f32 = -0.75
+    let q = 1.0 - t
+    let one = ((a * (t + 1.0) - 5.0 * a) * (t + 1.0) + 8.0 * a) * (t + 1.0) - 4.0 * a
+    let two = ((a + 2.0) * t - (a + 3.0)) * t * t + 1.0
+    let three = ((a + 2.0) * q - (a + 3.0)) * q * q + 1.0
+    [one, two, three, 1.0 - one - two - three]
+}
+
+// --- letters ---
+
+/// How likely number `i` is among all of `v`: `top` is the largest of them, `all` the sum of their powers beside it.
+@inline
+priv fn chance(v: [f32], i: u64, top: f32, all: f64) -> f64 { if v[i] > top - 40.0 { std.f64.exp((v[i] - top).to_f64()) / all } else { 0.0 } }
+
+/// From the network's numbers to words. A letter is told once for as long as it stays the likeliest; number 0 means: nothing new here. The network leaves out blanks more often than it makes them
+/// up, so a blank counts twice, and where two letters stand more than twice as far apart as the others of the line there is one as well.
+priv fn spell(e: Eyes, x: Field, places: u64, b: Box) -> Line {
+    let n = e.letters.len()
+    let blank = n - 1
+    // every letter, where it was seen first and last
+    let which: Vec<u32> = []
+    let first: Vec<u32> = []
+    let until: Vec<u32> = []
+    let sum: f64 = 0.0
+    let last: u64 = 0
+    for t in 0..x.w {
+        let v = x.d[t * n..(t + 1) * n]
+        let best: u64 = 0
+        for i in 1..n { if v[i] > v[best] { best = i } }
+        let top = v[best]
+        let all: f64 = 0.0
+        for i in 0..n { if v[i] > top - 16.0 { all = all + std.f64.exp((v[i] - top).to_f64()) } }
+        let sure = chance(v, best, top, all)
+        let gap = chance(v, blank, top, all)
+        if best != blank && gap * 2.0 > sure { best = blank; sure = gap }
+        if e.other[best] != 0 { sure = std.f64.min(1.0, sure + chance(v, e.other[best].to_u64(), top, all)) }
+        if best == blank { sure = std.f64.min(1.0, sure + chance(v, 0, top, all)) }
+        if best != 0 && best == last { until[until.len() - 1] = t.to_u32() }
+        if best != 0 && best != last {
+            sum = sum + sure
+            which.push(best.to_u32())
+            first.push(t.to_u32())
+            until.push(t.to_u32())
+        }
+        last = best
+    }
+    let steps: Vec<f64> = []
+    for i in 1..which.len() { if which[i].to_u64() != blank && which[i - 1].to_u64() != blank { steps.push((first[i] - first[i - 1]).to_f64()) } }
+    let far = std.f64.max(4.0, middle(move steps) * 2.2)
+    let length = std.f64.max(1.0, places.to_f64() / STEP.to_f64())
+    let words: Vec<Said> = []
+    let s = ""
+    let from: f64 = 0.0
+    let to: f64 = 0.0
+    for i in 0..which.len() {
+        let new = which[i].to_u64() == blank || (i > 0 && (first[i] - first[i - 1]).to_f64() > far)
+        if new && s.len() > 0 { words.push(Said { s: std.mem.take(mut s), from, to }) }
+        if which[i].to_u64() == blank { continue }
+        if s.len() == 0 { from = std.f64.min(1.0, first[i].to_f64() / length) }
+        s.push(e.letters[which[i].to_u64()])
+        to = std.f64.min(1.0, (until[i] + 1).to_f64() / length)
+    }
+    if s.len() > 0 { words.push(Said { s, from, to }) }
+    Line { at: b, words, sure: if which.is_empty() { 0.0 } else { sum / which.len().to_f64() } }
+}

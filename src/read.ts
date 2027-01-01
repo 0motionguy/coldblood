@@ -1,12 +1,14 @@
-// One address or file in, its text out: a web page, a PDF or an Office file, by a plain request first and through the browser on this computer only when that gives nothing.
+// One address or file in, its text out: a web page, a PDF, an Office file or a picture, by a plain request first and through the browser on this computer only when that gives nothing.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findChrome, render } from "./chrome.ts";
+import { pdfAside, pictureAside } from "./crew.ts";
+import { isPicture } from "./eyes.ts";
 import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
-import { isPdf, readPdf, type Pdf } from "./pdf.ts";
+import { isPdf, type Pdf } from "./pdf.ts";
 import { seen, type Seen } from "./seen.ts";
 
 export type ReadOptions = {
@@ -33,21 +35,21 @@ export type ReadOptions = {
   signal?: AbortSignal;
 };
 export type Result = Omit<Page, "kind"> & {
-  /** pdf; document: Word, Excel, PowerPoint, OpenDocument, RTF, a book, a table as text. */
-  kind: Page["kind"] | "pdf" | "document";
+  /** pdf; document: Word, Excel, PowerPoint, OpenDocument, RTF, a book, a table as text; picture: what is written on a photograph or a scan. */
+  kind: Page["kind"] | "pdf" | "document" | "picture";
   status: number;
   /** plain: a single request · browser: the page ran in the Chrome on this computer · file: from the disk */
   via: "plain" | "browser" | "file";
   ms: number;
   /** Of a PDF: how many pages it has. */
   pages?: number;
-  /** What a reader has to know: the text was cut, a scan holds no text, the site turned us away. */
+  /** What a reader has to know: the text was cut, pages were read off their pictures, the site turned us away. */
   notes: string[];
   html?: string;
 };
 
 /** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
-const A_PATH = /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv)$/i;
+const A_PATH = /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|jpe?g|png|gif|webp|bmp|tiff?)$/i;
 /** Reads an address, or a file on this computer. Throws a `Problem` when there is nothing to read. */
 export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
   const t0 = performance.now(),
@@ -58,6 +60,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const what = officeKind(body, "", target);
     if (what) return { ...office(body, what, url, 200, false), via: "file", ms: took() };
+    if (isPicture(body)) return { ...(await picture(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const text = decode(body, ""),
       as = readPage(text, url, o),
       own = as.meta.canonical ?? as.meta["og:url"] ?? "";
@@ -88,6 +91,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       const what = officeKind(got.body, got.type, new URL(got.url).pathname);
       if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
+      if (isPicture(got.body)) return { ...(await picture(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       html = pageOf(got);
       s = await (o.see ?? seen)(html, got.url, got.status, o);
     } catch (e) {
@@ -157,28 +161,49 @@ async function pdf(
 ): Promise<Omit<Result, "via" | "ms">> {
   let got;
   try {
-    got = o.pdf ? await o.pdf(body, ms ?? Infinity, o.signal) : readPdf(body, ms);
+    got = await (o.pdf ?? pdfHere)(body, ms ?? Infinity, o.signal);
   } catch (e) {
     throw new Problem("unreadable", `this PDF cannot be read: ${(e as Error).message}`);
   }
   const notes = [
     ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
     ...(got.read < got.pages ? [`only ${got.read} of ${got.pages} pages were read`] : []),
-    ...(got.text ? [] : ["this PDF holds pictures and no text, as a scan does"]),
+    ...(got.seen ? [`${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it, ${MAY_BE_WRONG}`] : []),
+    ...(got.unseen ? [`${got.unseen} pages without letters were not looked at in time: they may be pictures, and more time reads more of them`] : []),
+    ...(got.text || got.unseen ? [] : ["this PDF holds no letters, and no print was found on its pictures"]),
   ];
-  return {
-    url,
-    title: decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
-    markdown: got.text,
-    links: [],
-    meta: {},
-    data: [],
-    kind: "pdf",
-    status,
-    pages: got.pages,
-    notes,
-  };
+  return { ...bare(url, got.text, status, notes), kind: "pdf", pages: got.pages };
 }
+/** The letters of a PDF are read on this thread, its pictures on others. */
+const pdfHere = (file: Uint8Array, ms: number, off?: AbortSignal) => pdfAside(file, ms, off, true);
+const MAY_BE_WRONG = "so a letter or a figure here and there may be wrong";
+async function picture(
+  body: Uint8Array,
+  url: string,
+  status: number,
+  cut: boolean,
+  o: ReadOptions,
+  ms = Infinity,
+): Promise<Omit<Result, "via" | "ms">> {
+  try {
+    if (cut) throw new Error("it is larger than 25 MB");
+    const text = await pictureAside(body, ms, o.signal);
+    return { ...bare(url, text, status, [text ? `this was read off a picture, ${MAY_BE_WRONG}` : "no print was found on this picture"]), kind: "picture" };
+  } catch (e) {
+    throw new Problem("unreadable", `this picture cannot be read: ${(e as Error).message}`);
+  }
+}
+/** What a file gives that has no title, no links and no data of its own. */
+const bare = (url: string, markdown: string, status: number, notes: string[]) => ({
+  url,
+  title: decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
+  markdown,
+  links: [],
+  meta: {},
+  data: [],
+  status,
+  notes,
+});
 const MOST_LETTERS = 4_000_000;
 function office(body: Uint8Array, what: OfficeKind, url: string, status: number, cut: boolean): Omit<Result, "via" | "ms"> {
   let got;

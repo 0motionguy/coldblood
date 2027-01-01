@@ -1,0 +1,8 @@
+/// What is written on pages that are pictures: a PDF or a picture in, Markdown out. No capabilities: it cannot open files or the network.
+Package {
+    name: "doors"
+    src: "."
+    caps: []
+    deps: [Dep { name: "bpypdf", caps: [] }, Dep { name: "paper", caps: [] }, Dep { name: "image", caps: [] }, Dep { name: "eyes", caps: [] }, Dep { name: "sheet", caps: [] }]
+    ffi: Ffi { symbols: ["eyes_open", "eyes_page", "eyes_picture"] }
+}

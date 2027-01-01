@@ -7,6 +7,7 @@ export { contacts, type Contacts } from "./contacts.ts";
 export { drill, type Door, type Drill, type DrillOptions, type Library, type Line } from "./drill.ts";
 export { crawl, type Crawl, type CrawlOptions } from "./crawl.ts";
 export { select } from "./engine.ts";
+export { isPicture, readPicture } from "./eyes.ts";
 export { closeConnections, Problem } from "./net.ts";
 export { officeKind, readOffice, type Office, type OfficeKind } from "./office.ts";
 export { readPage, type Page } from "./page.ts";

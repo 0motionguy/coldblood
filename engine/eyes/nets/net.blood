@@ -1,0 +1,423 @@
+/// The arithmetic of two small networks: one finds the lines of text in a picture, one reads a line. Nothing in this file knows of letters.
+/// A field is `h` rows of `w` places of `c` channels, the channels of a place beside each other. The weights come in panels of eight channels, so four places times eight channels are
+/// reckoned at once: that is what fits into the registers of WebAssembly.
+namespace eyes
+
+pub struct Field { pub h: u64, pub w: u64, pub c: u64, pub d: Vec<f32> }
+
+/// One step. `kind` and `act` as `pack.mjs` numbers them; `from` and `to` are places in the list of fields. A window of `kh` x `kw` goes over the field in steps of `sh` and `sw` and begins `top`
+/// and `left` outside of it.
+priv struct Layer {
+    kind: u32, act: u32, alpha: f32, from: [u64; 4], many: u64, to: u64
+    kh: u64, kw: u64, sh: u64, sw: u64, top: u64, left: u64, bottom: u64, right: u64
+    ic: u64, oc: u64, f: u64
+    w: Vec<f32>, b: Vec<f32>
+}
+
+pub struct Net { layers: Vec<Layer>, slots: u64, pub out: u64 }
+
+priv const DENSE: u32 = 1
+priv const DEEP: u32 = 2
+priv const POOL: u32 = 3
+priv const MEAN: u32 = 4
+priv const ROWS: u32 = 5
+priv const ADD: u32 = 6
+priv const GATE: u32 = 7
+priv const UP: u32 = 8
+priv const CHAIN: u32 = 9
+priv const SPREAD: u32 = 10
+
+// --- the file ---
+
+/// The next four bytes of `d` as a number; `at` goes behind them.
+priv fn whole(d: [u8], mut at: u64) -> u32 {
+    let v = std.bytes.load_u32_le(d, at)
+    at += 4
+    v
+}
+
+priv fn real(d: [u8], mut at: u64) -> f32 {
+    let v = whole(d, mut at)
+    std.f32.from_bits(v)
+}
+
+priv fn size(d: [u8], mut at: u64) -> u64 {
+    let v = whole(d, mut at)
+    v.to_u64()
+}
+
+/// A number of sixteen bits: sign, five of exponent, ten of fraction.
+priv fn half(b: u32) -> f32 {
+    let e = (b >> 10) & 31
+    if e == 0 { return 0.0 }
+    std.f32.from_bits(((b & 0x8000) << 16) | ((e + 112) << 23) | ((b & 1023) << 13))
+}
+
+/// The network that begins at `at`, which goes behind it.
+pub fn net_of(d: [u8], mut at: u64) -> Net {
+    let n = size(d, mut at)
+    let slots = size(d, mut at)
+    let out = size(d, mut at)
+    let layers: Vec<Layer> = Vec.with_capacity(n)
+    for _ in 0..n {
+        let kind = whole(d, mut at)
+        let act = whole(d, mut at)
+        let alpha = real(d, mut at)
+        let from: [u64; 4] = [0; 4]
+        for i in 0..4 { from[i] = size(d, mut at) }
+        let v: [u64; 16] = [0; 16]
+        for i in 0..16 { v[i] = size(d, mut at) }
+        let form = v[13]
+        let panels = v[14]
+        let per = v[15]
+        let w: Vec<f32> = Vec.filled(panels * per * 8, 0.0)
+        let b: Vec<f32> = Vec.filled(panels * 8, 0.0)
+        for p in 0..panels {
+            for j in 0..8 { b[p * 8 + j] = real(d, mut at) }
+            let scale: [f32; 8] = [1.0; 8]
+            if form == 1 { for j in 0..8 { scale[j] = real(d, mut at) } }
+            for i in 0..per * 8 {
+                if form == 1 {
+                    let q = d[at].to_i32()
+                    at += 1
+                    w[p * per * 8 + i] = (if q > 127 { q - 256 } else { q }).to_f32() * scale[i % 8]
+                } else {
+                    w[p * per * 8 + i] = half(d[at].to_u32() | (d[at + 1].to_u32() << 8))
+                    at += 2
+                }
+            }
+        }
+        layers.push(Layer {
+            kind, act, alpha, from, many: v[0], to: v[1], kh: v[2], kw: v[3], sh: v[4], sw: v[5], top: v[6], left: v[7], bottom: v[8], right: v[9],
+            ic: v[10], oc: v[11], f: v[12], w, b,
+        })
+    }
+    Net { layers, slots, out }
+}
+
+// --- one step after the other ---
+
+/// The field with number `n.out` holds the answer; the question is number 0. Fields are used again and only grow.
+pub fn Net.run(n: Net, mut fields: Vec<Field>) {
+    while fields.len() < n.slots { fields.push(Field { h: 0, w: 0, c: 0, d: [] }) }
+    for l in n.layers {
+        let d = std.mem.take(mut fields[l.to].d)
+        let (h, w, c) = shape(fields, l)
+        if d.len() < h * w * c { d = Vec.filled(h * w * c, 0.0) }
+        let o = d.view_of_mut()
+        if l.kind == DENSE { dense(fields[l.from[0]], l, h, w, mut o) }
+        else if l.kind == DEEP { deep(fields[l.from[0]], l, h, w, mut o) }
+        else if l.kind == POOL { pool(fields[l.from[0]], mut o) }
+        else if l.kind == MEAN { mean(fields[l.from[0]], mut o) }
+        else if l.kind == ROWS { rows(fields[l.from[0]], mut o) }
+        else if l.kind == ADD { add(fields[l.from[0]].d, fields[l.from[1]].d, h * w * c, mut o) }
+        else if l.kind == GATE { gate(fields[l.from[0]], fields[l.from[1]].d, l.f, mut o) }
+        else if l.kind == UP { up(fields[l.from[0]], l.f, mut o) }
+        else if l.kind == CHAIN { chain(fields, l, h * w, c, mut o) }
+        else { spread(fields[l.from[0]], c, mut o) }
+        fields[l.to] = Field { h, w, c, d }
+    }
+}
+
+priv fn shape(fields: Vec<Field>, l: Layer) -> (u64, u64, u64) {
+    let k = l.from[0]
+    let (h, w, c) = (fields[k].h, fields[k].w, fields[k].c)
+    if l.kind == DENSE || l.kind == DEEP { return ((h + l.top + l.bottom - l.kh) / l.sh + 1, (w + l.left + l.right - l.kw) / l.sw + 1, l.oc) }
+    if l.kind == MEAN { return (1, 1, c) }
+    if l.kind == ROWS { return (1, w, c) }
+    if l.kind == UP { return (h * l.f, w * l.f, c) }
+    if l.kind == SPREAD { return (h * 2, w * 2, l.oc) }
+    if l.kind == CHAIN {
+        let sum: u64 = 0
+        for i in 0..l.many { sum += fields[l.from[i]].c }
+        return (h, w, sum)
+    }
+    (h, w, c)
+}
+
+// --- the window goes over the field ---
+
+/// Which part of a window lies inside: from where on, and how many. `at` is its first place, counted from `before` outside of `n`.
+priv fn inside(at: u64, before: u64, k: u64, n: u64) -> (u64, u64) {
+    let from = if at < before { before - at } else { 0 }
+    let to = std.num.min(k, n + before - at)
+    (from, to - from)
+}
+
+/// Of the first `many` places along a side: before `a` and from `b` on the window sticks out.
+priv fn whole_windows(many: u64, step: u64, before: u64, k: u64, n: u64) -> (u64, u64) {
+    let a = std.num.min((before + step - 1) / step, many)
+    let b = if n + before < k { a } else { std.num.min((n + before - k) / step + 1, many) }
+    (a, std.num.max(a, b))
+}
+
+@inline
+priv fn put(v: simd<f32, 8>, n: u64, mut out: [f32], at: u64) {
+    if n >= 8 { v.store_slice(mut out, at); return }
+    let a = v.to_array()
+    for j in 0..n { out[at + j] = a[j] }
+}
+
+/// Every channel that comes out is a sum over all that go in.
+priv fn dense(x: Field, l: Layer, h: u64, w: u64, mut out: [f32]) {
+    let row = x.w * x.c
+    let run = l.kw * x.c
+    let panels = (l.oc + 7) / 8
+    let per = l.kh * run * 8
+    let (a, b) = whole_windows(w, l.sw, l.left, l.kw, x.w)
+    for y in 0..h {
+        let (ky, rows) = inside(y * l.sh, l.top, l.kh, x.h)
+        let y0 = (y * l.sh + ky - l.top) * row
+        let line = y * w * l.oc
+        let i: u64 = 0
+        while i < w {
+            let four = i >= a && i + 4 <= b
+            let (kx, n) = inside(i * l.sw, l.left, l.kw, x.w)
+            let at = y0 + (i * l.sw + kx - l.left) * x.c
+            for p in 0..panels {
+                let weights = l.w[p * per + ky * run * 8..(p + 1) * per]
+                let bias = std.simd.f32x8.load_slice(l.b, p * 8)
+                let to = line + i * l.oc + p * 8
+                let many = l.oc - p * 8
+                if four { four_places(x.d, at, l.sw * x.c, row, rows, run, weights, bias, many, mut out, to, l.oc) }
+                else { one_place(x.d, at, row, rows, n * x.c, weights, kx * x.c * 8, run * 8, bias, many, mut out, to) }
+            }
+            i += if four { 4 } else { 1 }
+        }
+        bend(l.act, l.alpha, mut out[line..line + w * l.oc])
+    }
+}
+
+/// Four places beside each other, eight channels of each.
+@overflow(wrap)
+priv fn four_places(x: [f32], at: u64, step: u64, row: u64, rows: u64, run: u64, w: [f32], bias: simd<f32, 8>, many: u64, mut out: [f32], to: u64, next: u64) {
+    let s0 = bias; let s1 = bias; let s2 = bias; let s3 = bias
+    for r in 0..rows {
+        let o = at + r * row
+        let a0 = x[o..o + run]
+        let a1 = x[o + step..o + step + run]
+        let a2 = x[o + step * 2..o + step * 2 + run]
+        let a3 = x[o + step * 3..o + step * 3 + run]
+        let v = w[r * run * 8..r * run * 8 + run * 8]
+        for k in 0..run {
+            let p = std.simd.f32x8.load_slice(v, k * 8)
+            s0 = s0 + p * std.simd.f32x8.splat(a0[k])
+            s1 = s1 + p * std.simd.f32x8.splat(a1[k])
+            s2 = s2 + p * std.simd.f32x8.splat(a2[k])
+            s3 = s3 + p * std.simd.f32x8.splat(a3[k])
+        }
+    }
+    put(s0, many, mut out, to)
+    put(s1, many, mut out, to + next)
+    put(s2, many, mut out, to + next * 2)
+    put(s3, many, mut out, to + next * 3)
+}
+
+/// One place, where the window may stick out at the side: `run` numbers of each row are there, whose weights begin at `skip`; a row of weights has `stride`.
+@overflow(wrap)
+priv fn one_place(x: [f32], at: u64, row: u64, rows: u64, run: u64, w: [f32], skip: u64, stride: u64, bias: simd<f32, 8>, many: u64, mut out: [f32], to: u64) {
+    let s = bias
+    for r in 0..rows {
+        let a = x[at + r * row..at + r * row + run]
+        let v = w[r * stride + skip..r * stride + skip + run * 8]
+        for k in 0..run { s = s + std.simd.f32x8.load_slice(v, k * 8) * std.simd.f32x8.splat(a[k]) }
+    }
+    put(s, many, mut out, to)
+}
+
+/// Every channel for itself; there are a multiple of sixteen.
+priv fn deep(x: Field, l: Layer, h: u64, w: u64, mut out: [f32]) {
+    let row = x.w * x.c
+    let per = l.kh * l.kw * 8
+    let d: [f32] = x.d
+    let weights: [f32] = l.w
+    let bias: [f32] = l.b
+    for y in 0..h {
+        let (ky, rows) = inside(y * l.sh, l.top, l.kh, x.h)
+        let y0 = (y * l.sh + ky - l.top) * row
+        let line = y * w * x.c
+        for i in 0..w {
+            let (kx, n) = inside(i * l.sw, l.left, l.kw, x.w)
+            let at = y0 + (i * l.sw + kx - l.left) * x.c
+            sixteens(d, at, row, rows, n, x.c, weights, per, (ky * l.kw + kx) * 8, l.kw * 8, bias, mut out[line + i * x.c..line + i * x.c + x.c])
+        }
+        bend(l.act, l.alpha, mut out[line..line + w * x.c])
+    }
+}
+
+/// All channels of one place, sixteen at a time: `rows` times `n` places of the field count, the first at `at`. Reckoned without a check for overflow, which costs a call for every product here;
+/// each number is read and written with a check of its place.
+@overflow(wrap)
+priv fn sixteens(x: [f32], at: u64, row: u64, rows: u64, n: u64, c: u64, w: [f32], per: u64, skip: u64, stride: u64, bias: [f32], mut out: [f32]) {
+    let k: u64 = 0
+    let v0 = skip
+    while k < c {
+        let v1 = v0 + per
+        let s0 = std.simd.f32x8.load_slice(bias, k)
+        let s1 = std.simd.f32x8.load_slice(bias, k + 8)
+        let a = at + k
+        let u = v0
+        for _ in 0..rows {
+            let o = a
+            let q = u
+            for _ in 0..n {
+                s0 = s0 + std.simd.f32x8.load_slice(x, o) * std.simd.f32x8.load_slice(w, q)
+                s1 = s1 + std.simd.f32x8.load_slice(x, o + 8) * std.simd.f32x8.load_slice(w, q + per)
+                o += c
+                q += 8
+            }
+            a += row
+            u += stride
+        }
+        s0.store_slice(mut out, k)
+        s1.store_slice(mut out, k + 8)
+        k += 16
+        v0 = v1 + per
+    }
+}
+
+// --- what is done to every number ---
+
+/// tanh as a quotient of two polynomials (Eigen's), right to the last digit or two of a small number.
+@inline
+priv fn tanh(v: simd<f32, 8>) -> simd<f32, 8> {
+    let x = std.simd.f32x8.clamp(v, -7.905, 7.905)
+    let q = x * x
+    let p = std.simd.f32x8.splat(-2.76076847742355e-16) * q + std.simd.f32x8.splat(2.00018790482477e-13)
+    p = p * q + std.simd.f32x8.splat(-8.60467152213735e-11)
+    p = p * q + std.simd.f32x8.splat(5.12229709037114e-8)
+    p = p * q + std.simd.f32x8.splat(1.48572235717979e-5)
+    p = p * q + std.simd.f32x8.splat(6.37261928875436e-4)
+    p = p * q + std.simd.f32x8.splat(4.89352455891786e-3)
+    let u = std.simd.f32x8.splat(1.19825839466702e-6) * q + std.simd.f32x8.splat(1.18534705686654e-4)
+    u = u * q + std.simd.f32x8.splat(2.2684346324390e-3)
+    u = u * q + std.simd.f32x8.splat(4.89352518554385e-3)
+    p * x / u
+}
+
+@inline
+priv fn bent(act: u32, alpha: f32, x: simd<f32, 8>) -> simd<f32, 8> {
+    let half = std.simd.f32x8.splat(0.5)
+    if act == 1 { return std.simd.f32x8.max(x, std.simd.f32x8.splat(0.0)) }
+    if act == 2 {
+        let u = (x + x * x * x * std.simd.f32x8.splat(0.044715)) * std.simd.f32x8.splat(0.7978845608)
+        return half * x * (std.simd.f32x8.splat(1.0) + tanh(u))
+    }
+    if act == 3 { return x * std.simd.f32x8.clamp(x * std.simd.f32x8.splat(0.16666667) + half, 0.0, 1.0) }
+    if act == 4 { return std.simd.f32x8.clamp(x * std.simd.f32x8.splat(alpha) + half, 0.0, 1.0) }
+    half + half * tanh(x * half)
+}
+
+priv fn bend(act: u32, alpha: f32, mut d: [f32]) {
+    if act == 0 { return }
+    let n = d.len() / 8
+    for i in 0..n { let v = bent(act, alpha, std.simd.f32x8.load_slice(d, i * 8)); v.store_slice(mut d, i * 8) }
+    for i in n * 8..d.len() { let v = bent(act, alpha, std.simd.f32x8.splat(d[i])); d[i] = std.simd.f32x8.lane(v, 0) }
+}
+
+// --- the small steps ---
+
+/// The largest of four neighbours: the place itself, the one to its right, the two below.
+priv fn pool(x: Field, mut out: [f32]) {
+    let row = x.w * x.c
+    let d: [f32] = x.d
+    for y in 0..x.h {
+        let below = std.num.min(y + 1, x.h - 1) * row
+        for i in 0..x.w {
+            let a = y * row + i * x.c
+            let b = y * row + std.num.min(i + 1, x.w - 1) * x.c
+            let e = below + i * x.c
+            let f = below + std.num.min(i + 1, x.w - 1) * x.c
+            for p in 0..x.c / 8 {
+                let k = p * 8
+                let one = std.simd.f32x8.max(std.simd.f32x8.load_slice(d, a + k), std.simd.f32x8.load_slice(d, b + k))
+                let two = std.simd.f32x8.max(std.simd.f32x8.load_slice(d, e + k), std.simd.f32x8.load_slice(d, f + k))
+                std.simd.f32x8.max(one, two).store_slice(mut out, a + k)
+            }
+        }
+    }
+}
+
+/// The mean of every channel over the whole field. Row by row, so that small numbers are not lost beside a large sum.
+priv fn mean(x: Field, mut out: [f32]) {
+    let d: [f32] = x.d
+    let part = std.simd.f32x8.splat(1.0 / (x.h * x.w).to_f32())
+    for p in 0..x.c / 8 {
+        let sum = std.simd.f32x8.splat(0.0)
+        for y in 0..x.h {
+            let s = std.simd.f32x8.splat(0.0)
+            for i in 0..x.w { s = s + std.simd.f32x8.load_slice(d, (y * x.w + i) * x.c + p * 8) }
+            sum = sum + s
+        }
+        (sum * part).store_slice(mut out, p * 8)
+    }
+}
+
+/// The mean of the rows: one row is left.
+priv fn rows(x: Field, mut out: [f32]) {
+    let part = 1.0 / x.h.to_f32()
+    let n = x.w * x.c
+    for i in 0..n {
+        let s: f32 = 0.0
+        for y in 0..x.h { s = s + x.d[y * n + i] }
+        out[i] = s * part
+    }
+}
+
+priv fn add(a: [f32], b: [f32], n: u64, mut out: [f32]) {
+    for i in 0..n / 8 { (std.simd.f32x8.load_slice(a, i * 8) + std.simd.f32x8.load_slice(b, i * 8)).store_slice(mut out, i * 8) }
+    for i in n / 8 * 8..n { out[i] = a[i] + b[i] }
+}
+
+/// Every channel times its own number, and with `f` the field itself on top.
+priv fn gate(x: Field, g: [f32], f: u64, mut out: [f32]) {
+    let d: [f32] = x.d
+    let one = std.simd.f32x8.splat(f.to_f32())
+    for i in 0..x.h * x.w {
+        for p in 0..x.c / 8 {
+            let at = i * x.c + p * 8
+            (std.simd.f32x8.load_slice(d, at) * (std.simd.f32x8.load_slice(g, p * 8) + one)).store_slice(mut out, at)
+        }
+    }
+}
+
+/// Every place `f` times in both directions.
+priv fn up(x: Field, f: u64, mut out: [f32]) {
+    let d: [f32] = x.d
+    let row = x.w * f * x.c
+    for y in 0..x.h {
+        let to = y * f * row
+        for i in 0..x.w * f {
+            let at = (y * x.w + i / f) * x.c
+            let _ = std.slice.copy_from(mut out[to + i * x.c..to + (i + 1) * x.c], d[at..at + x.c])
+        }
+        for k in 1..f { std.slice.copy_within(mut out, to + k * row, to, row) }
+    }
+}
+
+/// The channels of up to four fields behind each other.
+priv fn chain(fields: Vec<Field>, l: Layer, places: u64, c: u64, mut out: [f32]) {
+    let k: u64 = 0
+    for j in 0..l.many {
+        let n = fields[l.from[j]].c
+        let d: [f32] = fields[l.from[j]].d
+        for i in 0..places {
+            let _ = std.slice.copy_from(mut out[i * c + k..i * c + k + n], d[i * n..(i + 1) * n])
+        }
+        k += n
+    }
+}
+
+/// Four times the channels become twice the rows and twice the places.
+priv fn spread(x: Field, c: u64, mut out: [f32]) {
+    let d: [f32] = x.d
+    for y in 0..x.h {
+        for i in 0..x.w {
+            for q in 0..4 {
+                let to = ((y * 2 + q / 2) * x.w * 2 + i * 2 + q % 2) * c
+                let at = (y * x.w + i) * x.c + q * c
+                for k in 0..c { out[to + k] = d[at + k] }
+            }
+        }
+    }
+}

@@ -1,0 +1,468 @@
+/// A page of a PDF as a picture: its photographs, and whatever is drawn as a shape, letters that somebody turned into outlines among them. What is set in a font stays out, that is text already.
+/// It is made to be read and not to be looked at: patterns, shadings and soft edges are left out, and a clip counts as the box around it.
+namespace sheet
+
+/// Points of a picture; a page has as many as its own photographs ask for, up to this.
+priv const MOST_POINTS: f64 = 6.0e6
+/// Points of the picture for a point of the page, when no photograph asks for more: small print is some fifteen of them high.
+priv const FINE: f64 = 2.5
+priv const FINEST: f64 = 6.0
+/// Drawing orders and pieces of outlines of one page.
+priv const MOST_ORDERS: u64 = 3_000_000
+priv const MOST_PIECES: u64 = 4_000_000
+
+/// `w` times `h` points of red, green, blue and 255. `cover` is room to reckon in.
+pub struct Sheet { pub w: u32, pub h: u32, pub p: Vec<u8>, cover: Vec<f32>, orders: u64, pieces: u64 }
+
+@derive(Copy)
+priv struct State {
+    ctm: bpypdf.Mat
+    fill: [u8; 3], line: [u8; 3]
+    /// Off when something is to be painted with a pattern.
+    fills: bool, lines: bool
+    /// One number says how much ink there is and not how much light.
+    fill_ink: bool, line_ink: bool
+    wide: f64
+    x0: f64, y0: f64, x1: f64, y1: f64
+}
+
+/// A piece of an outline from one point to the next. `drawn`: not only there to close it.
+@derive(Copy)
+priv struct Edge { x0: f64, y0: f64, x1: f64, y1: f64, drawn: bool }
+
+priv struct Path { edges: Vec<Edge>, x: f64, y: f64, sx: f64, sy: f64, open: bool }
+
+/// The page `num` as it is shown, turned the way it is meant to be read; and how many points of the picture one point of the page is.
+pub fn sheet_of(d: bpypdf.Doc, num: u32) -> (Sheet, f64) fails { bpypdf.Error } {
+    let b = d.page_box(num, "CropBox")
+    let (wide, high) = (b.x1 - b.x0, b.y1 - b.y0)
+    let turn = d.rotation(num)
+    let page = d.page_dict(num)?
+    let none = bpypdf.Dict.new()
+    let res = d.get_dict(page, "Resources") ?? none
+    let wish = std.f64.clamp(finest(d, res, wide, high, 0), FINE, FINEST)
+    let k = std.f64.max(0.01, std.f64.min(wish, (MOST_POINTS / std.f64.max(1.0, wide * high)).sqrt()))
+    let (pw, ph) = if turn == 90 || turn == 270 { (high, wide) } else { (wide, high) }
+    let w = std.f64.max(1.0, std.f64.round(pw * k)).to_u32()
+    let h = std.f64.max(1.0, std.f64.round(ph * k)).to_u32()
+    let n = w.to_u64() * h.to_u64()
+    let s = Sheet { w, h, p: Vec.filled(n * 4, 255), cover: Vec.filled(n + w.to_u64() + 2, 0.0), orders: 0, pieces: 0 }
+    // from the page's own measure to points of the picture, whose first row is the top one
+    let base = match turn {
+        90 => bpypdf.Mat { a: 0.0, b: k, c: k, d: 0.0, e: -b.y0 * k, f: -b.x0 * k }
+        180 => bpypdf.Mat { a: -k, b: 0.0, c: 0.0, d: k, e: b.x1 * k, f: -b.y0 * k }
+        270 => bpypdf.Mat { a: 0.0, b: -k, c: -k, d: 0.0, e: b.y1 * k, f: b.x1 * k }
+        _ => bpypdf.Mat { a: k, b: 0.0, c: 0.0, d: -k, e: -b.x0 * k, f: b.y1 * k }
+    }
+    let gs = State { ctm: base, fill: [0; 3], line: [0; 3], fills: true, lines: true, fill_ink: false, line_ink: false, wide: 1.0, x0: 0.0, y0: 0.0, x1: w.to_f64(), y1: h.to_f64() }
+    let src = d.content(num)?
+    let active: Vec<u32> = []
+    draw(d, mut s, src, res, gs, mut active)?
+    (s, k)
+}
+
+/// How many points the finest large photograph of the page has for a point of the page, when it fills it.
+priv fn finest(d: bpypdf.Doc, res: bpypdf.Dict, wide: f64, high: f64, depth: u64) -> f64 {
+    let .Some(all) = d.get_dict(res, "XObject") else { return 0.0 }
+    let most: f64 = 0.0
+    for e in all.items {
+        let .Stream(s) = d.resolve(e.val) else { continue }
+        if d.get_name(s.dict, "Subtype") == "Image" {
+            let w = (d.get_int(s.dict, "Width") ?? 0).to_f64()
+            let h = (d.get_int(s.dict, "Height") ?? 0).to_f64()
+            if w * h > 250_000.0 { most = std.f64.max(most, std.f64.min(w / std.f64.max(1.0, wide), h / std.f64.max(1.0, high))) }
+        } else if depth < 8 && d.get_dict(s.dict, "Resources") is .Some(own) { most = std.f64.max(most, finest(d, own, wide, high, depth + 1)) }
+    }
+    most
+}
+
+// --- the drawing orders ---
+
+priv fn draw(d: bpypdf.Doc, mut s: Sheet, src: [u8], res: bpypdf.Dict, start: State, mut active: Vec<u32>) fails { bpypdf.Error } {
+    let gs = start
+    let stack: Vec<State> = []
+    let path = Path { edges: [], x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, open: false }
+    let v: [f64; 8] = [0.0; 8]
+    let count: u64 = 0
+    let name = ""
+    let clip = false
+    let p: u64 = 0
+    let n = src.len()
+    while p < n {
+        let c = src[p]
+        if bpypdf.is_space(c) { p += 1; continue }
+        if bpypdf.is_digit(c) || c == '-' || c == '.' || c == '+' {
+            v[count & 7] = number(src, mut p)
+            count += 1
+            continue
+        }
+        if c == '/' {
+            let from = p + 1
+            p += 1
+            while p < n && bpypdf.is_regular(src[p]) { p += 1 }
+            name = std.text.from_utf8_lossy(src[from..p])
+            continue
+        }
+        if c == '(' || c == '<' || c == '[' || c == '%' {
+            // text and lists: nothing here needs them
+            if c == '%' { p = bpypdf.skip_space(src, p); continue }
+            let before = p
+            let _ = bpypdf.next_token(src, mut p, 0, false) catch { _ => break }
+            if p <= before { p = before + 1 }
+            continue
+        }
+        if !bpypdf.is_regular(c) { p += 1; continue }
+        let op: u32 = 0
+        let from = p
+        while p < n && bpypdf.is_regular(src[p]) { op = (op & 0xffff) << 8 | src[p].to_u32(); p += 1 }
+        s.orders += 1
+        if s.orders > MOST_ORDERS || s.pieces > MOST_PIECES { return }
+        if p - from > 3 { count = 0; continue }
+        // the last six numbers before the order, the first of them first
+        let a: [f64; 6] = [0.0; 6]
+        let many = std.num.min(count, 6)
+        for i in 0..many { a[i] = v[(count - many + i) & 7] }
+        match op {
+            0x71 => if stack.len() < 100_000 { stack.push(gs) }                              // q
+            0x51 => gs = stack.try_pop() ?? gs                                               // Q
+            0x636d => gs.ctm = bpypdf.Mat { a: a[0], b: a[1], c: a[2], d: a[3], e: a[4], f: a[5] }.then(gs.ctm) // cm
+            0x77 => gs.wide = a[0]                                                           // w
+            0x6d => { let q = gs.ctm.at(a[0], a[1]); path.move_to(q.0, q.1) }                // m
+            0x6c => { let q = gs.ctm.at(a[0], a[1]); path.line_to(q.0, q.1, true) }          // l
+            0x63 => path.curve(gs.ctm, a[0], a[1], a[2], a[3], a[4], a[5])                   // c
+            0x76 => {                                                                        // v
+                let q = gs.ctm.at(a[0], a[1])
+                let r = gs.ctm.at(a[2], a[3])
+                path.bend(path.x, path.y, q.0, q.1, r.0, r.1)
+            }
+            0x79 => path.curve(gs.ctm, a[0], a[1], a[2], a[3], a[2], a[3])                   // y
+            0x68 => path.close(true)                                                         // h
+            0x7265 => {                                                                      // re
+                let q = gs.ctm.at(a[0], a[1])
+                let r = gs.ctm.at(a[0] + a[2], a[1])
+                let t = gs.ctm.at(a[0] + a[2], a[1] + a[3])
+                let u = gs.ctm.at(a[0], a[1] + a[3])
+                path.move_to(q.0, q.1)
+                path.line_to(r.0, r.1, true)
+                path.line_to(t.0, t.1, true)
+                path.line_to(u.0, u.1, true)
+                path.close(true)
+            }
+            0x57 | 0x572a => clip = true                                                     // W, W*
+            // n, S, s, f, F, f*, B, B*, b, b*
+            0x6e | 0x53 | 0x73 | 0x66 | 0x46 | 0x662a | 0x42 | 0x422a | 0x62 | 0x622a => {
+                if op == 0x73 || op == 0x62 || op == 0x622a { path.close(true) } else { path.close(false) }
+                s.pieces += path.edges.len()
+                if op != 0x6e && op != 0x53 && op != 0x73 && gs.fills { fill(mut s, gs, path.edges, op == 0x662a || op == 0x422a || op == 0x622a, gs.fill) }
+                if op != 0x6e && op != 0x66 && op != 0x46 && op != 0x662a && gs.lines { stroke(mut s, gs, path.edges) }
+                if clip { narrow(mut gs, path.edges); clip = false }
+                path.edges.clear()
+            }
+            // g, G, rg, RG, k, K
+            0x67 => { gs.fill = colour(a, 1, false); gs.fills = true; gs.fill_ink = false }
+            0x47 => { gs.line = colour(a, 1, false); gs.lines = true; gs.line_ink = false }
+            0x7267 => { gs.fill = colour(a, 3, false); gs.fills = true }
+            0x5247 => { gs.line = colour(a, 3, false); gs.lines = true }
+            0x6b => { gs.fill = colour(a, 4, false); gs.fills = true }
+            0x4b => { gs.line = colour(a, 4, false); gs.lines = true }
+            0x6373 => { gs.fill_ink = is_ink(d, res, name); gs.fills = name != "Pattern"; gs.fill = [0; 3] } // cs
+            0x4353 => { gs.line_ink = is_ink(d, res, name); gs.lines = name != "Pattern"; gs.line = [0; 3] } // CS
+            // sc, scn, SC, SCN: without numbers it is a pattern
+            0x7363 | 0x73636e => if many == 0 { gs.fills = false } else { gs.fill = colour(a, many, gs.fill_ink); gs.fills = true }
+            0x5343 | 0x53434e => if many == 0 { gs.lines = false } else { gs.line = colour(a, many, gs.line_ink); gs.lines = true }
+            0x446f => if name != "" { thing(d, mut s, res, name, gs, mut active)? }          // Do
+            0x4249 => p = bpypdf.skip_inline_image(src, p)                                   // BI
+            _ => {}
+        }
+        count = 0
+        name = ""
+    }
+}
+
+priv fn number(src: [u8], mut p: u64) -> f64 {
+    let before = p
+    let r = try bpypdf.next_token(src, mut p, 0, false)
+    if p <= before { p = before + 1 }
+    match move r {
+        .Ok(t) => if t is .Value(o) { bpypdf.as_num(o) ?? 0.0 } else { 0.0 }
+        .Err(_) => 0.0
+    }
+}
+
+/// `n` numbers as a colour: light, light of three colours, or ink of four.
+priv fn colour(v: [f64; 6], n: u64, ink: bool) -> [u8; 3] {
+    let out: [u8; 3] = [0; 3]
+    for i in 0..3 {
+        let c = if n >= 4 { (1.0 - v[i]) * (1.0 - v[3]) } else if n == 3 { v[i] } else if ink { 1.0 - v[0] } else { v[0] }
+        out[i] = (std.f64.clamp(c, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    }
+    out
+}
+
+/// A colour of its own, such as a printer's, says how much ink there is.
+priv fn is_ink(d: bpypdf.Doc, res: bpypdf.Dict, name: str) -> bool {
+    let .Some(all) = d.get_dict(res, "ColorSpace") else { return false }
+    let .Array(xs) = d.get(all, name) else { return false }
+    if xs.is_empty() { return false }
+    let .Name(kind) = d.resolve(xs[0]) else { return false }
+    kind == "Separation" || kind == "DeviceN"
+}
+
+// --- outlines ---
+
+priv fn Path.move_to(mut p: Path, x: f64, y: f64) {
+    p.close(false)
+    p.x = x; p.y = y; p.sx = x; p.sy = y
+    p.open = true
+}
+
+priv fn Path.line_to(mut p: Path, x: f64, y: f64, drawn: bool) {
+    if x.is_nan() || y.is_nan() { return }
+    p.edges.push(Edge { x0: p.x, y0: p.y, x1: x, y1: y, drawn })
+    p.x = x; p.y = y
+    p.open = true
+}
+
+/// Back to where this outline began.
+priv fn Path.close(mut p: Path, drawn: bool) {
+    if p.open && (p.x != p.sx || p.y != p.sy) { p.line_to(p.sx, p.sy, drawn) }
+    p.open = false
+}
+
+priv fn Path.curve(mut p: Path, m: bpypdf.Mat, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+    let a = m.at(x1, y1)
+    let b = m.at(x2, y2)
+    let c = m.at(x3, y3)
+    p.bend(a.0, a.1, b.0, b.1, c.0, c.1)
+}
+
+/// A curve as straight pieces, more of them the longer it is.
+priv fn Path.bend(mut p: Path, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+    let (x0, y0) = (p.x, p.y)
+    let far = (x1 - x0).abs() + (y1 - y0).abs() + (x2 - x1).abs() + (y2 - y1).abs() + (x3 - x2).abs() + (y3 - y2).abs()
+    if far.is_nan() { return }
+    let n = std.f64.clamp(std.f64.ceil((far * 0.7).sqrt()), 1.0, 40.0).to_u64()
+    for i in 1..n + 1 {
+        let t = i.to_f64() / n.to_f64()
+        let u = 1.0 - t
+        let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+        p.line_to(a * x0 + b * x1 + c * x2 + e * x3, a * y0 + b * y1 + c * y2 + e * y3, true)
+    }
+}
+
+/// The box around the pieces, inside of what may be painted.
+priv fn box_of(gs: State, edges: Vec<Edge>, more: f64) -> (f64, f64, f64, f64) {
+    let x0: f64 = 1.0e18
+    let y0: f64 = 1.0e18
+    let x1: f64 = -1.0e18
+    let y1: f64 = -1.0e18
+    for e in edges {
+        x0 = std.f64.min(x0, std.f64.min(e.x0, e.x1)); x1 = std.f64.max(x1, std.f64.max(e.x0, e.x1))
+        y0 = std.f64.min(y0, std.f64.min(e.y0, e.y1)); y1 = std.f64.max(y1, std.f64.max(e.y0, e.y1))
+    }
+    (std.f64.max(gs.x0, x0 - more), std.f64.max(gs.y0, y0 - more), std.f64.min(gs.x1, x1 + more), std.f64.min(gs.y1, y1 + more))
+}
+
+priv fn narrow(mut gs: State, edges: Vec<Edge>) {
+    if edges.is_empty() { return }
+    let (x0, y0, x1, y1) = box_of(gs, edges, 0.0)
+    gs.x0 = x0; gs.y0 = y0
+    gs.x1 = std.f64.max(x0, x1); gs.y1 = std.f64.max(y0, y1)
+}
+
+/// Paints what lies inside of the pieces. How much of every point is covered is added up along each row (as in Raph Levien's font-rs): a piece tells how much changes where it passes.
+priv fn fill(mut s: Sheet, gs: State, edges: Vec<Edge>, even: bool, c: [u8; 3]) {
+    let (x0, y0, x1, y1) = box_of(gs, edges, 0.0)
+    if edges.is_empty() || x1 <= x0 || y1 <= y0 { return }
+    let left = std.f64.floor(x0)
+    let top = std.f64.floor(y0)
+    let w = (std.f64.ceil(x1) - left).to_u64() + 1
+    let h = (std.f64.ceil(y1) - top).to_u64()
+    if w * h > s.cover.len() { return }
+    let room = s.cover.slice_mut(0, w * h)
+    std.slice.fill(mut room, 0.0)
+    for e in edges { cross(mut room, w, h, e.x0 - left, e.y0 - top, e.x1 - left, e.y1 - top) }
+    // whatever is thinner than a point still leaves a trace, as a line on paper does
+    let from_x = left.to_u64()
+    let from_y = top.to_u64()
+    for y in 0..h {
+        let sum: f32 = 0.0
+        for x in 0..w - 1 {
+            sum = sum + s.cover[y * w + x]
+            let a = if sum < 0.0 { 0.0 - sum } else { sum }
+            if a < 0.004 { continue }
+            let part = if !even { std.f32.min(a, 1.0) } else { let r = a - std.f32.floor(a * 0.5) * 2.0; if r > 1.0 { 2.0 - r } else { r } }
+            blend(mut s.p, ((from_y + y) * s.w.to_u64() + from_x + x) * 4, c, part)
+        }
+    }
+}
+
+@inline
+priv fn blend(mut p: Vec<u8>, at: u64, c: [u8; 3], part: f32) {
+    for k in 0..3 { p[at + k] = (p[at + k].to_f32() * (1.0 - part) + c[k].to_f32() * part + 0.5).to_u8() }
+}
+
+/// What one piece changes in the rows it passes.
+priv fn cross(mut a: [f32], w: u64, h: u64, xa: f64, ya: f64, xb: f64, yb: f64) {
+    if ya == yb { return }
+    let (way, x0, y0, x1, y1) = if ya < yb { (1.0f64, xa, ya, xb, yb) } else { (-1.0f64, xb, yb, xa, ya) }
+    if y1 <= 0.0 || y0 >= h.to_f64() { return }
+    let slope = (x1 - x0) / (y1 - y0)
+    let most = w.to_f64() - 1.001
+    let row = std.f64.max(0.0, std.f64.floor(y0)).to_u64()
+    let last = std.num.min(h, std.f64.ceil(y1).to_u64())
+    while row < last {
+        let from = std.f64.max(row.to_f64(), y0)
+        let to = std.f64.min(row.to_f64() + 1.0, y1)
+        let d = (to - from) * way
+        let p = std.f64.clamp(x0 + (from - y0) * slope, 0.0, most)
+        let q = std.f64.clamp(x0 + (to - y0) * slope, 0.0, most)
+        let (l, r) = if p < q { (p, q) } else { (q, p) }
+        let i = std.f64.floor(l).to_u64()
+        let k = std.f64.floor(r).to_u64()
+        let at = row * w
+        if k == i {
+            let mid = (l + r) / 2.0 - i.to_f64()
+            a[at + i] = a[at + i] + (d * (1.0 - mid)).to_f32()
+            a[at + i + 1] = a[at + i + 1] + (d * mid).to_f32()
+        } else {
+            // the piece passes several points of this row: each gets what lies to its right
+            let per = 1.0 / (r - l)
+            let before: f64 = 0.0
+            for x in i..k + 1 {
+                let u = std.f64.max(l, x.to_f64())
+                let v = std.f64.min(r, x.to_f64() + 1.0)
+                let part = (v - u) * per
+                let mid = (u + v) / 2.0 - x.to_f64()
+                // covered of this point by what passed before it, and by the part inside of it
+                let here = before + part * (1.0 - mid)
+                let carried = before + part
+                a[at + x] = a[at + x] + (d * (here - before)).to_f32()
+                a[at + x + 1] = a[at + x + 1] + (d * (carried - here)).to_f32()
+                before = carried
+            }
+        }
+        row += 1
+    }
+}
+
+/// Paints along the pieces, a point wide at least.
+priv fn stroke(mut s: Sheet, gs: State, edges: Vec<Edge>) {
+    let m = gs.ctm
+    let half = std.f64.max(1.0, gs.wide * (m.a * m.d - m.b * m.c).abs().sqrt()) / 2.0
+    let around: Vec<Edge> = []
+    for e in edges {
+        if !e.drawn { continue }
+        let dx = e.x1 - e.x0
+        let dy = e.y1 - e.y0
+        let len = (dx * dx + dy * dy).sqrt()
+        let (ux, uy) = if len > 0.0 { (dx / len * half, dy / len * half) } else { (half, 0.0f64) }
+        let (ax, ay, bx, by) = (e.x0 - uy, e.y0 + ux, e.x1 - uy, e.y1 + ux)
+        let (cx, cy, fx, fy) = (e.x1 + uy, e.y1 - ux, e.x0 + uy, e.y0 - ux)
+        around.push(Edge { x0: ax, y0: ay, x1: bx, y1: by, drawn: true })
+        around.push(Edge { x0: bx, y0: by, x1: cx, y1: cy, drawn: true })
+        around.push(Edge { x0: cx, y0: cy, x1: fx, y1: fy, drawn: true })
+        around.push(Edge { x0: fx, y0: fy, x1: ax, y1: ay, drawn: true })
+    }
+    fill(mut s, gs, around, false, gs.line)
+}
+
+// --- photographs, and drawings in the drawing ---
+
+priv fn thing(d: bpypdf.Doc, mut s: Sheet, res: bpypdf.Dict, name: str, gs: State, mut active: Vec<u32>) fails { bpypdf.Error } {
+    let .Some(all) = d.get_dict(res, "XObject") else { return }
+    let .Some(num) = bpypdf.ref_of(all, name) else { return }
+    let .Stream(x) = d.at(num) else { return }
+    let kind = d.get_name(x.dict, "Subtype")
+    if kind == "Image" { photograph(d, mut s, num, x.dict, gs); return }
+    if kind != "Form" || active.contains(num) || active.len() > 20 { return }
+    let src = try { d.decode(x, d.max_stream)?.bytes } catch {
+        bpypdf.Error.Limit(m) => fail bpypdf.Error.Limit(m)
+        _ => return
+    }
+    let own = gs
+    own.ctm = d.read_mat(d.get(x.dict, "Matrix")).then(gs.ctm)
+    active.push(num)
+    draw(d, mut s, src, d.get_dict(x.dict, "Resources") ?? res, own, mut active)?
+    let _ = active.try_pop()
+}
+
+/// A photograph on its place. One that cannot be read leaves the paper white.
+priv fn photograph(d: bpypdf.Doc, mut s: Sheet, num: u32, x: bpypdf.Dict, gs: State) {
+    let stencil = d.get(x, "ImageMask") is .Bool(true)
+    if stencil && !gs.fills { return }
+    let .Some(pic) = picture(d, num) else { return }
+    // its own opacity, where the engine did not put it into the picture
+    let veil = if bpypdf.ref_of(x, "SMask") is .Some(m) { picture(d, m) } else { Option<image.Image>.None }
+    let m = gs.ctm
+    // the unit square with its first row on top: (0, 0) of the picture lies at (e + c, f + d)
+    let area = bpypdf.Rect.new(0.0, 0.0, 1.0, 1.0).under(m)
+    let x0 = std.f64.max(gs.x0, area.x0)
+    let y0 = std.f64.max(gs.y0, area.y0)
+    let x1 = std.f64.min(gs.x1, area.x1)
+    let y1 = std.f64.min(gs.y1, area.y1)
+    let det = m.a * m.d - m.b * m.c
+    if x1 <= x0 || y1 <= y0 || det.abs() < 1.0e-6 { return }
+    // first as many points as it gets here, so that none is lost, then each to its place
+    let tw = std.f64.clamp(std.f64.round((m.a * m.a + m.b * m.b).sqrt()), 1.0, 20_000.0)
+    let th = std.f64.clamp(std.f64.round((m.c * m.c + m.d * m.d).sqrt()), 1.0, 20_000.0)
+    let w = std.num.min(pic.w, tw.to_u32())
+    let h = std.num.min(pic.h, th.to_u32())
+    let small = if w == pic.w && h == pic.h { move pic } else { image.resample(pic, w, h, .Bilinear) catch { _ => return } }
+    let q: [u8] = small.pixels
+    let last_y = std.num.min(std.f64.ceil(y1).to_u64(), s.h.to_u64())
+    let last_x = std.num.min(std.f64.ceil(x1).to_u64(), s.w.to_u64())
+    for y in std.f64.floor(y0).to_u64()..last_y {
+        for i in std.f64.floor(x0).to_u64()..last_x {
+            let px = i.to_f64() + 0.5 - m.e
+            let py = y.to_f64() + 0.5 - m.f
+            let u = (px * m.d - py * m.c) / det
+            let v = 1.0 - (py * m.a - px * m.b) / det
+            if u < 0.0 || u >= 1.0 || v < 0.0 || v >= 1.0 { continue }
+            let at = ((v * h.to_f64()).to_u64() * w.to_u64() + (u * w.to_f64()).to_u64()) * 4
+            let part = q[at + 3].to_f32() * 0.003921569
+            let c: [u8; 3] = if stencil { gs.fill } else { [q[at], q[at + 1], q[at + 2]] }
+            if stencil { part = 1.0 - q[at].to_f32() * 0.003921569 }
+            if veil is .Some(z) { part = part * z.pixels[((v * z.h.to_f64()).to_u64() * z.w.to_u64() + (u * z.w.to_f64()).to_u64()) * 4].to_f32() * 0.003921569 }
+            if part > 0.004 { blend(mut s.p, (y * s.w.to_u64() + i) * 4, c, std.f32.min(part, 1.0)) }
+        }
+    }
+}
+
+priv fn picture(d: bpypdf.Doc, num: u32) -> Option<image.Image> {
+    if d.at(num) is .Stream(s) {
+        let kinds = d.filters(s.dict)
+        if kinds.contains("CCITTFaxDecode") { return fax_of(d, s) }
+        if kinds.contains("JBIG2Decode") { return jbig_of(d, s) }
+    }
+    let f = try { d.picture_file(num)? } catch { _ => return .None }
+    if f.ext != "jpg" && f.ext != "png" { return .None }
+    photo(f.bytes)
+}
+
+/// A picture out of its file. A very fine photograph is unpacked at half its size, or at a quarter; of any other kind that large there is no smaller one to be had, and it stays shut.
+priv fn photo(file: [u8]) -> Option<image.Image> {
+    let any = image.Caps { max_pixels: 268_000_000, max_chunks: 4096 }
+    let head = image.inspect(file, any) catch { _ => return .None }
+    let n = head.w.to_u64() * head.h.to_u64()
+    if head.format is .Jpeg && n > 24_000_000 {
+        let pic = image.jpeg_decode_with(file, any, image.JpegOptions { scale: if n > 96_000_000 { 2 } else { 4 } }) catch { _ => return .None }
+        return .Some(pic)
+    }
+    let pic = image.decode(file, image.Caps.default()) catch { _ => return .None }
+    .Some(pic)
+}
+
+/// Where a point of a sheet twenty wide begins.
+priv fn spot(x: u64, y: u64) -> u64 { (y * 20 + x) * 4 }
+
+test "a square drawn as an outline is dark inside and white outside, with a hole in it where another one turns the other way" {
+    let s = Sheet { w: 20, h: 20, p: Vec.filled(20 * 20 * 4, 255), cover: Vec.filled(500, 0.0), orders: 0, pieces: 0 }
+    let gs = State { ctm: bpypdf.Mat.id(), fill: [0; 3], line: [0; 3], fills: true, lines: true, fill_ink: false, line_ink: false, wide: 1.0, x0: 0.0, y0: 0.0, x1: 20.0, y1: 20.0 }
+    let p = Path { edges: [], x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, open: false }
+    p.move_to(2.0, 2.0); p.line_to(16.0, 2.0, true); p.line_to(16.0, 16.0, true); p.line_to(2.0, 16.0, true)
+    p.move_to(6.0, 6.0); p.line_to(6.0, 12.0, true); p.line_to(12.0, 12.0, true); p.line_to(12.0, 6.0, true)
+    p.close(false)
+    fill(mut s, gs, p.edges, false, [0, 0, 0])
+    assert s.p[spot(3, 3)] == 0 && s.p[spot(8, 8)] == 255 && s.p[spot(14, 14)] == 0 && s.p[spot(17, 3)] == 255 && s.p[spot(0, 0)] == 255
+}

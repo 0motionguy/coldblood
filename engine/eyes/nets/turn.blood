@@ -1,0 +1,149 @@
+/// Which way up is a picture? A telephone writes it into the file, a scanner does not: then the lines tell it, by how they lie and by how well they read one way and the other.
+namespace eyes
+
+/// What is written on a picture, and how large it is once it stands upright: the places of the lines are those of that one.
+pub struct Found { pub lines: Vec<Line>, pub w: u32, pub h: u32 }
+
+/// Lines that are tried both ways, the largest ones first.
+priv const TRIED: u64 = 8
+
+/// Every line of a picture, without those that the second network is less sure of than \`least\`.
+pub fn Eyes.look(e: Eyes, mut fields: Vec<Field>, pic: image.Image, least: f64) -> Found fails { image.Error } {
+    let boxes = boxes_of(e.find, mut fields, pic)?
+    if lies(boxes) {
+        // laid down one way the lines read, the other way they stand on their heads
+        let up = if e.reads_turned(mut fields, pic, boxes) { 1u32 } else { 3u32 }
+        let other = quarter(pic, up)
+        let again = boxes_of(e.find, mut fields, other)?
+        return Found { lines: e.read_all(mut fields, other, again, least), w: other.w, h: other.h }
+    }
+    let lines = e.read_all(mut fields, pic, boxes, 0.0)
+    let all: Vec<f64> = [l.sure for l in lines]
+    if all.len() > 2 && middle(move all) < 0.9 && e.reads_turned(mut fields, pic, boxes) {
+        let other = quarter(pic, 2)
+        let again = boxes_of(e.find, mut fields, other)?
+        return Found { lines: e.read_all(mut fields, other, again, least), w: other.w, h: other.h }
+    }
+    let kept: Vec<Line> = []
+    for l in move lines { if l.sure >= least { kept.push(l) } }
+    Found { lines: kept, w: pic.w, h: pic.h }
+}
+
+priv fn Eyes.read_all(e: Eyes, mut fields: Vec<Field>, pic: image.Image, boxes: Vec<Box>, least: f64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for b in boxes {
+        let .Some(n) = cut(pic, b, mut fields) else { continue }
+        e.read.run(mut fields)
+        let line = spell(e, fields[e.read.out], n, b)
+        if line.words.len() > 0 && line.sure >= least { out.push(line) }
+    }
+    out
+}
+
+/// Do most of the lines run from top to bottom?
+priv fn lies(boxes: Vec<Box>) -> bool {
+    let tall: u64 = 0
+    let flat: u64 = 0
+    for b in boxes {
+        let part = length(b, 0, 1) / std.f64.max(0.1, length(b, 0, 3))
+        if part >= 1.5 { flat += 1 } else if part <= 0.667 { tall += 1 }
+    }
+    tall + flat >= 8 && tall > flat
+}
+
+/// Do the largest lines read better when they are turned round?
+priv fn Eyes.reads_turned(e: Eyes, mut fields: Vec<Field>, pic: image.Image, boxes: Vec<Box>) -> bool {
+    let order: Vec<Box> = boxes.clone()
+    order.sort_by { a, b => if size_of_box(a) > size_of_box(b) { .Less } else if size_of_box(a) < size_of_box(b) { .Greater } else { .Equal } }
+    let one: f64 = 0.0
+    let two: f64 = 0.0
+    let wins: u64 = 0
+    let n = std.num.min(TRIED, order.len())
+    for i in 0..n {
+        let .Some(k) = cut(pic, order[i], mut fields) else { continue }
+        e.read.run(mut fields)
+        let a = spell(e, fields[e.read.out], k, order[i]).sure
+        let .Some(_) = cut(pic, order[i], mut fields) else { continue }
+        round(mut fields[0], k)
+        e.read.run(mut fields)
+        let b = spell(e, fields[e.read.out], k, order[i]).sure
+        one = one + a
+        two = two + b
+        if b > a + 0.05 { wins += 1 }
+    }
+    wins * 2 > n && two > one + 0.05 * n.to_f64()
+}
+
+priv fn size_of_box(b: Box) -> f64 { length(b, 0, 1) * length(b, 0, 3) }
+
+/// The first \`n\` places of a line's field turned round, so that the last one of the lowest row comes first.
+priv fn round(mut f: Field, n: u64) {
+    let all = f.h * n
+    for i in 0..all / 2 {
+        let a = (i / n * f.w + i % n) * 3
+        let k = all - 1 - i
+        let b = (k / n * f.w + k % n) * 3
+        for c in 0..3 {
+            let t = f.d[a + c]
+            f.d[a + c] = f.d[b + c]
+            f.d[b + c] = t
+        }
+    }
+}
+
+/// A picture turned clockwise by \`n\` quarters.
+pub fn quarter(pic: image.Image, n: u32) -> image.Image {
+    let (w, h) = (pic.w.to_u64(), pic.h.to_u64())
+    let (wide, high) = if n % 2 == 1 { (h, w) } else { (w, h) }
+    let p: Vec<u8> = Vec.filled(w * h * 4, 255)
+    let d: [u8] = pic.pixels
+    for y in 0..h {
+        for x in 0..w {
+            let to = if n == 1 { x * wide + (h - 1 - y) } else if n == 2 { (h - 1 - y) * wide + (w - 1 - x) } else if n == 3 { (w - 1 - x) * wide + y } else { y * wide + x }
+            for c in 0..3 { p[to * 4 + c] = d[(y * w + x) * 4 + c] }
+            p[to * 4 + 3] = d[(y * w + x) * 4 + 3]
+        }
+    }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: p }
+}
+
+/// By how many quarters a JPEG has to be turned clockwise, as the camera wrote it into the file (EXIF, orientation 3, 6 and 8).
+pub fn told_turn(d: [u8]) -> u32 {
+    if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 { return 0 }
+    let at: u64 = 2
+    while at + 4 < d.len() && d[at] == 0xFF {
+        let size = d[at + 2].to_u64() * 256 + d[at + 3].to_u64()
+        if d[at + 1] == 0xDA || size < 2 { return 0 }
+        if d[at + 1] == 0xE1 && size > 16 && at + 2 + size <= d.len() && d[at + 4..at + 8].eq(b"Exif") { return of_exif(d[at + 10..at + 2 + size]) }
+        at += 2 + size
+    }
+    0
+}
+
+/// The entry with number 0x0112 of the first list; the numbers stand either way round.
+priv fn of_exif(d: [u8]) -> u32 {
+    if d.len() < 14 { return 0 }
+    let small = d[0] == 'I'
+    let list = four(d, 4, small).to_u64()
+    if list + 2 > d.len() { return 0 }
+    let n = two(d, list, small).to_u64()
+    for i in 0..n {
+        let at = list + 2 + i * 12
+        if at + 12 > d.len() { return 0 }
+        if two(d, at, small) == 0x0112 {
+            let v = two(d, at + 8, small)
+            return if v == 3 { 2 } else if v == 6 { 1 } else if v == 8 { 3 } else { 0 }
+        }
+    }
+    0
+}
+
+priv fn two(d: [u8], at: u64, small: bool) -> u32 {
+    let (a, b) = (d[at].to_u32(), d[at + 1].to_u32())
+    if small { b * 256 + a } else { a * 256 + b }
+}
+
+priv fn four(d: [u8], at: u64, small: bool) -> u32 {
+    let (a, b) = (two(d, at, small), two(d, at + 2, small))
+    if small { b << 16 | a } else { a << 16 | b }
+}

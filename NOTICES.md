@@ -1,6 +1,6 @@
 # What is inside, and whose it is
 
-Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from source by the Dockerfiles in `engine/` and hold work of others. Every licence stands in full in `engine/licenses/`.
+Coldblood itself is MIT (`LICENSE`). Its nine WebAssembly files are built from source by the Dockerfiles in `engine/` and hold work of others. Every licence stands in full in `engine/licenses/`.
 
 **`wasm/page.wasm.br`**, web page to Markdown, written in Blood
 
@@ -23,6 +23,12 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
   Ours is what makes tables, headings and paragraphs out of the places of the words, and what puts the prices of a list beside its items (`engine/pdf/paper`).
 - [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 - `engine/harden-wasm.mjs`, which puts the limits on work and memory into every file, is pdfsheaf's. Two things in it are ours, they make the limits cost less: a counter in a local, short copies in place. Its first lines say so.
+
+**`wasm/eyes.wasm.br`**, what is written on pages that are pictures, written in Blood
+
+- The two networks in it are [sumoOCR-tiny](https://github.com/docsumo/sumoOCR-tiny) at commit `09471fb`, Apache License 2.0, © 2026 Docsumo: `det.onnx` and `rec.onnx`, the same numbers in another order (`engine/eyes/pack.mjs`). They were made of PP-OCRv6 tiny of [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), Apache License 2.0, © PaddlePaddle Authors. Both stand in `engine/licenses/sumoOCR-NOTICE.txt`.
+- [pdfsheaf](https://github.com/Hilani/pdfsheaf) at commit `78be2f0`, BSD 3-Clause, as above, unchanged: what opens the file and unpacks it.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, MIT, © 2026 Anomaly: its package for pictures (`pkg/image`), unchanged, and its standard library. How a page is painted, a line is found and read, and the networks are reckoned (`engine/eyes`) is ours; so are the readers of fax and JBIG2 in it.
 
 **`wasm/site.wasm.br`**, what a website is built with and who stands behind it, written in Blood
 

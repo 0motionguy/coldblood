@@ -4,7 +4,7 @@ import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { compiled } from "./engine.ts";
 import type { PageOptions } from "./page.ts";
-import { readPdf, type Pdf } from "./pdf.ts";
+import { bareOf, readLetters, together, type Pages, type Pdf } from "./pdf.ts";
 import { seen, type Seen } from "./seen.ts";
 
 const AT_HOME = 8,
@@ -31,28 +31,95 @@ function hire(): Hand {
   return hand;
 }
 const SHORT = 300_000,
-  ASIDE = Math.max(1, Math.min(4, availableParallelism() - 1)),
-  waiting: (() => void)[] = [];
-let aside = 0;
-/** A PDF where others wait meanwhile: a long one takes seconds, and on a thread of its own an agent is heard and a crawl gets its other answers. `off` ends it at once. */
-export async function pdfAside(file: Uint8Array, ms: number, off?: AbortSignal): Promise<Pdf> {
-  if (file.length < SHORT) return readPdf(file, ms);
-  while (aside >= ASIDE) await new Promise<void>((free) => waiting.push(free));
-  aside++;
-  const w = new Worker(new URL(HAND, import.meta.url), { workerData: { file, ms, paper: compiled("paper"), pdf: compiled("pdf") } });
+  ASIDE = Math.max(1, Math.min(4, availableParallelism() - 1));
+/** So many at a time; the others wait for a place. */
+function places(most: number) {
+  const waiting: (() => void)[] = [];
+  let taken = 0;
+  return async <A>(work: () => Promise<A>): Promise<A> => {
+    while (taken >= most) await new Promise<void>((free) => waiting.push(free));
+    taken++;
+    try {
+      return await work();
+    } finally {
+      taken--;
+      waiting.shift()?.();
+    }
+  };
+}
+const forLetters = places(ASIDE),
+  forPictures = places(ASIDE); // (so a long scan does not keep the letters of others waiting)
+class Late extends Error {}
+type Ask = <B>(question?: unknown) => Promise<B>;
+/** A thread with one file, that `use` puts questions to. `off` ends it at once, and so does the time, where there is a last moment for it. */
+async function onThread(workerData: object, use: (ask: Ask) => Promise<void>, off?: AbortSignal, ends = Infinity): Promise<void> {
+  const left = ends - performance.now();
+  if (off?.aborted || left <= 0) throw off?.aborted ? new Error("it was called off") : new Late();
+  const w = new Worker(new URL(HAND, import.meta.url), { workerData });
+  let late: ReturnType<typeof setTimeout> | undefined,
+    called = () => {};
   try {
-    return await new Promise<Pdf>((done, no) => {
-      const end = () => no(new Error("it was called off"));
-      if (off?.aborted) return end();
-      off?.addEventListener("abort", end, { once: true });
-      w.once("message", (m: { said?: Pdf; no?: string }) => (m.said ? done(m.said) : no(new Error(m.no))));
+    await new Promise<void>((done, no) => {
+      called = () => no(new Error("it was called off"));
+      off?.addEventListener("abort", called, { once: true });
+      if (left < Infinity) late = setTimeout(() => no(new Late()), left);
       w.once("error", no);
+      use(
+        (question) =>
+          new Promise((said, not) => {
+            w.once("message", (m) => ("no" in m ? not(new Error(m.no)) : said(m.said)));
+            if (question !== undefined) w.postMessage(question);
+          }),
+      ).then(done, no);
     });
   } finally {
+    clearTimeout(late);
+    off?.removeEventListener("abort", called);
     void w.terminate();
-    aside--;
-    waiting.shift()?.();
   }
+}
+
+/**
+ * A PDF, where others wait meanwhile: a long one takes seconds, and on a thread of its own an agent is heard and a crawl gets its other answers. `off` ends it at once. Pages that are pictures
+ * are looked at on several threads, for as long as the time allows, each thread one page after the other. `home`: its letters are read on this thread, however many there are.
+ */
+export async function pdfAside(file: Uint8Array, ms: number, off?: AbortSignal, home = file.length < SHORT): Promise<Pdf> {
+  const ends = performance.now() + ms;
+  let letters: Pages;
+  if (home) letters = readLetters(file, ms);
+  else
+    await forLetters(() =>
+      onThread({ file, ms, paper: compiled("paper"), pdf: compiled("pdf") }, async (ask) => void (letters = await ask<Pages>()), off),
+    );
+  const bare = bareOf(letters!),
+    seen: (string | undefined)[] = bare.map(() => undefined);
+  if (!bare.length) return together(letters!, bare, seen);
+  const shared = new Uint8Array(new SharedArrayBuffer(file.length)); // one copy for all of them
+  shared.set(file);
+  let next = 0;
+  const look = async (ask: Ask) => {
+    for (let k = next++; k < bare.length; k = next++) seen[k] = await ask<string>(bare[k]);
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(ASIDE, bare.length) }, () =>
+      forPictures(() => onThread({ look: shared, eyes: compiled("eyes") }, look, off, ends)).catch((e: Error) => {
+        if (off?.aborted) throw e; // (else what was read by then is kept, and the letters are)
+      }),
+    ),
+  );
+  return together(letters!, bare, seen);
+}
+/** What is written on a picture, as Markdown. */
+export async function pictureAside(picture: Uint8Array, ms: number, off?: AbortSignal): Promise<string> {
+  let text = "";
+  try {
+    await forPictures(() =>
+      onThread({ picture, eyes: compiled("eyes") }, async (ask) => void (text = await ask<string>()), off, performance.now() + ms),
+    );
+  } catch (e) {
+    throw e instanceof Late ? new Error("there was no time to read it") : e;
+  }
+  return text;
 }
 export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))) {
   let pages = 0;

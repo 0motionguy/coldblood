@@ -11,6 +11,7 @@ import { brotliDecompressSync, gzipSync } from "node:zlib";
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
 import { pace } from "../src/crawl.ts";
+import { ENGINES } from "../src/engine.ts";
 import { answer } from "../src/mcp.ts";
 import { decode, get, isPrivate, Problem } from "../src/net.ts";
 import { delayOf, mayRead, parseRobots } from "../src/robots.ts";
@@ -90,7 +91,7 @@ const tooMuch = (): never => {
 const older = (file: Uint8Array): ReturnType<typeof readPdf> => withPaper(tooMuch, () => readPdf(file));
 
 test("the engines are sealed: no import at all, and a counter that ends them", () => {
-  for (const which of ["page", "paper", "pdf", "places", "judge", "mcp"]) {
+  for (const which of ENGINES) {
     const mod = new WebAssembly.Module(brotliDecompressSync(readFileSync(new URL(`../wasm/${which}.wasm.br`, import.meta.url))));
     assert.deepEqual(WebAssembly.Module.imports(mod), [], which);
     assert.ok(

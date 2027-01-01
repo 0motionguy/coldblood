@@ -1,0 +1,183 @@
+/// Scans in black and white as fax machines send them, and most office scanners after them: every row is told as the lengths of its white and black runs (T.4), or by what differs from the row above
+/// (T.6).
+namespace sheet
+
+/// The codes for runs of 0, 1, 2 .. 63 points, then of 64, 128 .. 1728.
+priv const WHITE: str = "00110101 000111 0111 1000 1011 1100 1110 1111 10011 10100 00111 01000 001000 000011 110100 110101 101010 101011 0100111 0001100 0001000 0010111 0000011 0000100 0101000 0101011 0010011 0100100 0011000 00000010 00000011 00011010 00011011 00010010 00010011 00010100 00010101 00010110 00010111 00101000 00101001 00101010 00101011 00101100 00101101 00000100 00000101 00001010 00001011 01010010 01010011 01010100 01010101 00100100 00100101 01011000 01011001 01011010 01011011 01001010 01001011 00110010 00110011 00110100 11011 10010 010111 0110111 00110110 00110111 01100100 01100101 01101000 01100111 011001100 011001101 011010010 011010011 011010100 011010101 011010110 011010111 011011000 011011001 011011010 011011011 010011000 010011001 010011010 011000 010011011"
+priv const BLACK: str = "0000110111 010 11 10 011 0011 0010 00011 000101 000100 0000100 0000101 0000111 00000100 00000111 000011000 0000010111 0000011000 0000001000 00001100111 00001101000 00001101100 00000110111 00000101000 00000010111 00000011000 000011001010 000011001011 000011001100 000011001101 000001101000 000001101001 000001101010 000001101011 000011010010 000011010011 000011010100 000011010101 000011010110 000011010111 000001101100 000001101101 000011011010 000011011011 000001010100 000001010101 000001010110 000001010111 000001100100 000001100101 000001010010 000001010011 000000100100 000000110111 000000111000 000000100111 000000101000 000001011000 000001011001 000000101011 000000101100 000001011010 000001100110 000001100111 0000001111 000011001000 000011001001 000001011011 000000110011 000000110100 000000110101 0000001101100 0000001101101 0000001001010 0000001001011 0000001001100 0000001001101 0000001110010 0000001110011 0000001110100 0000001110101 0000001110110 0000001110111 0000001010010 0000001010011 0000001010100 0000001010101 0000001011010 0000001011011 0000001100100 0000001100101"
+/// Of either colour: 1792, 1856 .. 2560.
+priv const LONG: str = "00000001000 00000001100 00000001101 000000010010 000000010011 000000010100 000000010101 000000010110 000000010111 000000011100 000000011101 000000011110 000000011111"
+/// How a row goes on beside the one above: pass, a pair of runs, and seven ways to follow it, 0 to 3 points to the right or the left.
+priv const WAYS: str = "0001 001 1 011 000011 0000011 010 000010 0000010"
+
+/// For every thirteen bits that may come next: how long the code is that they begin with, times 65,536, and which one of the list it is, from 1 on; 0 when there is none.
+priv fn table(codes: str) -> Vec<u32> {
+    let t: Vec<u32> = Vec.filled(8192, 0)
+    let n: u32 = 0
+    for c in codes.split(" ") {
+        n += 1
+        let v: u64 = 0
+        let b: [u8] = c
+        for x in b { v = v * 2 + (x - '0').to_u64() }
+        let free = 1u64 << (13 - b.len())
+        for i in 0..free { t[v * free + i] = b.len().to_u32() * 65_536 + n }
+    }
+    t
+}
+
+/// The thirteen bits from bit `p` on; behind the end there are zeros.
+@inline
+priv fn ahead(d: [u8], p: u64) -> u64 {
+    let v: u64 = 0
+    for i in p / 8..p / 8 + 3 { v = v * 256 + (if i < d.len() { d[i].to_u64() } else { 0 }) }
+    (v >> (11 - p % 8)) & 8191
+}
+
+/// The next code of `t`, or 0 when there is none; `p` goes behind it.
+@inline
+priv fn code_of(t: Vec<u32>, d: [u8], mut p: u64) -> u32 {
+    let v = t[ahead(d, p)]
+    p += (v / 65_536).to_u64()
+    v % 65_536
+}
+
+/// The length of a run: any number of long codes, then a short one.
+priv fn run_of(t: Vec<u32>, d: [u8], mut p: u64) -> Option<u64> {
+    let sum: u64 = 0
+    loop {
+        let n = code_of(t, d, mut p).to_u64()
+        if n == 0 { return .None }
+        if n <= 64 { return .Some(sum + n - 1) }
+        sum += if n <= 91 { (n - 64) * 64 } else { 1792 + (n - 92) * 64 }
+        if sum > 100_000 { return .None }
+    }
+}
+
+/// `k` below zero: every row leans on the one above; 0: none does; above: each says so itself. For every row the places where the colour changes, white being the first.
+priv fn rows_of_fax(d: [u8], k: i64, w: u64, most: u64, aligned: bool) -> Vec<Vec<u32>> {
+    let white = table("${WHITE} ${LONG}")
+    let black = table("${BLACK} ${LONG}")
+    let ways = table(WAYS)
+    let out: Vec<Vec<u32>> = []
+    let above: Vec<u32> = []
+    let p: u64 = 0
+    while out.len() < most && p < d.len() * 8 {
+        if aligned { p = (p + 7) / 8 * 8 }
+        let leans = k < 0
+        if k >= 0 {
+            // a row may begin with zeros and a one: the end of the row before
+            let q = p
+            while q < d.len() * 8 && ahead(d, q) >> 1 == 0 { q += 1 }
+            if ahead(d, q) >> 1 == 1 { p = q + 12; if k > 0 { leans = ahead(d, p) >> 12 == 0; p += 1 } }
+            else if k > 0 { leans = ahead(d, p) >> 12 == 0; p += 1 }
+        }
+        let row: Vec<u32> = []
+        let ok = true
+        if !leans {
+            let x: u64 = 0
+            while x < w {
+                let r = if row.len() % 2 == 0 { run_of(white, d, mut p) } else { run_of(black, d, mut p) }
+                let .Some(n) = r else { ok = false; break }
+                x = std.num.min(w, x + n)
+                row.push(x.to_u32())
+            }
+        } else {
+            let x: i64 = -1
+            let j: u64 = 0
+            while x < w.to_i64() {
+                // the next change in the row above that lies to the right and turns away from the colour of now
+                let dark = row.len() % 2
+                while j > 0 && j <= above.len() && above[j - 1].to_i64() > x { j -= 1 }
+                while j < above.len() && (above[j].to_i64() <= x || j % 2 != dark) { j += 1 }
+                let one = if j < above.len() { above[j].to_i64() } else { w.to_i64() }
+                let way = code_of(ways, d, mut p)
+                if way == 1 {
+                    x = if j + 1 < above.len() { above[j + 1].to_i64() } else { w.to_i64() }
+                    continue
+                }
+                if way == 2 {
+                    let a = if dark == 0 { run_of(white, d, mut p) } else { run_of(black, d, mut p) }
+                    let b = if dark == 0 { run_of(black, d, mut p) } else { run_of(white, d, mut p) }
+                    let .Some(m) = a else { ok = false; break }
+                    let .Some(n) = b else { ok = false; break }
+                    let from = std.num.max(x, 0).to_u64()
+                    row.push(std.num.min(w, from + m).to_u32())
+                    row.push(std.num.min(w, from + m + n).to_u32())
+                    x = std.num.min(w, from + m + n).to_i64()
+                    if m + n == 0 && row.len() > w { ok = false; break }
+                    continue
+                }
+                if way == 0 { ok = false; break }
+                let off = if way <= 6 { way.to_i64() - 3 } else { 6 - way.to_i64() }
+                let to = std.num.clamp(one + off, std.num.max(x, 0), w.to_i64())
+                row.push(to.to_u32())
+                if to == x && row.len() > w + 2 { ok = false; break }
+                x = to
+            }
+        }
+        if !ok { break }
+        out.push(row.clone())
+        above = row
+    }
+    out
+}
+
+/// What the file says to the last of the stream's filters under `key`.
+priv fn setting(d: bpypdf.Doc, s: bpypdf.Stream, key: str) -> view bpypdf.Obj from { d, s } {
+    let all = d.get(s.dict, "DecodeParms")
+    if all is .Array(xs) && xs.len() > 0 {
+        if bpypdf.as_dict(d.resolve(xs[xs.len() - 1])) is .Some(x) { return d.get(x, key) }
+    }
+    if bpypdf.as_dict(all) is .Some(x) { return d.get(x, key) }
+    d.get(s.dict, "?")
+}
+
+/// A scan of this kind as a picture; none when it is another kind, or nothing of it can be read.
+priv fn fax_of(d: bpypdf.Doc, s: bpypdf.Stream) -> Option<image.Image> {
+    let got = try { d.decode(s, d.max_stream)? } catch { _ => return .None }
+    if got.codec != "CCITTFaxDecode" { return .None }
+    let w = std.num.clamp(bpypdf.as_int(setting(d, s, "Columns")) ?? 1728, 1, 40_000).to_u64()
+    let told = std.num.clamp(d.get_int(s.dict, "Height") ?? 0, 0, 60_000).to_u64()
+    let most = if told > 0 { told } else { 60_000 }
+    if w * most > 200_000_000 { return .None }
+    let rows = rows_of_fax(got.bytes, bpypdf.as_int(setting(d, s, "K")) ?? 0, w, most, setting(d, s, "EncodedByteAlign") is .Bool(true))
+    if rows.is_empty() { return .None }
+    let h = if told > 0 { told } else { rows.len() }
+    // black is 0, unless the file says that it is 1; and whoever paints it may turn that round again
+    let turned = setting(d, s, "BlackIs1") is .Bool(true)
+    if d.get(s.dict, "Decode") is .Array(xs) && xs.len() >= 2 && (bpypdf.as_num(d.resolve(xs[0])) ?? 0.0) > (bpypdf.as_num(d.resolve(xs[1])) ?? 1.0) { turned = !turned }
+    let f = coarser(w, h)
+    let wide = (w + f - 1) / f
+    let ink: Vec<u32> = Vec.filled(wide * ((h + f - 1) / f), 0)
+    for y in 0..rows.len() {
+        let line = y / f * wide
+        let k: u64 = 0
+        while k < rows[y].len() {
+            let to = if k + 1 < rows[y].len() { rows[y][k + 1].to_u64() } else { w }
+            for x in rows[y][k].to_u64()..to { ink[line + x / f] += 1 }
+            k += 2
+        }
+    }
+    .Some(grey(ink, wide, f, turned))
+}
+
+/// Points of a black and white scan that are kept: a sheet of paper at 300 to the inch has as many. Of a finer one every four or nine become one, a grey one.
+priv const KEPT: u64 = 9_000_000
+
+priv fn coarser(w: u64, h: u64) -> u64 {
+    let f: u64 = 1
+    while (w / f) * (h / f) > KEPT { f += 1 }
+    f
+}
+
+/// `ink`: how many of the `f` times `f` points that became one are black.
+priv fn grey(ink: Vec<u32>, wide: u64, f: u64, turned: bool) -> image.Image {
+    let p: Vec<u8> = Vec.filled(ink.len() * 4, 255)
+    let all = (f * f).to_u32()
+    for i in 0..ink.len() {
+        let dark = std.num.min(255, ink[i] * 255 / all).to_u8()
+        let v = if turned { dark } else { 255 - dark }
+        for c in 0..3 { p[i * 4 + c] = v }
+    }
+    image.Image { w: wide.to_u32(), h: (ink.len() / wide).to_u32(), pixels: p }
+}

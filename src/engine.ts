@@ -2,7 +2,7 @@
 // reach your files, your network or the clock; the worst they can do is give a wrong answer or none. A counter built into each file stops it after a
 // fixed amount of work, and its memory has a ceiling. Nothing in this file needs Node: it runs in a browser and in an edge worker as well.
 
-export const ENGINES = ["page", "paper", "pdf", "site", "places", "judge", "office", "mcp"] as const;
+export const ENGINES = ["page", "paper", "pdf", "eyes", "site", "places", "judge", "office", "mcp"] as const;
 export type Which = (typeof ENGINES)[number];
 export type Common = {
   memory: WebAssembly.Memory;

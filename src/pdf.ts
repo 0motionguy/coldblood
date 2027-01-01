@@ -1,7 +1,8 @@
 // A PDF as Markdown, page by page. Two engines read it: `paper` (engine/paper) knows tables, columns, heads and feet best, but takes no page that it does not understand in full, and
 // `pdf` (engine/pdf) reads nearly everything. So every page has a second reader, and its page is told where the first one left it, lost its letters, or tore its words or prices apart, and
-// where it is a price list.
+// where it is a price list. A page on which both find no letter is a picture, or empty: that one is looked at (eyes.ts).
 import { start, type Common, type PdfEngine } from "./engine.ts";
+import { hasEyes, pictured } from "./eyes.ts";
 
 type PaperEngine = Common & {
   paper_read(file: number, fileBytes: number, out: number, outBytes: number, first: number, most: number): number;
@@ -14,7 +15,15 @@ const MB = 1_048_576,
 const WORK = 12_000_000_000n;
 
 /** `read` is less than `pages` when the text or the work came to its limit; what was read by then is kept. */
-export type Pdf = { text: string; pages: number; read: number };
+export type Pdf = {
+  text: string;
+  pages: number;
+  read: number;
+  /** So many pages hold no letters and were read off their pictures. */
+  seen?: number;
+  /** So many more hold none, and there was no time to look at them. */
+  unseen?: number;
+};
 /** A word: its box in points from the page's lower left corner, the line it is in, and the direction it runs. */
 export type PdfWord = { text: string; x0: number; y0: number; x1: number; y1: number; size: number; line: number; ux: number };
 export const isPdf = (file: Uint8Array): boolean => new TextDecoder("latin1").decode(file.subarray(0, 1024)).includes("%PDF-");
@@ -142,8 +151,38 @@ const worse = (page: string | undefined, other: string): boolean => {
 
 /** What a font without a map of its letters leaves behind: signs that no reader sees. */
 const UNSEEN = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
-/** Throws with the reason when the file cannot be read. A scan holds no text and gives an empty one. `ms`: about how long it may take; the slower of the two readers leaves off after half of that. */
-export function readPdf(file: Uint8Array, ms = Infinity): Pdf {
+/** How long the pages of a scan are looked at when nobody says for how long. */
+const PATIENCE = 20_000;
+/** Throws with the reason when the file cannot be read. `ms`: about how long it may take. A page with letters takes a few thousandths of a second; one that is a picture a second or two, and of those as many are read as the time allows, 20 seconds when none is given. */
+export function readPdf(file: Uint8Array, ms?: number): Pdf {
+  const ends = performance.now() + (ms ?? PATIENCE),
+    letters = readLetters(file, ms),
+    bare = bareOf(letters),
+    seen: string[] = [];
+  const look = bare.length ? pictured(file) : () => "";
+  while (seen.length < bare.length && performance.now() < ends) seen.push(look(bare[seen.length]));
+  return together(letters, bare, seen);
+}
+
+/** The pages by their letters, undefined in the place of one that nobody came to. */
+export type Pages = { out: (string | undefined)[]; pages: number };
+/** Which pages hold no letter, when there is somebody to look at them. */
+export function bareOf({ out }: Pages): number[] {
+  const bare = out.flatMap((page, i) => (page === undefined || /[\p{L}\p{N}]/u.test(page) ? [] : [i]));
+  return bare.length && hasEyes() ? bare : [];
+}
+/** The whole of it. `seen`: what stands on the pages `bare`, one after the other, undefined where nobody looked. */
+export function together({ out, pages }: Pages, bare: number[], seen: (string | undefined)[]): Pdf {
+  const all = [...out];
+  for (const [k, i] of bare.entries()) all[i] = seen[k] || all[i];
+  const read = all.filter((page) => page !== undefined),
+    found = seen.filter(Boolean).length,
+    left = bare.length - seen.filter((page) => page !== undefined).length;
+  return { text: read.filter(Boolean).join("\n\n"), pages, read: read.length, ...(found && { seen: found }), ...(left && { unseen: left }) };
+}
+
+/** Throws with the reason when the file cannot be read. The slower of the two readers leaves off after half of the time. */
+export function readLetters(file: Uint8Array, ms = Infinity): Pages {
   let { out, pages, done } = byPaper(file, performance.now() + ms / 2);
   try {
     const other = byPdf(file);
@@ -153,8 +192,7 @@ export function readPdf(file: Uint8Array, ms = Infinity): Pdf {
   } catch (reason) {
     if (!out.some(Boolean)) throw reason;
   }
-  const read = out.filter((page) => page !== undefined).map((page) => page.replace(UNSEEN, ""));
-  return { text: read.filter(Boolean).join("\n\n"), pages, read: read.length };
+  return { out: out.map((page) => page?.replace(UNSEEN, "")), pages };
 }
 
 /** The pages by `pdf`, as many as its work and the limit for the text allow. */

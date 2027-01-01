@@ -1,5 +1,12 @@
-/// Two things that only the words of a page tell: which of its lines are items of a price list, and which of its figures are one number.
+/// Two things that only the words of a page tell: which of its lines are items of a price list, and which of its figures are one number. And words that did not come out of a font.
 namespace paper
+
+/// Words that were read off a picture (engine/eyes), as Markdown. They come sorted as they are to be read, and `line` counts the lines.
+pub fn of_words(words: [bpypdf.Word]) -> str {
+    let sizes: Vec<f64> = [w.size for w in words]
+    let use: Vec<u32> = [i.to_u32() for i in 0..words.len()]
+    page(words, use, middle(move sizes))
+}
 
 // --- the lines of a price list ---
 

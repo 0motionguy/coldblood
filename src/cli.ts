@@ -12,7 +12,7 @@ node.enableCompileCache?.();
 
 const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websites as clean Markdown, on your own computer
 
-  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book or a saved page
+  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book, a scan or a saved page
   ${NAME} crawl <address>              read a website, page by page
   ${NAME} autopsy <address> ...        what a website is built with, and what its domain gives away
   ${NAME} drill <address> ...          deeper: its data doors, open lines (WebSockets), libraries, routes, how it loads and what is kept
