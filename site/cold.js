@@ -249,20 +249,21 @@ function swift() {
     lanesEnd = inside($("#cores"));
   pass("swift", h, innerWidth * (innerWidth < 700 ? 0.5 : 0.44), at.top + at.height / 2, lanesEnd.top + lanesEnd.height);
 }
-/** The middle of the gap before the last word of a headline, from its left side. */
+/** The middle of the gap before the last word of a headline, from its left side and from its head. */
 function gapOf(h) {
   const words = h.firstElementChild.firstChild,
-    at = words.data.lastIndexOf(" "),
+    at = words.data.search(/\s\S*$/),
     one = document.createRange();
   one.setStart(words, at);
   one.setEnd(words, at + 1);
-  const gap = one.getBoundingClientRect();
-  return gap.left + gap.width / 2 - h.getBoundingClientRect().left;
+  const gap = one.getBoundingClientRect(),
+    all = h.getBoundingClientRect();
+  return [gap.left + gap.width / 2 - all.left, gap.top + gap.height / 2 - all.top];
 }
 /** Where our own lane loses something the blade stands at the end of the loss, so there the headline gives way a little: it is as large as it takes for the gap before its last word to lie under the blade. Says whether it has changed, and nothing where a little is not enough. */
 let large = 1;
 function gives(h, x) {
-  const next = x === undefined ? 1 : (large * (x - inside(h).left)) / gapOf(h);
+  const next = x === undefined ? 1 : (large * (x - inside(h).left)) / gapOf(h)[0];
   if (next < 0.93 || next > 1.08) return undefined;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
@@ -277,11 +278,7 @@ function stands() {
   const h = $("#h-race"),
     field = inside(race.field),
     foot = field.top + field.height + 8;
-  if (!broad.matches) {
-    gives(h);
-    return void headed("plates", h);
-  }
-  let fits = race.id === "pages";
+  let fits = race.id === "pages" && broad.matches;
   for (let i = 0, moved = true; fits && moved && i < 3; i++) {
     const ours = inside(race.wells[0]),
       at = inside(h),
@@ -291,8 +288,9 @@ function stands() {
   }
   if (!fits) {
     gives(h);
-    const at = inside(h);
-    pass("plates", h, at.left + gapOf(h), at.top + at.height / 2, dash.state === "line" || (dash.state === "runs" && dash.clock < pagesOfRace.rows[0].took) ? foot : at.top + at.height + 6);
+    const at = inside(h),
+      [x, y] = gapOf(h);
+    pass("plates", h, at.left + x, at.top + y, broad.matches && (dash.state === "line" || (dash.state === "runs" && dash.clock < pagesOfRace.rows[0].took)) ? foot : at.top + at.height + 6);
   }
 }
 /** Where things stand on the page, and where the blade has to rest: beside what came out, and where the blood of our own row ends. It never goes through small text. */
@@ -1150,8 +1148,8 @@ const KINDS = {
             then = (n) => [`Page ${n}`, `: Coldblood ${seconds(rows[0].when[n - 1])}, ${some.map(([x, r]) => `${x} ${seconds(r.when[n - 1])}`).join(", ")}`];
           return [
             then(300),
-            [seconds(rows[0].took), `: Coldblood ${pages.length} pages, ${some.map(([x, r]) => `${x} ${behind(r, rows[0].took)}`).join(", ")}`],
             then(500),
+            then(100),
           ];
         },
         rows: lanes.map(({ text, seconds: took }, p) => {
@@ -1381,7 +1379,7 @@ function choose_race(id) {
   for (const b of $("#races").children) b.setAttribute("aria-pressed", b.value === id);
   const h = $("#h-race"),
     title = race.field.dataset.title;
-  h.setAttribute("aria-label", title);
+  h.setAttribute("aria-label", title.replace(/\s/g, " "));
   for (const half of picture ? h.children : [h]) half.textContent = title;
   $("#again").textContent = id === "stack" ? "Count again" : "Race again";
   traced.page = -1;
