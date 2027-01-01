@@ -56,7 +56,7 @@ export function question(source: string, what: string, value: string): Subject {
 
 function plan({ via, job, subject }: Subject) {
   if (via === "monid" && job !== "web") {
-    const body = job === "reddit" ? { query: subject, limit: 25 }
+    const body = job === "reddit" ? { query: subject, limit: 10 }
       : job === "community" ? { subreddit: subject, limit: 25 }
       : job === "captions" ? { video: subject }
       : { post: subject, ...(job === "comments" && { limit: 25 }) };
@@ -74,7 +74,7 @@ function plan({ via, job, subject }: Subject) {
 }
 
 const most = 2 * 1024 * 1024;
-async function json(response: Response, via: Source) {
+async function json(response: Response, via: Source, credential?: string) {
   if (!response.body) throw new Error(`${via} returned no body`);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let bytes = 0, body = "";
@@ -86,7 +86,9 @@ async function json(response: Response, via: Source) {
       if (bytes > most) throw new Error();
       body += decoder.decode(value, { stream: true });
     }
-    return JSON.parse(body + decoder.decode()) as unknown;
+    body += decoder.decode();
+    if (credential && body.includes(credential)) throw new Error();
+    return JSON.parse(body) as unknown;
   } catch {
     await reader.cancel().catch(() => {});
     throw new Error(`${via} answer unreadable or over 2 MiB. Check the provider before repeating a request`);
@@ -107,7 +109,8 @@ async function send(via: Source, url: string, signal: AbortSignal, headers: Reco
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
     const after = response.headers.get("retry-after"), cost = response.headers.get("x-treg-cost-micro");
-    const seconds = after && /^\d+$/.test(after) ? `. Retry after ${after} seconds` : "";
+    const delay = after && (/^\d+$/.test(after) ? Number(after) : Math.max(0, Math.ceil((Date.parse(after) - Date.now()) / 1000)));
+    const seconds = Number.isSafeInteger(delay) ? `. Retry after ${delay} seconds` : "";
     const charge = via === "treg" && cost && /^\d+$/.test(cost) ? `. Charged $${Number(cost) / 1e6}` : "";
     throw new Error(`${via} HTTP ${response.status}${seconds}${charge}`);
   }
@@ -135,9 +138,10 @@ function completed(q: Subject, raw: unknown, paid = false, costUsd: number | nul
   if (!paid && costUsd) throw new Error(`treg reported $${costUsd} for a free request`);
   const meta = row(row(r.data).meta);
   if (r.error || !Array.isArray(r.rows)) throw new Error("treg did not return a result list");
-  if (meta.blocked === true || (Array.isArray(meta.blocked) && meta.blocked.length && !r.rows.length))
+  const blocked = Array.isArray(meta.blocked) && meta.blocked.length > 0;
+  if (meta.blocked === true || (blocked && !r.rows.length))
     throw new Error("treg reported a refusal");
-  return records(q, r.rows, costUsd, !!meta.partial || (Array.isArray(meta.warnings) && !!meta.warnings.length));
+  return records(q, r.rows, costUsd, blocked || !!meta.partial || (Array.isArray(meta.warnings) && !!meta.warnings.length));
 }
 
 /** Re-read a saved provider JSON response offline. No credentials or network. */
@@ -156,9 +160,9 @@ export type SourceOptions = {
 
 async function quote(id: string, method: string, signal: AbortSignal) {
   const response = await send("treg", "https://treg.to/catalog/endpoints/" + id, signal, {});
-  const e = row(row(await json(response, "treg")).endpoint), cost = row(e.cost);
+  const catalog = row(await json(response, "treg")), e = row(catalog.endpoint), cost = row(e.cost);
   if (e.id !== id || e.method !== method || cost.unit !== "call" || cost.per !== 1 ||
-      (cost.type !== "per_call" && cost.type !== "per_success") || e.price_varies || e.platform_blocked)
+      (cost.type !== "per_call" && cost.type !== "per_success") || catalog.price_varies || e.price_varies || e.platform_blocked)
     throw new Error("No fixed price for this request");
   const price = money(cost.usd);
   if (!price || !Number.isSafeInteger(price * 1e6)) throw new Error("No exact price in millionths of a dollar");
@@ -173,10 +177,13 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
   signal.throwIfAborted();
   const key = process.env[keys[via]]?.trim();
   if (!key) throw new Error(`Set ${keys[via]} to use ${via}`);
+  if (q.subject.includes(key)) throw new Error("Do not include a credential in a public question");
   if (via === "monid") {
     if (options.paid) throw new Error("Only free Monid routes are available");
     const headers = { authorization: "Bearer " + key };
-    let result = row(await json(await send(via, request.url, signal, headers, request.body), via));
+    const first = await send(via, request.url, signal, headers, request.body);
+    let result = row(await json(first, via, key));
+    if (first.status === 202 && !result.status) result.status = "PENDING";
     const id = result.runId;
     for (let i = 0; ["PENDING", "RUNNING", "QUEUED"].includes(String(result.status)); i++) {
       if (i >= 12 || typeof id !== "string" || !/^[\w-]{1,128}$/.test(id) ||
@@ -184,7 +191,8 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
           row(result.cost).value || row(row(result.billing).actualCost).value || Number(row(result.providerResponse).httpStatus) >= 400)
         throw new Error("monid did not finish. Check the original run before asking again");
       await wait(2000, undefined, { signal });
-      result = row(await json(await send(via, "https://api.monid.ai/v1/runs/" + id, signal, headers), via));
+      result = row(await json(await send(via, "https://api.monid.ai/v1/runs/" + id, signal, headers), via, key));
+      if (result.runId !== undefined && result.runId !== id) throw new Error("monid returned a different run");
     }
     return completed(q, result);
   }
@@ -209,5 +217,10 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
     await res.body?.cancel().catch(() => {});
     throw new Error(cost === null ? "treg did not report a valid charge. Check the original call" : `treg reported $${cost} above the $${price} quote`);
   }
-  return completed(q, await json(res, via), !!paid, cost);
+  try {
+    return completed(q, await json(res, via, key), !!paid, cost);
+  } catch (err) {
+    if (cost) throw new Error(`${(err as Error).message}. Charged $${cost}`);
+    throw err;
+  }
 }

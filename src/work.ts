@@ -65,11 +65,15 @@ export const WORK: Record<string, Work> = {
     }
     const result = await querySource(q, { signal: o.signal }), text = JSON.stringify(result);
     if (text.length <= here.letters || !here.goesOn) return result;
-    lastSource.set(here.sources, { key, text, until: Date.now() + KEPT_MS });
+    const owner = here.sources;
+    clearTimeout(lastSource.get(owner)?.timer);
+    const timer = setTimeout(() => lastSource.delete(owner), KEPT_MS).unref();
+    lastSource.set(owner, { key, text, until: Date.now() + KEPT_MS, timer });
     return cut(text, 0, here.letters, "continue with the same arguments");
   },
 };
-const lastSource = new WeakMap<NonNullable<Here["sources"]>, { key: string; text: string; until: number }>();
+const lastSource = new WeakMap<NonNullable<Here["sources"]>,
+  { key: string; text: string; until: number; timer: ReturnType<typeof setTimeout> }>();
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
 type Saved = { head: string; markdown: string; plain?: string; timer?: ReturnType<typeof setTimeout> };
 const pages = new Map<string, Saved>(),

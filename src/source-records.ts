@@ -52,18 +52,18 @@ function extract(q: Subject, r: Row, notes: Set<string>): Item | undefined {
   if (q.job === "captions") {
     const lines = segments(r.segments, notes), words = text(r.fullText) ?? text(r.text) ?? text(r.transcript);
     if (!lines && !words) return;
-    const full = !lines || notes.has("Some captions had no text or time") ? words : undefined;
+    const same = lines && words && lines.map((line) => line.text).join(" ").replace(/\s+/g, " ") === words.replace(/\s+/g, " ");
+    if (!lines) notes.add("No caption times supplied");
     return {
       url: at ?? `https://www.youtube.com/watch?v=${q.subject}`, title,
       language: text(r.language), automatic: typeof r.is_auto_generated === "boolean" ? r.is_auto_generated : undefined,
-      text: full, segments: lines,
+      text: same ? undefined : words, segments: lines,
     };
   }
-  const words = text(r.text) ?? text(r.body) ?? text(r.selftext);
+  const raw = text(r.text) ?? text(r.body) ?? text(r.selftext);
+  const words = raw === "[removed]" || raw === "[deleted]" ? undefined : raw;
   if (!title && !words) return;
   const id = text(r.id), link = url(r.link), truncated = words?.endsWith("…") || r.truncated === true;
-  if (truncated) notes.add("Some text may be cut short");
-  if (!words) notes.add("Some entries have no body");
   return {
     id, url: at ?? (q.job === "post" ? q.subject : undefined), title, text: words,
     author: text(r.author), community: text(r.subreddit), date: text(r.postedAt) ?? text(r.created),
@@ -79,11 +79,18 @@ export function records(q: Subject, output: unknown, costUsd: number | null, par
   const raw = Array.isArray(data) ? data : [r.items, r.posts, r.comments, r.results, r.rows].find(Array.isArray)
     ?? [r.post ?? data];
   const notes = new Set<string>(), items: Item[] = [], seen = new Map<string, Item>();
+  let unavailable = 0;
   if (partial) notes.add("The provider reported a partial result");
   if (q.job === "comments") notes.add("One page of replies. The thread may continue");
   if (q.job === "community" || q.job === "reddit") notes.add("One page of posts");
   if (q.job === "web") notes.add("Search snippets only");
   for (const value of raw) {
+    const excerpt = row(value).text ?? row(value).body;
+    if (q.job === "comments" && (excerpt === "[deleted]" || excerpt === "[removed]")) {
+      unavailable++;
+      notes.add("Some replies were unavailable");
+      continue;
+    }
     const item = extract(q, row(value), notes);
     if (!item) {
       notes.add("Some entries had no usable content");
@@ -91,6 +98,9 @@ export function records(q: Subject, output: unknown, costUsd: number | null, par
     }
     const key = item.id ?? (q.job === "comments" ? undefined : item.url), before = key && seen.get(key);
     if (before) {
+      for (const [field, value] of Object.entries(item))
+        if (value !== undefined && before[field as keyof Item] === undefined && field !== "text" && field !== "truncated")
+          Object.assign(before, { [field]: value });
       if ((item.text?.length ?? 0) > (before.text?.length ?? 0)) {
         before.text = item.text;
         before.truncated = item.truncated;
@@ -100,7 +110,9 @@ export function records(q: Subject, output: unknown, costUsd: number | null, par
     if (key) seen.set(key, item);
     items.push(item);
   }
-  if (raw.length && !items.length) throw new Error(`${q.via} returned an unrecognized answer`);
+  if (raw.length > unavailable && !items.length) throw new Error(`${q.via} returned an unrecognized answer`);
+  if (items.some((i) => i.truncated)) notes.add("Some text may be cut short");
+  if (q.job !== "web" && q.job !== "captions" && items.some((i) => !i.text)) notes.add("Some entries have no body");
   return {
     via: q.via, job: q.job, costUsd, items,
     ...(q.job === "comments" && { thread: q.subject }),

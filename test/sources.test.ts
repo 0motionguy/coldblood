@@ -134,7 +134,7 @@ test("search, communities, individual posts and partial threads use only fixed e
     Response.json(monid(post)), Response.json({ rows: [post] }),
     Response.json({ rows: [{ parent: "abc", text: "One" }], data: { meta: { partial: true } } }));
   const search = await querySource(question("monid", "reddit", "books"));
-  assert.deepEqual(seen[0].body.input.body, { query: "books", limit: 25 });
+  assert.deepEqual(seen[0].body.input.body, { query: "books", limit: 10 });
   assert.equal(search.items[0].text, undefined);
   assert.match(search.notes!.join(" "), /no body/);
   await querySource(question("monid", "community", "/r/example"));
@@ -178,7 +178,7 @@ test("HTTP errors, refusals, private provider messages and malformed answers sta
 });
 
 test("an accepted Monid run is checked by ID, never started again", async (t) => {
-  const seen = offline(t, Response.json({ status: "RUNNING", runId: "job-2" }, { status: 202 }),
+  const seen = offline(t, Response.json({ runId: "job-2" }, { status: 202 }),
     Response.json({ status: "COMPLETED", output: [{ text: "First" }], billing: { actualCost: { value: 0 } } }));
   assert.equal((await querySource(question("monid", "comments", thread))).costUsd, 0);
   assert.equal(seen.length, 2);
@@ -219,4 +219,41 @@ test("missing and unexpected charges are never reported as free", async (t) => {
   await assert.rejects(querySource(search), /above/);
   await assert.rejects(querySource(search, { signal: AbortSignal.abort() }), /abort/i);
   assert.equal(seen.length, 4);
+});
+
+test("an excerpt does not replace a fuller transcript and unavailable replies are not counted as text", () => {
+  const answer = savedSource(question("monid", "captions", video), JSON.stringify(monid({
+    fullText: "One two three", segments: [{ startMs: 0, text: "One" }],
+  })));
+  assert.equal(answer.items[0].text, "One two three");
+  const partial = savedSource(question("treg", "comments", thread), JSON.stringify({
+    data: { meta: { blocked: ["one"] } },
+    rows: [{ text: "[removed]" }, { id: "a", text: "Start…", score: 0 }, { id: "a", text: "Start here", author: "A" }],
+  }));
+  assert.equal(partial.items.length, 1);
+  assert.equal(partial.items[0].text, "Start here");
+  assert.equal(partial.items[0].score, 0);
+  assert.equal(partial.items[0].author, "A");
+  assert.match(partial.notes!.join(" "), /partial.*unavailable/);
+  assert.doesNotMatch(partial.notes!.join(" "), /cut short/);
+});
+
+test("credentials never belong in public questions or results", async (t) => {
+  const seen = offline(t, Response.json({ rows: [{ title: "example-two", url: "https://example.com/" }] }));
+  await assert.rejects(querySource(question("treg", "web", "public example-two")), /credential/);
+  await assert.rejects(querySource(search), /unreadable/);
+  assert.equal(seen.length, 1);
+});
+
+test("the agent cannot enable billing and the CLI requires an explicit limit", () => {
+  for (const args of [
+    ["mcp", "--max-cost", "0.01"], ["data", "treg", "web", "ice", "--paid"],
+    ["data", "treg", "web", "ice", "--max-cost", "0.01"], ["data", "treg", "web", "ice", "--paid", "--max-cost", "Infinity"],
+  ]) {
+    const cli = spawnSync(process.execPath, ["--no-warnings", "src/cli.ts", ...args], {
+      encoding: "utf8", timeout: 8_000, env: { ...process.env, COLDBLOOD_MONID_KEY: "", COLDBLOOD_TREG_TOKEN: "" },
+    });
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /max-cost|dollar limit/);
+  }
 });
