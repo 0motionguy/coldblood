@@ -22,7 +22,7 @@
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
         "Web pages, PDFs, Word, Excel and PowerPoint files as clean Markdown",
-        "Crawls a whole website and obeys robots.txt",
+        "Crawls a website directly by default. Add --robots to follow robots.txt.",
         "Tells what a website is built with, and where each finding was seen",
         "Reads the programs of a website and tells what they talk to: data addresses, WebSockets, libraries, caching",
         "Finds who stands behind a website",
