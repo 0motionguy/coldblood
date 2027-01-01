@@ -160,6 +160,8 @@ coldblood proof                               # what the sealed part could reach
 
 A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and asks for sitemap locations in `robots.txt` alongside them. It waits for late hints only if the standard maps yield no addresses. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
 
+With `--attachments`, a page lists linked files, embedded documents and images in its main text and figures. For example, `coldblood crawl https://example.org/reports --attachments --max 10 --json` follows those files on the same site within the crawl's page, path and depth limits. Reading a picture for text can take several seconds. Use `attachments: true` with `read`, `crawl`, `read_page` or `crawl_site`. Each page lists up to 64 files it found in `attachments`. Only files read have a result of their own.
+
 ### Deeper: `drill`
 
 The autopsy looks at the page. The drill also reads the programs the page loads, and says what they talk to, each finding with the file and the words where it stands. A piece of what it says about `discord.com/login`:

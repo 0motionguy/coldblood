@@ -1,0 +1,52 @@
+/// Extra file references from the tree the page reader already has. The host resolves
+/// addresses, removes duplicates and checks the crawl's scope before following any of them.
+namespace extract
+
+priv fn embedded_files(doc: dom.Document) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let pictures: Map<u32, str> = Map.new()
+    let inside = false
+    let after = base.NO_NODE
+    let count: u64 = 0
+    let at = doc.next_in(doc.root, doc.root)
+    while at.is_some() {
+        let n = at
+        if n == after { inside = false }
+        at = doc.next_in(n, doc.root)
+        let x: view dom.Node = doc.nodes[n.ix]
+        if !(x.kind is .Element) || !(x.ns is .Html) { continue }
+        let a = x.name
+        if a == base.atom.NAV || a == base.atom.FOOTER || a == base.atom.TEMPLATE || a == base.atom.SCRIPT ||
+            a == base.atom.STYLE || doc.has_attr(n, base.atom.HIDDEN) || attr_or(doc, n, base.atom.ARIA_HIDDEN) == "true" {
+            at = doc.next_skipping(n, doc.root)
+            continue
+        }
+        if !inside && (a == base.atom.MAIN || a == base.atom.ARTICLE || a == base.atom.FIGURE || attr_or(doc, n, base.atom.ROLE) == "main") {
+            inside = true
+            after = doc.next_skipping(n, doc.root)
+        }
+        let image = a == base.atom.IMG
+        if image && !inside { continue }
+        if !image && a != base.atom.OBJECT && a != base.atom.IFRAME && a != base.atom.EMBED { continue }
+        if num_attr(doc, n, base.atom.WIDTH, 99) < 24 || num_attr(doc, n, base.atom.HEIGHT, 99) < 24 { continue }
+        let label: view str = attr_or(doc, n, if image { base.atom.ALT } else { base.atom.TITLE })
+        if image {
+            let role: view str = attr_or(doc, n, base.atom.ROLE)
+            if role == "presentation" || role == "none" || (doc.has_attr(n, base.atom.ALT) && label.trim_view().is_empty()) { continue }
+        }
+        let src = if image { image_src(mut pictures, doc, n) } else { base.own(attr_or(doc, n, if a == base.atom.OBJECT { base.atom.DATA } else { base.atom.SRC })) }
+        if src.is_empty() || src.len() > 4096 || src.starts_with("data:") { continue }
+        if count == 256 { break }
+        if count == 0 { out.push_str(",\"embedded\":[") } else { out.push_byte(',') }
+        if image { out.push_str("[\"picture\",") }
+        else if attr_or(doc, n, base.atom.TYPE) == "application/pdf" { out.push_str("[\"pdf\",") }
+        else { out.push_str("[\"file\",") }
+        std.json.push_str(mut out, src)
+        out.push_byte(',')
+        if label.len() <= 1024 { std.json.push_str(mut out, label) } else { out.push_str("\"\"") }
+        out.push_byte(']')
+        count += 1
+    }
+    if count > 0 { out.push_byte(']') }
+    out
+}

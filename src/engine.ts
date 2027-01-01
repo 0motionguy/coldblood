@@ -177,7 +177,7 @@ export function speaker<E extends Common & Partial<Pick<PageEngine, "page_utf8">
 }
 
 const page = speaker<PageEngine>("page", (letters) => Math.max(24 * 1024 * 1024, letters * 32));
-const READ = Array.from({ length: 16 }, (_, how) => how).map(
+const READ = Array.from({ length: 32 }, (_, how) => how).map(
   (how): Call<PageEngine> =>
     (e, at, room, bytes, url, urlBytes) =>
       e.page_read(at, room, bytes, url, urlBytes, how),
@@ -215,8 +215,8 @@ function told(answer: Uint8Array): Told<any> {
 export const pageTold = <P>(
   html: string | Uint8Array,
   url: string,
-  { settled = false, counted = false, sized = false, rough = false, work = WORK } = {},
-): Told<P> => page(READ[+settled + 2 * +counted + 4 * +sized + 8 * +rough], html, url, work, told);
+  { settled = false, counted = false, sized = false, rough = false, attachments = false, work = WORK } = {},
+): Told<P> => page(READ[+settled + 2 * +counted + 4 * +sized + 8 * +rough + 16 * +attachments], html, url, work, told);
 /** What can be put right in a page's text before anybody reads it (engine/page/extract/open.blood). MAILS: the addresses that Cloudflare writes as hex. ALL: also the notice above American authorities, and headlines in pieces. */
 export const OPEN = { MAILS: 1, ALL: 7 } as const;
 export const opened = (html: string, what: number): string =>
