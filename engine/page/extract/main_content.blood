@@ -662,7 +662,8 @@ priv fn lay_out_shadows(mut p: Plan, d: dom.Document, root: base.NodeId, tags: [
 @overflow(wrap)
 priv fn survey(d: dom.Document, root: base.NodeId, tags: [Tag], f: Known, loose: bool, mut work: u64) -> Plan {
     let most = d.nodes.len()
-    let p = Plan { at: Vec.with_capacity(most), n: Vec.with_capacity(most / 2 + 64), gone: Vec.with_capacity(most) }
+    // A shown node takes at most one count. Leave room for the one shared by all blank texts.
+    let p = Plan { at: Vec.with_capacity(most), n: Vec.with_capacity(most + 1), gone: Vec.with_capacity(most) }
     p.n.push(Count {})
     if d.shadows == 0 { lay_out_plain(mut p, d, root, tags, f, loose) } else { lay_out_shadows(mut p, d, root, tags, f, loose) }
     let i = p.at.len()
