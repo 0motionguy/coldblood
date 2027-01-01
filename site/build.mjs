@@ -91,15 +91,16 @@ const files = () => {
       .replace('id="ops-how"></p>', () => `id="ops-how">${how}</p>`);
   };
   // the lanes of the race, and what is said about them, come out of the race itself (sample/race.json, written by bench/race/lanes.mjs)
-  const { lanes, at: day, run } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
-    NUMBER = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"],
+  const { lanes, at: day, run, ran, quicker } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
+    NUMBER = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"],
     big = (s) => s[0].toUpperCase() + s.slice(1);
   const raced = (html) => {
     if (!lanes) return html;
     const [ours, ...others] = lanes,
       most = Math.max(...lanes.map((l) => l.right)),
+      named = (l) => (l.icon === "ibm" ? `<span class="unseen">${words(l.name)}</span>` : words(l.name)), // (that logo is the name)
       row = (l, i) =>
-        `<li${i ? "" : ' class="us"'}><strong>${words(l.name)}${l.call ? ` <code>${words(l.call)}</code>` : ""}</strong> <span>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${words(l.who)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
       quick = others.filter((l) => l.seconds < ours.seconds).length,
       better = others.filter((l) => l.right > ours.right).length;
     return html
@@ -110,16 +111,22 @@ const files = () => {
       .replaceAll("{{lanes}}", NUMBER[lanes.length])
       .replaceAll(
         "{{quick}}",
-        `${big(NUMBER[quick])} ${quick === 1 ? "is" : "are"} quicker${quick ? `, and ${quick === 1 ? "loses" : "lose"} more` : ""}.${better ? ` ${big(NUMBER[better])} ${better === 1 ? "loses" : "lose"} less.` : ""}`,
+        `${big(NUMBER[quick])} ${quick === 1 ? "rival is" : "rivals are"} quicker${quick ? `, and ${quick === 1 ? "loses" : "lose"} more` : ""}.${better ? ` ${big(NUMBER[better])} ${better === 1 ? "loses" : "lose"} less.` : ""}`,
       )
       .replace('id="beside"></dl>', () => {
-        // (on the same machine as the race: names one knows, the quickest first)
-        const beside = lanes
-            .filter((l) => l.second && ["Docling", "MarkItDown", "Html2Text", "Beautiful Soup", "Readability"].includes(l.name))
+        // (on the same machine as the race: names one knows, the quickest first, each with a bar to the scale of ours)
+        const second = ours.plain[2],
+          beside = lanes
+            .filter((l) => l.second && ["beautifulsoup", "langchain", "microsoft", "ibm", "firefox"].includes(l.icon === "python" && /Soup/.test(l.name) ? "beautifulsoup" : l.icon))
             .sort((a, b) => b.second - a.second),
-          line = (name, second) => `<div><dt>${words(name)}</dt><dd>${second < 9.95 ? second.toFixed(1) : Math.round(second)}</dd></div>`;
-        return `id="beside">${[line("Coldblood", ours.plain[2]), ...beside.map((l) => line(l.who === "Python" ? l.name : `${l.name}, ${l.who}`, l.second))].join("")}</dl>`;
+          line = (l, said, n) =>
+            `<div${n === second ? ' class="us"' : ""}><dt><svg data-icon="${l.icon}"></svg>${named(l)}${l.tool ? ` <small>${words(l.tool)}</small>` : ""}</dt><dd>${said}</dd><svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h${((1000 * n) / second).toFixed(1)}v1H0z"/></svg></div>`;
+        return `id="beside">${[line({ ...ours, tool: "" }, `${Math.round(second)} <small>a second</small>`, second), ...beside.map((l) => line(l, `${Math.round(second / l.second)} <small>times slower</small>`, l.second))].join("")}</dl>`;
       })
+      // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
+      .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
+      .replaceAll("{{ran}}", NUMBER[ran])
+      .replaceAll("{{quicker}}", `${big(NUMBER[quicker])} ${quicker === 1 ? "reader in Blood is" : "readers in Blood are"} quicker and ${quicker === 1 ? "loses" : "lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
       .replaceAll("{{plain}}", `${lanes[0].plain[0]} right, in ${lanes[0].plain[1].toFixed(1)} s`);
