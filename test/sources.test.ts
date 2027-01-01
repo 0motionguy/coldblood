@@ -15,7 +15,7 @@ const thread = "https://www.reddit.com/r/example/comments/abc123/",
     { id: "a", text: "First", author: "Bee", likes: 0, depth: 0, postedAt: "2026-08-11" },
     { id: "b", parentId: "a", text: "Same words", depth: 1 },
     { id: "b", parentId: "a", text: "Same words", depth: 1 },
-    { id: "c", parentId: "a", text: "Same words", depth: 1 },
+    { id: "c", parentId: "a", text: "Same words", author: { handle: "Finch" }, depth: 1 },
     { id: "d", text: "Beginning…" },
   ] } });
 type Seen = { url: string; headers: Headers; body?: any; redirect?: string; method?: string };
@@ -63,6 +63,7 @@ test("a free post question sends only its canonical address and preserves distin
   assert.equal(seen[0].headers.get("authorization"), "Bearer example-one");
   assert.deepEqual(seen[0].body, { provider: "sft", endpoint: "/free/reddit/comments", input: { body: { post: thread, limit: 25 } } });
   assert.deepEqual(data.items.map((i) => i.id), ["a", "b", "c", "d"]);
+  assert.deepEqual(data.items.map((i) => i.author), ["Bee", undefined, "Finch", undefined]);
   assert.equal(data.items[0].score, 0);
   assert.equal(data.items[1].score, undefined);
   assert.equal(data.items[0].date, "2026-08-11");
@@ -71,6 +72,20 @@ test("a free post question sends only its canonical address and preserves distin
   assert.equal(data.thread, thread);
   assert.equal(data.costUsd, 0);
   assert.doesNotMatch(JSON.stringify(data), /example-one|example-two/);
+});
+
+test("Reddit posts keep author handles without guessing from display names", () => {
+  const posts = [
+    { title: "Moon", author: { handle: " night_owl ", displayName: "Owl" } },
+    { title: "Sun", author: "dawn" },
+    { title: "Stars", author: { displayName: "Sky" } },
+    { title: "Comet", author: null },
+  ];
+  const raw = JSON.stringify(monid({ data: { posts } }));
+  for (const job of ["community", "reddit"]) {
+    const data = savedSource(question("monid", job, "astronomy"), raw);
+    assert.deepEqual(data.items.map((item) => item.author), ["night_owl", "dawn", undefined, undefined]);
+  }
 });
 
 test("saved, library, CLI and agent answers carry the same facts, including text-only agents", async (t) => {

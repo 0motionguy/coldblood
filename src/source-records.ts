@@ -66,7 +66,8 @@ function extract(q: Subject, r: Row, notes: Set<string>): Item | undefined {
   const id = text(r.id), link = url(r.link), truncated = words?.endsWith("…") || r.truncated === true;
   return {
     id, url: at ?? (q.job === "post" ? q.subject : undefined), title, text: words,
-    author: text(r.author), community: text(r.subreddit), date: text(r.postedAt) ?? text(r.created),
+    author: text(r.author) ?? text(row(r.author).handle), community: text(r.subreddit),
+    date: text(r.postedAt) ?? text(r.created),
     score: num(r.score) ?? num(r.likes), comments: num(r.comments), replies: num(r.replies),
     parent: text(r.parentId) ?? text(r.parent), depth: num(r.depth),
     link: link !== at ? link : undefined, thumbnail: url(r.thumbnailUrl), truncated: truncated || undefined,
