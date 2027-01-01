@@ -1,0 +1,24 @@
+name: repeated continuations
+on:
+  push:
+    branches: [try-compact-078a]
+    paths: [".github/workflows/repeat-reads.yml", "bench/repeat-reads.mjs"]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: |
+          git worktree add --detach ../before 401575d7a0b32a2ebe107f79bc54a552da948faf
+          for dir in . ../before; do
+            (cd "$dir" && npm ci --ignore-scripts && npm run build)
+          done
+          node --expose-gc bench/repeat-reads.mjs ../before old
+          node --expose-gc bench/repeat-reads.mjs . new
+          node --expose-gc bench/repeat-reads.mjs . new
+          node --expose-gc bench/repeat-reads.mjs ../before old
