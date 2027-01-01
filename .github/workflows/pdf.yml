@@ -38,13 +38,17 @@ jobs:
           R=https://raw.githubusercontent.com/allenai/olmocr/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d/olmocr
           for f in bench/benchmark bench/tests bench/table_parsing bench/report bench/utils bench/katex/render data/renderpdf repeatdetect; do curl -fsSL --create-dirs --retry 3 -o b/code/olmocr/$f.py $R/$f.py; done
           for d in . bench bench/katex data; do touch b/code/olmocr/$d/__init__.py; done
-      - name: The reader
-        env: { NAME: "${{ matrix.name }}" }
+      - name: A single sheet with and without the new rule
         run: |
-          REF=HEAD; [ "$NAME" = v0.1.0 ] && REF=v0.1.0
-          git worktree add -q --detach r $REF && cd r && cp ../candidate/paper.wasm.br wasm/
-          cp ../bench/eyes-cost.mjs bench/ && npm ci --ignore-scripts && npm run build && node bench/pdf.mjs ../b/data
-          [ -f wasm/eyes.wasm.br ] && cp ../bench/pictures.txt ../b/data/ && node bench/eyes-cost.mjs ../b/data
+          git worktree add -q --detach r HEAD && cd r
+          npm ci --ignore-scripts && npm run build
+          if node --test --test-name-pattern='a PDF: isolated rows' test/coldblood.test.ts > ../original.log 2>&1; then echo "Already passes"; exit 1; fi
+          grep -F 'FIELD NOTES FROM THE NORTH' ../original.log
+          cp ../candidate/paper.wasm.br wasm/
+          node --test --test-name-pattern='a PDF' test/coldblood.test.ts
+      - name: The reader
+        working-directory: r
+        run: node bench/pdf.mjs ../b/data
       - name: Counted
         run: |
           PYTHONPATH=b/code b/py/bin/python -W ignore -m olmocr.bench.benchmark --dir b/data --candidate coldblood --skip_baseline --bootstrap_samples 50 > b/count.txt 2>&1 || true; tail -n 5 b/count.txt

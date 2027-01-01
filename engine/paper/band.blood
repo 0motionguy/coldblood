@@ -26,10 +26,16 @@ fn running_row(row: MarginRow, text: str) -> bool {
         if c >= '0' && c <= '9' { digits += 1 }
     }
     let page = digits > 0 && digits <= 5 && digits == text.len()
-    if !page && upper + lower == 0 && digits > 0 { return false }
+    if !page && upper + lower == 0 { return false }
     let caps = upper >= 4 && lower == 0
     let imprint = text.contains("©") || text.contains("www.") || text.contains("://") || text.contains("Vol.") || text.contains("ISSN")
-    if row.top && row.bold && row.size > 1.0 && !row.numbered && !imprint { return false }
+    if !page && !row.numbered && !imprint {
+        if row.top && row.bold && row.size >= 1.0 { return false }
+        if row.top && row.pieces == 1 && row.size >= 0.94 && !row.italic && (!caps || digits > 0 || row.gap >= 4.0) { return false }
+        for label in ["Figure ", "Fig. ", "Table ", "FIGURE ", "FIG. ", "TABLE "] {
+            if text.starts_with(label) { return false }
+        }
+    }
     if !page && !imprint && !row.numbered && (text.ends_with(".") || text.ends_with(":") || text.ends_with(",")) { return false }
     let points: i32 = if row.edge <= 0.045 { 3 } else if row.edge <= 0.075 { 2 } else if row.edge <= 0.1 { 1 } else { 0 }
     points += if row.gap >= 1.8 { 3 } else if row.gap >= 1.0 { 2 } else { 1 }
@@ -51,6 +57,13 @@ test "a running head needs space and a margin, a large heading and a busy table 
     row.size = 1.4
     assert !running_row(row, "Journal of the North")
     row.size = 0.9
+    assert !running_row(row, "Figure 1. Depth of the water")
     row.pieces = 4
     assert !running_row(row, "Price")
+    row.pieces = 1
+    row.size = 1.0
+    row.italic = false
+    row.edge = 0.03
+    assert !running_row(row, "Summer observations")
+    assert !running_row(row, "FIPS 197")
 }

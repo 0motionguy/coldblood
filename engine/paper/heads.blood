@@ -4,10 +4,10 @@ namespace bloodparse;
 
 /// Replaces page_chrome in bloodparse's page_markdown.blood. Its two detectors still run before ours.
 fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
-    if keep_running || page.page_height <= 0.0 { return detect_margin_line_numbers(page, body) }
-    let out = detect_single_page_chrome(page, body)
+    if keep_running { return detect_margin_line_numbers(page, body) }
+    let out = if page.page_height <= 0.0 { detect_margin_line_numbers(page, body) } else { detect_single_page_chrome(page, body) }
     for i in model_chrome(page).items_view() { out.insert(i) }
-    if page.projected_lines.len() >= 6 && body > 0.0 {
+    if page.projected_lines.len() >= 6 && body > 0.0 && page.page_height > 0.0 {
         for top in [true, false] { outer_row(page, body, top, mut out) }
     }
     out

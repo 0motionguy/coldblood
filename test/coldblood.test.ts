@@ -474,6 +474,23 @@ test("a PDF: page numbers go, with the running heads and feet they stand in; wha
   );
 });
 
+test("a PDF: isolated rows of small type can be a running head and foot even on a single sheet", () => {
+  const body: Put[] = Array.from({ length: 9 }, (_, i) => [
+    `The temperature of the water at station ${i + 1} was measured by hand.`,
+    60,
+    660 - i * 14,
+  ]);
+  const page = (head: Put, foot: Put) =>
+    readPdf(spaced(drawn([head, ["A winter in the north", 60, 700, 18], ...body, foot]))).text;
+  const report = page(["FIELD NOTES FROM THE NORTH", 60, 760, 9], ["Ice Bulletin", 60, 32, 9]);
+  assert.doesNotMatch(report, /FIELD NOTES|Ice Bulletin/);
+  assert.match(report, /A winter in the north/);
+  assert.match(report, /at station 9/);
+  const chapter = page(["Summer observations", 60, 760], ["Figure 1. Depth of the water", 60, 32, 9]);
+  assert.match(chapter, /Summer observations/);
+  assert.match(chapter, /Figure 1. Depth of the water/);
+});
+
 test("a PDF has two readers: a page that the first one leaves, makes too little of or tears the prices from is told by the second, so is a price list, and so is the rest when it has too much work", () => {
   const say = (s: string) => drawn([[s, 72, 700]]),
     cut = spaced(say("The first page is as it should be"), `${say("Of the second a picture is torn")}\nBI /W 1 /H 1 ID x`);
