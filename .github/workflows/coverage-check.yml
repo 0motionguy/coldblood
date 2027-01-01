@@ -1,0 +1,78 @@
+name: Check coverage together
+on:
+  push:
+    branches: [try-coverage-check-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: candidate, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: before, ref: aed5be054ff33c290d933e35eb6a2150656f38b0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: |
+          (cd before && npm ci --ignore-scripts && npm run build)
+          (cd candidate && npm ci --ignore-scripts && npm run typecheck && npm run build)
+      - name: Public archive of saved pages
+        run: |
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+      - name: All saved pages in both modes, totals only
+        run: |
+          node --input-type=module <<'JS'
+          import { pagesOf, score } from './candidate/bench/wcxb-count.mjs';
+          import { readPage as original } from './before/dist/index.js';
+          import { readPage as next } from './candidate/dist/index.js';
+          import { documentKind } from './candidate/dist/office.js';
+          import assert from 'node:assert/strict';
+          const pages = pagesOf('wcxb').map(p => ({...p, html: p.html()}));
+          assert.equal(pages.length,511);
+          for (const sharp of [false,true]) {
+            let changed=0,right=0,mean=0,bytes=0;
+            for(const {html,url,content} of pages){
+              const prev=JSON.stringify(original(html,url,{sharp})), result=next(html,url,{sharp});
+              if (prev!==JSON.stringify(result)) changed++;
+              const [f]=score(result.markdown,content);
+              right+=+(f>=.8); mean+=f;
+              bytes+=Buffer.byteLength(result.markdown);
+            }
+            console.log('PARITY',JSON.stringify({sharp,count:pages.length,changed,right,mean:mean/pages.length,bytes}));
+            assert.equal(changed,0);
+          }
+          let found=0, extra=0, sites=0, local=0, pdf=0, different=0, incomplete=0, misclassified=0;
+          for(const {html,url} of pages){
+            const page=next(Buffer.from(html),url,{attachments:true});
+            if (['rss','atom'].includes(documentKind(Buffer.from(html),'text/html',''))) misclassified++;
+            const old=new Set(page.links.map(l=>l.url.split('#')[0]));
+            if (page.attachmentNote) incomplete++;
+            let more=false;
+            for(const item of page.attachments??[]){
+              found++;
+              if(old.has(item.url)) continue;
+              more=true; extra++;
+              if (new URL(item.url).hostname===URL.parse(url)?.hostname) local++;
+              if (/\.pdf$/i.test(new URL(item.url).pathname)) pdf++;
+            }
+            sites+=+more;
+            const {attachments,attachmentNote,...rest}=page;
+            if(JSON.stringify(rest)!==JSON.stringify(original(Buffer.from(html),url)))different++;
+          }
+          console.log('DISCOVERY',JSON.stringify({found,extra,local,pdf,sites,incomplete,different,misclassified}));
+          assert.equal(different+misclassified,0);
+          const times={before:[],after:[],withFiles:[]};
+          for(let i=0;i<7;i++) for(const which of i%2===0 ? ['before','after','withFiles'] : ['withFiles','after','before']){
+            const read=which==='before'?original:next, options=which==='withFiles'?{attachments:true}:{};
+            const t=performance.now();
+            for (const {html,url} of pages) read(html,url,options);
+            if(i) times[which].push(Math.round(performance.now()-t));
+          }
+          console.log('MILLISECONDS',JSON.stringify(times));
+          JS
+      - name: Full offline suite
+        if: success() || failure()
+        run: cd candidate && npm test
