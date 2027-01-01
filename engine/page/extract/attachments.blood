@@ -43,7 +43,7 @@ priv fn embedded_files(doc: dom.Document) -> std.bytes.Bytes {
         else { out.push_str("[\"file\",") }
         std.json.push_str(mut out, src)
         out.push_byte(',')
-        std.json.push_str(mut out, if label.len() <= 1024 { label } else { "" })
+        if label.len() <= 1024 { std.json.push_str(mut out, label) } else { out.push_str("\"\"") }
         out.push_byte(']')
         count += 1
     }
