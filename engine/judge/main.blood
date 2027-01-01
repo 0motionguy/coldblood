@@ -412,17 +412,21 @@ priv fn next_block(d: [u8], mut at: u64) -> Option<(u64, u64)> {
     while at < d.len() && blank(d[at]) { at += 1 }
     if at >= d.len() { return .None }
     let from = at
-    let fence = fenced(d, from)
+    let width: u64 = 0
+    if fenced(d, from) {
+        width = 3
+        while from + width < d.len() && d[from + width] == d[from] { width += 1 }
+    }
     let end = from
     while at < d.len() {
         let line = std.bytes.find_byte(d, at, d.len(), '\n')
         let k = at
         while k < line && blank(d[k]) { k += 1 }
         let empty = k == line
-        if empty && !fence { break }
+        if empty && width == 0 { break }
         let first = at == from
         if !empty { end = line }
-        let closes = fence && !first && fenced(d, at)
+        let closes = width > 0 && !first && closes_fence(d[at..line], d[from], width)
         at = if line < d.len() { line + 1 } else { line }
         if closes { break }
     }
@@ -430,6 +434,17 @@ priv fn next_block(d: [u8], mut at: u64) -> Option<(u64, u64)> {
 }
 
 priv fn fenced(d: [u8], at: u64) -> bool { at + 3 <= d.len() && (d[at..at + 3].eq(b"```") || d[at..at + 3].eq(b"~~~")) }
+
+/// A shorter fence or a different marker can be part of the example.
+priv fn closes_fence(line: [u8], mark: u8, width: u64) -> bool {
+    let i: u64 = 0
+    while i < line.len() && i < 3 && line[i] == ' ' { i += 1 }
+    let start = i
+    while i < line.len() && line[i] == mark { i += 1 }
+    if i - start < width { return false }
+    while i < line.len() && (line[i] == ' ' || line[i] == '\t') { i += 1 }
+    i == line.len() || (i + 1 == line.len() && line[i] == '\r')
+}
 
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
@@ -983,6 +998,13 @@ test "a page falls into blocks at its empty lines, a listing stays in one piece"
     assert page.blocks[2].kind == 2.0 && page.blocks[2].lines == 2.0
     assert page.blocks[3].kind == 4.0 && page.blocks[3].lines == 4.0
     assert page.blocks[4].words == 1.0 && page.blocks[4].head == 0
+}
+
+test "a listing can itself show fences" {
+    for code in ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n  ~~~~ \t", "```\n    ```\n\nx\n```\r"] {
+        let page = measure("${code}\nafter", "")
+        assert page.blocks.len() == 2 && page.blocks[0].to == code.len() && page.blocks[1].from == code.len() + 1
+    }
 }
 
 test "amounts with their money in letters, days, addresses on a map" {
