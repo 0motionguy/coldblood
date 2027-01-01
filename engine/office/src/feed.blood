@@ -58,8 +58,27 @@ priv fn atom_body(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { Off
     feed_field(mut out, key, s[start..end])
 }
 
+/// Add a plain summary last. The reader keeps the first nonempty summary and prefers the article itself.
+priv fn media_summary(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "description") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    feed_value(s, mut x, mut out, 'b')?
+                    return
+                }
+                x.skip(s)
+            }
+            .End => return
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside a media group")
+        }
+    }
+}
+
 priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool) fails { OfficeError } {
     feed_field(mut out, 'i', x.text_of(s, "base"))
+    let media = XmlScan {}
     while true {
         match x.next(s) {
             .Start => {
@@ -83,12 +102,19 @@ priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool
                 }
                 else if x.is(s, "encoded") { feed_value(s, mut x, mut out, 'h')? }
                 else if x.is(s, "description") { feed_value(s, mut x, mut out, 's')? }
+                else if atom && x.is(s, "group") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    media = x
+                    x.skip(s)
+                }
                 else if atom && (x.is(s, "content") || x.is(s, "summary")) && x.text_of(s, "url").is_empty() {
                     atom_body(s, mut x, mut out)?
                 } else { x.skip(s) }
             }
             .End => {
-                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) { return }
+                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
+                    if media.at != 0 { media_summary(s, mut media, mut out)? }
+                    return
+                }
                 fail .Unreadable("mismatched entry in the feed")
             }
             .Text => {}

@@ -67,6 +67,28 @@ test("Atom keeps source links, authors, dates and content in a text-only agent t
   assert.deepEqual(hits, ["/atom", "/atom"]);
 });
 
+test("an Atom video description fills a missing body without displacing an article or summary", async () => {
+  const group = `<media:group><media:title>Other title</media:title><media:content url="https://example.org/video"/>
+    <media:description>Ice &amp; snow
+2 &lt; 5</media:description></media:group>`;
+  const dir = mkdtempSync(join(tmpdir(), "atom-")), file = join(dir, "videos.atom");
+  try {
+    writeFileSync(file, `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+      <entry><title>River</title><link href="https://example.org/watch"/><published>2026-12-02</published>${group}</entry>
+      <entry><title>Lake</title>${group}<summary>A short note</summary></entry>
+      <entry><title>Field</title><content>Full article</content>${group}</entry></feed>`);
+    const r = await read(file);
+    assert.equal(r.markdown.match(/Ice & snow/g)?.length, 1);
+    assert.match(r.markdown, /2026-12-02.*summary only\s+Ice & snow\s+2 < 5/);
+    assert.match(r.markdown, /A short note/);
+    assert.match(r.markdown, /Full article/);
+    assert.doesNotMatch(r.markdown, /Other title|no body/);
+    assert.deepEqual(r.links.map((l) => l.url), ["https://example.org/watch"]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("a crawl starting at a feed follows its articles within the depth limit", async () => {
   hits.length = 0;
   const r = await crawl(root + "/atom", { ...options, depth: 1 });
