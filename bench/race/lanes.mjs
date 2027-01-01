@@ -8,9 +8,9 @@ const [run, ...files] = process.argv.slice(2),
 // the name people know, its tool, its logo (site/icons.json)
 const SHOWN = [
   ["coldblood-sharp", "Coldblood", "", "blood", "--sharp"],
-  ["bleedability", "bleedability", "", "blood"],
+  ["bleedability", "bleedability", "Readability in Blood", "blood"],
   ["defuddle", "Obsidian", "Defuddle", "obsidian"],
-  ["trafilatura", "trafilatura", "for FineWeb", "python"],
+  ["trafilatura", "trafilatura", "used by Hugging Face", "python"],
   ["readability", "Firefox", "Readability", "firefox"],
   ["firecrawl-blood", "Firecrawl", "firecrawl-blood", "firecrawl"],
   ["jina", "Jina AI", "Reader, a cloud", "jina"],
@@ -46,7 +46,9 @@ writeFileSync(
       ...(i ? {} : { plain: [plain.right, plain.seconds, plain.second] }),
     })),
     ran: of.size,
-    quicker: [...of.values()].filter((r) => r.second > plain.second && !r.name.startsWith("coldblood")).length,
+    quicker: [...of.values()]
+      .filter((r) => r.second > plain.second && !r.name.startsWith("coldblood"))
+      .map((r) => SHOWN.find(([id]) => id === r.name)?.[1] ?? r.name),
     pages: old.pages,
     show: old.show,
     readers: all.map(({ r }) => r.bits),

@@ -365,7 +365,9 @@ function scrolled() {
     if (id() === "cut") through();
     if (id() === "speed" && !rushed) {
       rushed = true;
-      run(3000).catch(() => {});
+      Promise.resolve(current)
+        .then(() => run(3000))
+        .catch(() => {}); // (whoever comes while the page still counts by itself gets a count of their own right behind it)
     }
     if (id() === "cold") ask().catch(() => {}); // (what the page says without asking stays there)
     if (frozen[id()]) picture?.text(frozen[id()]);
@@ -1254,11 +1256,13 @@ const point = (e) => {
     page = pagesOfRace.rows[p].order[k];
   if (page === undefined) return;
   traced.hand = true;
+  $("#field").classList.add("traced");
   trace(page);
 };
 for (const on of ["pointermove", "pointerdown"]) $("#field").addEventListener(on, point, { passive: true });
 $("#field").addEventListener("pointerleave", () => {
   traced.hand = false;
+  $("#field").classList.remove("traced");
   traced.next = performance.now() + 2600;
 });
 function follow(now) {
@@ -1273,8 +1277,7 @@ function follow(now) {
 const has = Math.min(small ? 4 : 32, navigator.hardwareConcurrency || 4),
   threads = Math.max(1, has - Math.max(1, Math.round(has / 8))); // (an eighth stays free: the picture and whatever else runs on this computer)
 const per = Math.ceil(14 / threads),
-  rows = threads * per,
-  WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen"];
+  rows = threads * per;
 const track = $("#cores"),
   did = Array(threads).fill(0),
   went = Array(threads).fill(0),
@@ -1694,7 +1697,7 @@ async function reads(ms) {
   if (!spoken) pack = Math.max(1, Math.round(((n / took) * 1000) / rows / 15));
   spoken = true;
   $("#bench-says").textContent =
-    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. ${per > 1 ? `Each thread has ${WORDS[per]} lanes` : "Each lane is a thread"}, a streak is ${pack > 1 ? `${WORDS[pack] ?? pack} pages` : "one page"}.`;
+    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again.`;
 }
 $("#go").addEventListener("click", async (e) => {
   const b = e.currentTarget;
