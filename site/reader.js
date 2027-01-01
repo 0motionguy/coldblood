@@ -1,5 +1,5 @@
 // The engines of Coldblood, off the page's own thread: one of these reads files, the others are the cores of the speed test.
-import { isPdf, officeKind, pdfWords, readOffice, readPage, readPdf, useEngines } from "./lib/web.js";
+import { isPdf, isPicture, officeKind, pdfWords, readOffice, readPage, readPdf, readPicture, useEngines } from "./lib/web.js";
 
 const engines = {};
 const engine = async (which) => (engines[which] ??= await WebAssembly.compileStreaming(fetch(new URL(`./${which}.wasm`, import.meta.url))));
@@ -48,8 +48,9 @@ self.onmessage = async ({ data: { id, bytes, name, url = "", load, module, run, 
     if (!bytes) return self.postMessage({ id, module: await engine("page") });
     const file = new Uint8Array(bytes),
       pdf = isPdf(file),
-      office = pdf ? undefined : officeKind(file, "", name),
-      packed = pdf || office === "office" || office === "epub";
+      picture = !pdf && isPicture(file),
+      office = pdf || picture ? undefined : officeKind(file, "", name),
+      packed = pdf || picture || office === "office" || office === "epub";
     if (
       !packed &&
       !(file[0] === 0xff && file[1] === 0xfe) &&
@@ -57,15 +58,22 @@ self.onmessage = async ({ data: { id, bytes, name, url = "", load, module, run, 
       file.subarray(0, 4000).some((b) => b < 9 || (b > 13 && b < 32 && b !== 27))
     )
       throw new Error("it is neither a document nor a web page");
-    await Promise.all((pdf ? ["paper", "pdf"] : office === "epub" ? ["office", "page"] : office ? ["office"] : ["page"]).map(engine)); // (the chapters of a book are pages)
+    await Promise.all((pdf ? ["paper", "pdf"] : picture ? ["eyes"] : office === "epub" ? ["office", "page"] : office ? ["office"] : ["page"]).map(engine)); // (the chapters of a book are pages)
     const raw = new TextDecoder(packed ? "latin1" : "utf-8").decode(file);
     let ms = Infinity,
       read;
     for (let i = 0, t0 = performance.now(); i < 3 && (!i || performance.now() - t0 < 900); i++) {
       // the best of three: the first one still warms the engine up
       const t = performance.now();
-      read = pdf ? readPdf(file) : { text: office ? readOffice(file, office).markdown : readPage(file, url).markdown };
+      read = pdf ? readPdf(file) : { text: picture ? readPicture(file) : office ? readOffice(file, office).markdown : readPage(file, url).markdown };
       ms = Math.min(ms, performance.now() - t);
+    }
+    if (pdf && !read.text) {
+      // a scan: the engine that looks at pictures is large and comes only when it is wanted
+      await engine("eyes");
+      const t = performance.now();
+      read = readPdf(file);
+      ms = performance.now() - t;
     }
     self.postMessage({
       id,

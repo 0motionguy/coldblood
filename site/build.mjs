@@ -7,6 +7,8 @@ import { brotliDecompressSync } from "node:zlib";
 const root = new URL("../", import.meta.url),
   out = new URL("site/out/", root),
   at = (p) => new URL(p, root);
+/** In the order in which the page asks them what they want. */
+const ENGINES = ["page", "paper", "pdf", "eyes", "office", "mcp", "site", "judge", "places"];
 const FILES = [
   "index.html",
   "cold.css",
@@ -134,8 +136,10 @@ const files = () => {
     drawn(raced(operated(readFileSync(at("site/index.html"), "utf8"))))
       .replace("<!-- card -->\n", card && `${card}\n`)
       .replace(/(data-crawl="(\w+)">)[^<]*/g, (_, tag, what) => tag + told[what])
+      .replace("{{engines}}", NUMBER[ENGINES.length])
+      .replace("{{seals}}", ENGINES.map((name) => `<span>${name}.wasm</span>`).join("\n"))
       // (what every engine asks for, for whoever reads the page without a script: out of the files themselves, in the words of cold.js)
-      .replace(/<span>(\w+)\.wasm [^<]*<\/span>/g, (_, name) => {
+      .replace(/<span>(\w+)\.wasm<\/span>/g, (_, name) => {
         const file = brotliDecompressSync(readFileSync(at(`wasm/${name}.wasm.br`))),
           n = file.length;
         return `<span>${`${name}.wasm`.padEnd(12)}${(n > 1e6 ? `${(n / 1e6).toFixed(2)} MB` : `${Math.round(n / 1000)} KB`).padStart(8)}  asks for: ${JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(file)).map((i) => `${i.module}.${i.name}`))}</span>`;
@@ -159,7 +163,7 @@ for (const f of lib) {
   for (const [, next] of js.matchAll(/from "\.\/([\w-]+)\.js"/g)) lib.add(next);
   writeFileSync(new URL(`lib/${f}.js`, out), js);
 }
-for (const f of ["page", "paper", "pdf", "office", "mcp", "site", "judge", "places"])
+for (const f of ENGINES)
   writeFileSync(new URL(`${f}.wasm`, out), brotliDecompressSync(readFileSync(at(`wasm/${f}.wasm.br`))));
 
 const port = Number(process.argv[2]);

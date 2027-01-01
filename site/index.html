@@ -68,7 +68,7 @@
       <div class="grip" id="grip" role="slider" tabindex="0" aria-label="The blade: raw page to its left, data to its right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="36"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><path d="M22 5 39 22 22 39 5 22Z"/><path d="m18 16-6 6 6 6m8-12 6 6-6 6"/></svg></div>
     </div>
     <div class="under"><p class="took" role="status"><b id="ms"></b><span id="ms-says"></span></p><div class="sizes"><span id="in-says"></span><button type="button" data-copy=""><span id="out-says"></span> <span class="said">Copy</span></button><button type="button" class="more" id="more" hidden>Click to scroll</button></div></div>
-    <input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.epub,.csv,.tsv,.odt,.ods,.odp,.rtf,.doc,.xls,.ppt,application/pdf,text/html" hidden>
+    <input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.epub,.csv,.tsv,.odt,.ods,.odp,.rtf,.doc,.xls,.ppt,.jpg,.jpeg,.png,.webp,.tif,.tiff,.bmp,application/pdf,text/html" hidden>
   </div>
 </section>
 
@@ -176,15 +176,8 @@
   <div class="low">
     <h2 id="h-cold">Nothing gets out</h2>
     <div class="sealed">
-      <p>What reads a stranger’s page and what speaks with your agent is written in <a href="https://blood-lang.org">Blood</a> and sealed as WebAssembly: no way to a file, the network or the clock. Your browser has just asked all eight engines what they want from your computer. The empty list is the whole answer.</p>
-      <pre class="source" id="asks"><span>page.wasm    1.31 MB  asks for: []</span>
-<span>paper.wasm   4.37 MB  asks for: []</span>
-<span>pdf.wasm     1.71 MB  asks for: []</span>
-<span>office.wasm  2.07 MB  asks for: []</span>
-<span>mcp.wasm      600 KB  asks for: []</span>
-<span>site.wasm     402 KB  asks for: []</span>
-<span>judge.wasm    104 KB  asks for: []</span>
-<span>places.wasm    18 KB  asks for: []</span></pre>
+      <p>What reads a stranger’s page and what speaks with your agent is written in <a href="https://blood-lang.org">Blood</a> and sealed as WebAssembly: no way to a file, the network or the clock. Your browser has just asked all {{engines}} engines what they want from your computer. The empty list is the whole answer.</p>
+      <pre class="source" id="asks">{{seals}}</pre>
     </div>
     <div class="wired">
       <div><h3 id="wire-says">Into every agent on your computer, in one go</h3><button type="button" class="cmd" id="wire" data-copy="npx coldblood connect"><code>npx coldblood connect</code><span class="said">Copy</span></button></div>

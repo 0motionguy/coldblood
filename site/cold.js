@@ -1338,7 +1338,7 @@ const theatre = $("#hands"),
     operate({
       data: jobs,
       root: theatre,
-      inks: Object.fromEntries(["vein", "ice", "thaw", "line", "veil"].map((n) => [n, ink(`--color-${n}`)])),
+      inks: Object.fromEntries(["vein", "ice", "thaw", "line", "veil", "clear"].map((n) => [n, ink(`--color-${n}`)])),
       quiet,
       say,
     }),

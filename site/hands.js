@@ -152,8 +152,17 @@ export function hands({ data, root, inks, quiet, say }) {
     const w = g.measureText(words).width,
       tall = boxes[0][3] * 0.44,
       left = align === "left" ? x : x - w;
-    g.fillStyle = inks.veil;
-    if (behind || lines) g.fillRect(left - 4, y - tall, w + 8, 2 * tall);
+    if (behind || lines) {
+      // (with soft ends: no box stands in the light of the blade)
+      const veil = g.createLinearGradient(left - 10, 0, left + w + 22, 0),
+        soft = 16 / (w + 32);
+      veil.addColorStop(0, inks.clear);
+      veil.addColorStop(soft / 2, inks.veil);
+      veil.addColorStop(1 - soft, inks.veil);
+      veil.addColorStop(1, inks.clear);
+      g.fillStyle = veil;
+      g.fillRect(left - 10, y - tall, w + 32, 2 * tall);
+    }
     g.fillStyle = colour;
     g.fillText(words, x, y + 0.5);
   }
