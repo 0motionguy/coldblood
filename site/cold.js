@@ -79,8 +79,8 @@ const races = all("#race .field").map((field) => {
       right: e.querySelector("b"),
       time: e.querySelector("time"),
     })),
-    site = field.dataset.race === "site"; // (there the large number is the time: everybody brings all pages home)
-  return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r) => (site ? 0 : 1 - Number(r.right.textContent) / of)), home: [...field.children].map((e) => Number(e.dataset.home ?? of) / of) };
+    site = field.dataset.race === "site"; // (there the large number says how far each was when ours was home)
+  return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r) => (site ? 0 : 1 - Number(r.right.textContent) / of)), home: runners.map((r) => (site ? Number(r.right.textContent) / of : 1)) };
 });
 let race = races[0];
 let picture,
@@ -114,11 +114,6 @@ if (!picture)
     const red = `${(r.red[p] * 100).toFixed(1)}%`,
       home = `${(r.home[p] * 100).toFixed(1)}%`,
       cold = r.runners[p].tool === "HTML" ? "var(--color-blood)" : "var(--color-thaw)";
-    if (r.home[p] < 0.99) {
-      e.replaceChildren(made("small", { className: "tip", textContent: `${Math.round(r.home[p] * r.of)} at ${r.runners[0].right.textContent} s` }));
-      e.firstChild.style.left = home;
-      r.field.classList.add("home");
-    }
     e.style.background = `linear-gradient(90deg, var(--color-blood) ${red}, ${cold} ${red} ${home}, var(--color-veil) ${home})`;
   });
 if (picture) {
@@ -1095,10 +1090,11 @@ function lane(right, at, order, took, alone) {
   return { right, alone, at, slot, rest, sum, still, when: order.map((page) => at[page]), took: took ?? at[order.at(-1)] };
 }
 const LASTS = 4; // (nobody's time was taken over the sixty websites: they go by in so many seconds)
+const tenths = (t) => (t < 99.95 ? t.toFixed(1) : String(Math.round(t))); // (never more than four signs: a wider clock would push the headline into a second line)
 const KINDS = {
   pages: {
     file: "race.json",
-    clock: (t) => t.toFixed(1),
+    clock: tenths,
     runs: "seconds, true speed",
     ends: (last) => `seconds for Coldblood, ${figure(last)} for the last`,
     marks: (r) => [["", r.right.length - r.sum.at(-1), "lost"]],
@@ -1123,11 +1119,12 @@ const KINDS = {
   },
   site: {
     file: "race-site.json",
-    clock: (t) => t.toFixed(1),
+    clock: tenths,
     runs: "seconds, true speed",
     ends: (_, n, there) => (there ? "seconds, the moment Coldblood was home" : "seconds, back to Coldblood’s finish"),
     back: true, // (all full, eleven lanes say nothing: when the last is home the field goes back to the moment at which ours was)
-    marks: (r, rows) => (r === rows[0] ? [] : [["tip", behind(r, rows[0].took), `at ${seconds(rows[0].took)}`]].filter(([, n]) => n < r.when.length - 2)),
+    marks: () => [],
+    heads: (rows, there) => (there ? [`pages at ${seconds(rows[0].took)}`, "finish"] : ["pages home", "time"]),
     read({ pages, lanes, came }) {
       return {
         tour(rows, name) {
@@ -1152,14 +1149,14 @@ const KINDS = {
         },
       };
     },
-    numbers: (r, n, t) => [seconds(t < r.took ? Math.max(0, t) : r.took).slice(0, -2), String(n)],
+    numbers: (r, n, t) => [String(n), seconds(t < r.took ? Math.max(0, t) : r.took)],
   },
   stack: {
     file: "race-stack.json",
     clock: (t, sites) => String(Math.max(0, Math.min(sites, Math.ceil((t / LASTS) * sites)))),
-    runs: "websites, counted, not timed",
+    runs: "websites, counted, not\u00a0timed",
     ends: (_, n) => `websites, ${n} products named in all`,
-    marks: (r, rows) => [["", r.right.length - r.sum.at(-1), "missed"], ...(r === rows[0] ? [["tip white", r.right.length - r.alone.filter(Boolean).length, `${r.alone.filter(Boolean).length} nobody else named`]] : [])],
+    marks: (r, rows) => [["", r.right.length - r.sum.at(-1), "missed"], ...(r === rows[0] ? [["white", r.right.length - r.alone.filter(Boolean).length, `${r.alone.filter(Boolean).length} nobody else named`]] : [])],
     read({ sites, products, finds, readers }) {
       const order = [...finds.keys()],
         on = finds.map(([, i]) => i),
@@ -1181,7 +1178,7 @@ const KINDS = {
   },
 };
 const and = (list) => list.join(", ").replace(/, ([^,]*)$/, " and $1"),
-  room = small ? 30 : 60, // (on a phone a caption has three lines)
+  room = small ? 24 : 60, // (on a phone a caption has two lines)
   short = (s) => (s.length > room ? `${s.slice(0, room - 2)}…` : s);
 /** What was measured in a race. The first is asked for one screen early, the others when somebody chooses them. */
 const book = (r) =>
@@ -1193,8 +1190,7 @@ const book = (r) =>
       r.wells[p].replaceChildren(
         ...kind.marks(row, data.rows).map(([className, n, says]) => {
           const e = made("small", { textContent: /^\d/.test(says) ? says : `${n} ${says}`, className });
-          const at = `${(n / r.places) * 100}%`;
-          e.style.left = className ? at : `max(${at}, ${e.textContent.length + 1}ch)`; // (a short red end is no reason to leave the lane)
+          if (className) e.style.left = `${(n / r.places) * 100}%`; // (how much is lost stands at the head of the lane, one under the other)
           return e;
         }),
       );
@@ -1220,6 +1216,12 @@ function behind({ when }, t) {
   }
   return a;
 }
+/** The heads over the two columns of numbers, where they change with the race: while it runs, and when it is over. */
+function headed_by(there) {
+  const { kind, rows } = pagesOfRace,
+    words = kind.heads?.(rows, there);
+  if (words) $(`#race .heads[data-race="${race.id}"]`).childNodes.forEach((e) => e.nodeType === 1 && say(e, words.shift()));
+}
 /** What stands beside the lanes at a moment of the race. */
 function tally(t) {
   const { rows, kind, sites } = pagesOfRace,
@@ -1243,7 +1245,11 @@ function homeward(now) {
     done = 1 - (1 - k) ** 3,
     t = kind.back ? rows[0].took * (last / rows[0].took) ** (1 - done) : last * (1 - done) + rows[0].took * done; // (back from 184 to 2.4 each part of the way takes as long as it took forward)
   say(clock, kind.clock(t, sites));
-  if (kind.back) dash.rest = t;
+  if (kind.back) {
+    dash.rest = t;
+    rows.forEach((r, p) => say(race.runners[p].right, String(behind(r, t))));
+  }
+  if (k === 1) headed_by(true);
   say(pacing, kind.ends(last, rows[0].right.length, k === 1));
   if (k === 1) dash.back = 0;
 }
@@ -1300,7 +1306,7 @@ function raced(now) {
       if (broad.matches) line((n + (dash.clock - a) / (rows[0].when[n] - a || 1)) / race.places);
     } else picture.letGo(3);
     rows.forEach((r, p) => {
-      if (dash.clock >= r.took) u.uRest.value[p] = Math.min(1, (now - (dash.home[p] ??= now)) / 1150);
+      if (dash.clock >= r.took) u.uRest.value[p] = pagesOfRace.kind.back ? 1 : Math.min(1, (now - (dash.home[p] ??= now)) / 1150); // (where nothing is lost nothing has to flow)
     });
     if (k === 1 && u.uRest.value.subarray(0, rows.length).every((x) => x === 1)) {
       dash.state = "done";
@@ -1320,6 +1326,7 @@ function restart(now = performance.now()) {
   if (!pagesOfRace || !picture) return;
   Object.assign(dash, { state: "line", from: dash.state === "waits" ? now + 400 : now, was: dash.rest ?? dash.clock, rest: undefined, back: 0 }); // (the first time a moment more, until the eye has found the lanes)
   race.field.classList.remove("home");
+  headed_by(false);
   if (pagesOfRace.tour) traced.nth = 0;
   say(pacing, pagesOfRace.kind.runs);
   traced.page = -1;
