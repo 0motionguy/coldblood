@@ -29,6 +29,7 @@ pdf/pdf_save.blood
 -page_chrome
 -is_soft_hyphen_break
 -apply_page_layout
+-dehyphenate_join
 +LoadedTesseract
 +padded
 +FileWriter
