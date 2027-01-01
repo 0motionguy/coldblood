@@ -1248,22 +1248,42 @@ test("a list that draws only the rows in its window is gone through a window at 
 });
 
 test(
-  "an answer before the end of a list is asked back once; the lines with some words are counted here and not by the model",
+  "an answer before the end of a list is not taken before the rest of it was fetched; the lines with some words are counted here and not by the model",
   opts,
   async () => {
     const shown = play(
       () => ({ steps: [{ do: "scroll", text: "down" }] }),
       () => ({ done: true, answer: "Two.", data: [{ parts: 2 }] }),
-      () => ({ steps: [{ do: "scroll", text: "end" }] }),
       () => ({ steps: [{ do: "find", text: "Part " }] }),
       () => ({ done: true, answer: "Sixteen.", data: [{ parts: 16 }] }),
     );
     const v = await run("/goes-on?n=16", "How many parts does the whole list hold?", { want: '{ "parts": number }' });
-    assert.deepEqual([v.data, v.notSeen, v.asked.length], [{ parts: 16 }, [], 5]);
-    assert.match(shown[2], /Mind: your last scroll did not reach the end, the page goes on/);
-    assert.match(shown[4], /looked for "Part ": 16 lines, 1, 2, 3, 4, 5, 6 and further down/);
+    assert.deepEqual([v.data, v.notSeen, v.asked.length], [{ parts: 16 }, [], 4]);
+    assert.deepEqual(
+      v.steps.map((s) => [s.do, s.text, s.ok]),
+      [
+        ["scroll", "down", true],
+        ["scroll", "end", true],
+      ],
+    );
+    assert.match(
+      shown[2],
+      /Mind: your answer came before the end of the page, so it was scrolled to its end: it has \d+ lines now and had \d+/,
+    );
+    assert.match(shown[3], /looked for "Part ": 16 lines, 1, 2, 3, 4, 5, 6 and further down/);
   },
 );
+
+test("an answer from before the end of a list is handed over as such when nothing better comes", opts, async () => {
+  play(
+    () => ({ steps: [{ do: "scroll", text: "down" }] }),
+    () => ({ done: true, answer: "Two.", data: [{ parts: 2 }] }),
+    () => "I am lost",
+  );
+  const v = await run("/goes-on?n=16", "How many parts does the whole list hold?", { want: '{ "parts": number }' });
+  assert.deepEqual([v.done, v.answer, v.data, v.recipe], [false, "Two.", { parts: 2 }, undefined]);
+  assert.match(v.why!, /^it did not get to the end of the page, and this is the answer from before that \(/);
+});
 
 test(
   "a value that stands nowhere is asked about once, and named if it stays; a model that talks gets another chance and then none",

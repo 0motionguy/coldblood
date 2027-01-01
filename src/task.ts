@@ -322,6 +322,7 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     whole = false,
     named = false,
     mended = false,
+    early: Partial<Task> | undefined, // an answer from before the end of a list
     fresh: string[] = [],
     found: string | undefined,
     hint: string | undefined;
@@ -422,8 +423,16 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     const last = out.steps.at(-1);
     if (data !== null && last?.do === "scroll" && /: the page goes on /.test(last.said) && !whole && left() > 15_000 && turns < most) {
       whole = true;
-      hint =
-        'your last scroll did not reach the end, the page goes on. If the answer is about a whole list, do {"do":"scroll","text":"end"} first; if you have seen all that was asked for, give the same answer again';
+      // A list that draws only its window has to be gone through by the model. Of any other one the rest is fetched here: told to do that, a model gave the same wrong count again (1 January 2027)
+      if (/only the rows in its window/.test(last.said))
+        hint =
+          "your last scroll did not reach the end, the page goes on. If the answer is about a whole list, go on to its end first; if you have seen all that was asked for, give the same answer again";
+      else {
+        early = { answer: turn.answer, data, values, notSeen };
+        const had = view.lines.length;
+        await doOne({ do: "scroll", text: "end" });
+        hint = `your answer came before the end of the page, so it was scrolled to its end: it has ${view.lines.length} lines now and had ${had}. If the answer is about a whole list, give it anew from this page, and count with find; if it is not, give the same answer again`;
+      }
       return false;
     }
     Object.assign(out, { done: data !== null, answer: turn.answer, data, values, notSeen });
@@ -533,6 +542,10 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
   } catch (e) {
     if (!page) throw e; // it did not even open
     out.url = page.url();
+  }
+  if (!out.done && early) {
+    out.why = `it did not get to the end of the page, and this is the answer from before that (${out.why ?? "its time was over"})`;
+    Object.assign(out, early);
   }
   if (!out.done && !out.why) out.why = left() <= 6_000 ? "its time was over" : "it was not done after so many answers";
   if (!out.done && kept.length && out.data === null) Object.assign(out, { data: kept }, check(kept)); // what it had
