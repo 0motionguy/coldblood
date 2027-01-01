@@ -316,6 +316,20 @@ test("a PDF of old is read: the bitmap fonts of TeX, and fonts whose letters are
   );
 });
 
+test("two crawls share the threads: the first one that ends leaves them to the other", async () => {
+  const [one, other] = [crew(1), crew(1)],
+    page = "<title>Ice</title><main><h1>Ice cores</h1><p>Each of them was measured by hand.</p></main>";
+  let read: ReturnType<typeof other.see>;
+  for (let i = 0; i < 9; i++) read = other.see(page, "https://ice.example/", 200, {}); // (the first eight are read at home)
+  one.close(); // (before the thread has answered)
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const said = await Promise.race([read!, new Promise<undefined>((done) => (late = setTimeout(() => done(undefined), 15_000)))]);
+  clearTimeout(late);
+  other.close();
+  assert.ok(said, "its page never came back");
+  assert.match(said.page.markdown, /# Ice cores/);
+});
+
 /** The program of a font with three signs, called "C0", "onequarter" and "C14". */
 const SIGNS = Buffer.from(
   "AQAEAQABAQELQWR2UDRDNEU3NAABAQET+B0CvYv4uvlQBc0Pi/caEtQRAAMBAQMGEEMwQzE0QWR2UDRDNEU3NAAAAAGHAJ4BiAAEAQENGig2+Oy9FviI+VD8iAYO+Oy994QV+Ii9/IgGDvjsvfdIFfiI9z78iAYO+Ozv+CQV91z3XPtcBg4=",
@@ -1083,7 +1097,11 @@ test("the MCP server: says what it can, reads only the web, and tells the agent 
     tools.map((t: any) => t.name),
     ["read_page", "crawl_site", "inspect_site", "drill_site", "find_contacts", "open_page", "use_page"],
   );
-  assert.ok(tools.every((t: any) => t.annotations.readOnlyHint && t.inputSchema.required[0] === (t.name === "use_page" ? "page" : "url")));
+  for (const tool of tools) {
+    const acts = tool.name === "use_page";
+    assert.deepEqual(tool.annotations, { readOnlyHint: !acts, destructiveHint: false, idempotentHint: !acts, openWorldHint: true }, tool.name);
+    assert.equal(tool.inputSchema.required[0], acts ? "page" : "url");
+  }
   for (const url of ["file:///etc/passwd", "C:/Windows/win.ini", at + "/", "", undefined])
     assert.equal((await call("read_page", { url })).result.isError, true, String(url));
   assert.equal((await call("nothing", {})).error.code, -32602);

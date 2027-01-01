@@ -18,7 +18,7 @@ struct Door {
     said: std.bytes.Bytes
 }
 
-/// {"name","title","version","words","tools":[{"name","title","description","input","output"}]}: who the server is, what it is for, and its tools with the JSON Schemas of what they take and
+/// {"name","title","version","words","tools":[{"name","title","description","input","output","acts"}]}: who the server is, what it is for, and its tools with the JSON Schemas of what they take and
 /// give. The host keeps the number; 0 when something in it is not as it has to be.
 @export("door_new")
 pub fn door_new(spec: [u8]) -> u64 {
@@ -86,8 +86,8 @@ fn opened(spec: std.json.Value) -> Door fails { mcp.Error } {
             let takes = mcp.Schema.from_value(input)?
             let gives: Option<mcp.JsonObject> = .None
             if t.get_view("output") is .Some(o) { gives = .Some(mcp.JsonObject.from_value(o)?) }
-            // every tool here reads, and none changes anything
-            let hints = mcp.Tool.Annotations { read_only_hint: .Some(true), destructive_hint: .Some(false), idempotent_hint: .Some(true), open_world_hint: .Some(true) }
+            let acts = if t.get_view("acts") is .Some(a) { a.as_bool() ?? false } else { false }
+            let hints = mcp.Tool.Annotations { read_only_hint: .Some(!acts), destructive_hint: .Some(false), idempotent_hint: .Some(!acts), open_world_hint: .Some(true) }
             tools.push(mcp.Tool { name: text_of(t, "name"), title: .Some(text_of(t, "title")), description: .Some(text_of(t, "description")), input_schema: takes, output_schema: gives, annotations: .Some(hints) })
             known.push((text_of(t, "name"), fields_of(input)))
         }
