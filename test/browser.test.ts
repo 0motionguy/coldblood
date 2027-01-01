@@ -137,6 +137,8 @@ test("the final browser document reports its refusal or retry time and keeps any
 }, async () => {
   const forced = { private: true, browser: "always" } as const,
     hits = new Map<string, number>();
+  let limitedAt = 0,
+    nextAt = 0;
   const own = http.createServer((req, res) => {
     const path = req.url!, n = (hits.get(path) ?? 0) + 1;
     hits.set(path, n);
@@ -144,7 +146,20 @@ test("the final browser document reports its refusal or retry time and keeps any
     res.setHeader("content-type", "text/html");
     if (path === "/robots.txt") return void res.writeHead(404).end();
     if (path === "/403") return void res.writeHead(403, { "X-Coldblood-Gate": "unrelated" }).end("<p>No entry</p>");
-    if (path === "/later") return void res.writeHead(503, { "retry-after": "11" }).end("<p>Later</p>");
+    if (path === "/lost") {
+      if (n === 1) return void res.writeHead(403).end("<p>No entry</p>");
+      return void req.socket.destroy();
+    }
+    if (path === "/later") return void res.writeHead(503, { "retry-after": "11", "content-type": "application/octet-stream" }).end();
+    if (path === "/list") {
+      if (n === 1) return void res.end('<p>Useful words</p><a href="/next">Next</a><script></script>');
+      limitedAt = Date.now();
+      return void res.writeHead(429, { "Retry-After": "1" }).end("<p>Busy</p>");
+    }
+    if (path === "/next") {
+      nextAt = Date.now();
+      return void res.end("<p>The ferry has left.</p>");
+    }
     if (path === "/retry" && n === 1) return void res.writeHead(503, { "Retry-After": "1" }).end("<p>Busy</p>");
     if (path === "/retry") return void res.end("<p>The ferry runs today.</p>");
     if ((path === "/shell" || path === "/partial") && n === 1)
@@ -158,13 +173,20 @@ test("the final browser document reports its refusal or retry time and keeps any
   const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
   try {
     await assert.rejects(read(base + "/403", forced), { code: "refused", status: 403 });
+    await assert.rejects(read(base + "/lost", { private: true }), { code: "refused", status: 403 });
+    assert.ok(hits.get("/lost")! >= 2);
     await assert.rejects(read(base + "/later", { private: true }), { code: "refused", status: 503, waitMs: 11_000 });
     assert.equal(hits.get("/later"), 1);
     await assert.rejects(read(base + "/shell", { private: true }), { code: "refused", status: 429, waitMs: 7_000 });
     const partial = await read(base + "/partial", { private: true });
     assert.equal(partial.via, "plain");
+    assert.deepEqual(partial.limited, { status: 429, waitMs: 7_000 });
     assert.match(partial.markdown, /Useful words/);
     assert.match(partial.notes.join(" "), /HTTP 429.*7 s/);
+    const list = await crawl(base + "/list", { private: true, atOnce: 1, max: 2 });
+    assert.equal(list.pages.length, 2);
+    assert.equal(hits.get("/list"), 2);
+    assert.ok(limitedAt && nextAt - limitedAt >= 1_000, "wait before following the link in the partial page");
     const recovered = await crawl(base + "/retry", { ...forced, depth: 0 });
     assert.equal(hits.get("/retry"), 2);
     assert.match(recovered.pages[0]?.markdown, /ferry runs today/);

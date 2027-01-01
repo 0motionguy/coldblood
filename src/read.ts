@@ -51,6 +51,8 @@ export type Result = Omit<Page, "kind"> & {
   pages?: number;
   /** What a reader has to know: the text was cut, pages were read off their pictures, the site turned us away. */
   notes: string[];
+  /** The plain page has text, but the browser was asked to slow down. */
+  limited?: { status: 429 | 503; waitMs?: number };
   html?: string;
 };
 
@@ -92,11 +94,18 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   let got: Got | undefined,
     s: Seen | undefined,
     html: string | Uint8Array = "",
+    limited: Result["limited"],
     why: Problem | undefined,
     tried = "no browser was used";
   if (way !== "always") {
     try {
       got = await get(u, { ...o, timeoutMs: most, firstMs: chrome ? Math.min(8_000, most / 2) : undefined }); // some sites only ever answer a browser
+      // A throttle applies even when the body is empty or has a file's content type.
+      if (got.status === 429 || got.status === 503) {
+        const wait = waitOf(got.headers);
+        if (wait !== undefined || !chrome || !/html/i.test(got.type) || (got.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge"))
+          throw refused(got.url, got.status, wait);
+      }
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       const what = officeKind(got.body, got.type, new URL(got.url).pathname);
       if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
@@ -108,10 +117,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
     }
   }
-  // (429 is "too many", and then nobody asks again; but Vercel says it too when it wants to see a browser first)
-  const enough = got?.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge";
-  const busy = got?.status === 503 && waitOf(got.headers) !== undefined;
-  if (way === "always" || (chrome && !enough && !busy && (!s || s.wall || s.empty) && left() > 2_000)) {
+  if (way === "always" || (chrome && (!s || s.wall || s.empty) && left() > 2_000)) {
     const clock = visits.free() ? undefined : AbortSignal.timeout(Math.max(0, Math.ceil(left()))),
       wait = clock && o.signal ? AbortSignal.any([clock, o.signal]) : clock;
     let r;
@@ -120,7 +126,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     } catch (e) {
       if (o.signal?.aborted) throw new Problem("unreadable", "the browser read was called off");
       if (clock?.aborted && e === clock.reason) e = new Problem("time", "there was no time left to open the page in the browser");
-      if (e instanceof Problem && (e.code === "private" || e.code === "connection") && (!s?.letters || s.wall)) throw e;
+      if (e instanceof Problem && (e.code === "private" || (e.code === "connection" && !got))) throw e;
       if (!s) throw why ?? e;
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
@@ -129,6 +135,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         issue = pageIssue(r.url, r.status, shown, r.waitMs);
       if (issue) {
         if (!s?.letters || s.wall) throw issue;
+        if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
       } else if (!s || s.wall || shown.letters > s.letters) {
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
@@ -150,6 +157,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     via: "plain",
     ms: took(),
     notes,
+    ...(limited && { limited }),
     ...(o.html && { html: typeof html === "string" ? html : decode(html, got.type) }),
   };
 }
@@ -165,11 +173,13 @@ function pageOf(got: Got): string | Uint8Array {
   throw new Problem("unreadable", `this is neither a page nor a document (${got.type.slice(0, 60)})`);
 }
 
+function refused(url: string, status: number, waitMs?: number): Problem {
+  const pause = waitMs ? `, retry after ${Math.ceil(waitMs / 1000)} s` : "";
+  return new Problem("refused", `${new URL(url).hostname} turned this reader away (HTTP ${status})${pause}`, status, waitMs);
+}
+
 function pageIssue(url: string, status: number, s: Seen, waitMs?: number): Problem | undefined {
-  if (s.wall) {
-    const pause = waitMs ? `, retry after ${Math.ceil(waitMs / 1000)} s` : "";
-    return new Problem("refused", `${new URL(url).hostname} turned this reader away (HTTP ${status})${pause}`, status, waitMs);
-  }
+  if (s.wall) return refused(url, status, waitMs);
   if (status >= 400 && s.letters < 200)
     return new Problem(status === 404 || status === 410 ? "not-found" : "site-error", `${new URL(url).hostname} answers HTTP ${status}`, status);
 }
