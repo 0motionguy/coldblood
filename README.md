@@ -44,11 +44,11 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 |---|---|---|
 | 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** (`--sharp`) | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
 | and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
-| [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 37 s · Crawl4AI 60 s |
+| [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 38 s · Crawl4AI 61 s |
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
 | [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
 
-Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.4 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.3 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
 
 ## Why Blood
 
@@ -71,21 +71,21 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 64 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 61 ms |
 
-**A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
+**A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53134846277) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
 | Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
 |---|---|---:|---:|---:|
 | Spider | HTML | 2.1 s |  | 515 |
-| **Coldblood** | Markdown | 2.4 s | 2.4 s | 515 |
+| **Coldblood** | Markdown | 2.4 s | 2.3 s | 515 |
 | Firecrawl, `fcb crawl` | Markdown | 3.9 s | 2.1 s | 512 |
-| Katana (ProjectDiscovery) | HTML | 4.6 s | 3.4 s | 515 |
+| Katana (ProjectDiscovery) | HTML | 4.5 s | 3.6 s | 515 |
 | Scrapy (Zyte) | HTML | 22 s | 23 s | 515 |
 | Colly | HTML | 34 s | 3.1 s | 514 |
-| Scrapy with html2text | Markdown | 37 s | 38 s | 515 |
+| Scrapy with html2text | Markdown | 38 s | 38 s | 515 |
 | wget, recursive | HTML | 40 s |  | 515 |
-| Crawlee (Apify) | HTML | 59 s | 58 s | 515 |
-| Crawl4AI, without a browser | Markdown | 60 s | 46 s | 515 |
-| Crawl4AI, with its browser | Markdown | 184 s | 159 s | 514 |
+| Crawlee (Apify) | HTML | 59 s | 59 s | 515 |
+| Crawl4AI, without a browser | Markdown | 61 s | 48 s | 515 |
+| Crawl4AI, with its browser | Markdown | 190 s | 165 s | 514 |
 
 Of those that hand over clean text, Coldblood is the first as they come, and Firecrawl's with 16 requests at once. [bench/](bench/#bringing-a-whole-website-home) has their processor time and memory as well.
 

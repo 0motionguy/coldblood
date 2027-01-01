@@ -134,8 +134,8 @@ const files = () => {
     stack = JSON.parse(readFileSync(at("site/sample/race-stack.json"), "utf8")),
     PROGRAMS = { coldblood: ["Coldblood", "autopsy", "blood"], httpx: ["httpx", "-td", "go"], webanalyze: ["webanalyze", "-crawl 0", "go"], whatweb: ["WhatWeb", "--aggression 1", "ruby"] };
   const more = (html) => {
-    const lane = ({ name, tool, icon, code }, i, big, small, first) =>
-        `<li${i ? "" : ' class="us"'} data-name="${words(name)}"><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
+    const lane = ({ name, tool, icon, code, home, raw }, i, big, small, first) =>
+        `<li${i ? (first ? "" : raw ? ' class="raw"' : "") : ' class="us"'} data-name="${words(name)}"${home ? ` data-home="${home}"` : ""}><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
       took = (s) => (s < 9.95 ? s.toFixed(1) : String(Math.round(s))),
       fill = (race, of, rows) => {
         html = html.replace(new RegExp(`(<ol class="field" data-race="${race}"[^>]*data-of=")\\d+("[^>]*>)`), (_, a, b) => `${a}${of}${b}\n      ${rows.join("\n      ")}\n    `);
@@ -144,7 +144,7 @@ const files = () => {
     const [ours, ...others] = site.lanes;
     if (others.some((l) => l.text && l.seconds <= ours.seconds)) throw new Error("the words on the page do not know that another crawler brings clean text first");
     if (stack.lanes.some((l, i) => i && l.right >= stack.lanes[0].right)) throw new Error("the words on the page do not know that another program names more");
-    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, took(l.seconds), site.came[i].length, !i)));
+    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, raw: !l.text, code: l.id === "coldblood" || l.id === "firecrawl-blood", home: site.came[i].filter(([, ms]) => ms <= ours.seconds * 1000).length }, i, took(l.seconds), site.came[i].length, !i))); // (`home`: how far each was when ours was home);
     fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
     return html
       .replaceAll("{{finds}}", String(stack.finds.length))
