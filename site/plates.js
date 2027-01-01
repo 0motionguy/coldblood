@@ -63,13 +63,13 @@ export function plates({ of, lanes }, { TURN, OUT }) {
         vec2 far=(at-uHand)/d; vNear=exp(-dot(far,far)*.055)*uNear;
         vOn=(1.-step(.5,abs(aPlace.x-uMark)))*smoothstep(0.,.18,uTime-uSince); // the page that is being followed, once in every lane
         float a=own*6.283, tilt=.16+.12*sin(uTime*1.1+a*3.)*(1.-vRight*vRead)+vFlash*1.5+vNear*(.5+.5*sin(uTime*5.+a))+sin(go*3.1416)*4.; // (it turns over as it is read, and under the hand)
-        float big=mix(.17,.47,vRead)+vFlash*.38+vNear*.34+vOn*.62;
+        float big=mix(.17,.47,vRead)+vFlash*.38+vNear*.2+vOn*.62;
         mat3 M=turn(vec3(cos(a),sin(a),0.),tilt); vec3 p=M*vec3(position.x,-position.z,position.y)*d*big; vN=M*vec3(normal.x,-normal.z,normal.y);
         vec2 to=(at+vec2(p.x,-p.y))/uView*2.-1.; gl_Position=vec4(to.x,-to.y,-.9-p.z*.0015-(vOn+vFlash+vNear)*.03,1.); }`,
       fragmentShader: `uniform float uSeen; varying vec3 vN; varying float vRead,vRight,vFlash,vOn,vNear;
       void main(){ vec3 N=normalize(vN); float d=clamp(N.z,0.,1.), f=pow(1.-d,3.), key=max(dot(N,normalize(vec3(-.5,.75,.45))),0.), s=smoothstep(.80,.97,dot(reflect(vec3(0.,0.,-1.),N),normalize(vec3(-.4,.78,.48))));
         vec3 seed=vec3(.030,.050,.066)*(.5+key)+vec3(.05,.09,.12)*f, raw=mix(vec3(.06,.001,.004),vec3(.86,.014,.030),.22+.78*key)+vec3(1.,.03,.035)*f*.5+vec3(1.,.42,.38)*s*.34, ice=mix(vec3(.020,.060,.090),vec3(.30,.50,.62),.10+.90*key)+vec3(.30,.60,.76)*f*.5+vec3(.7,.9,1.)*s*.35;
-        vec3 c=mix(seed,mix(raw,ice,vRight),vRead); c+=vFlash*mix(vec3(.9,.10,.10),vec3(.55,.85,1.),vRight)*(.35+f); c*=1.+vOn*.5+vNear*.55; c+=vOn*vec3(.80,.95,1.)*(f*1.6+s*.8);
+        vec3 c=mix(seed,mix(raw,ice,vRight),vRead); c+=vFlash*mix(vec3(.9,.10,.10),vec3(.55,.85,1.),vRight)*(.35+f); c*=1.+vOn*.5+vNear*.3; c+=vOn*vec3(.80,.95,1.)*(f*1.6+s*.8);
         gl_FragColor=vec4(c,uSeen); ${OUT} }`,
     }),
   );

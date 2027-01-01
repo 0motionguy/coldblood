@@ -115,6 +115,7 @@
     <canvas class="cores" id="cores" aria-hidden="true"></canvas>
     <div class="split three">
       <div class="told">
+        <h3>Counted in this tab, while you look:</h3>
         <p id="bench-says">Counted on a PC with 16 cores, in a browser tab: twelve real pages, turned from memory into Markdown again and again. Yours is counted as soon as this page runs.</p>
         <button type="button" class="go" id="go">All cores, five seconds</button>
       </div>
@@ -127,8 +128,9 @@
         </dl>
       </div>
       <div class="told">
-        <h3>The same pages on one core, a second:</h3>
-        <dl class="means" id="beside"></dl>
+        <h3>The same pages on one core of a GitHub machine:</h3>
+        <dl class="means rivals" id="beside"></dl>
+        <p class="how">{{quicker}}: <a href="https://github.com/0motionguy/coldblood/tree/main/bench#speed">all of them on GitHub</a>.</p>
       </div>
     </div>
   </div>
@@ -155,17 +157,15 @@
     <svg id="thread" aria-hidden="true"><polyline pathLength="1"/></svg></div>
     <p class="which" id="which" aria-hidden="true"></p>
     <div class="after">
-      <div>
-        <p class="claim">A cell is a page, point at one: ice was read right, red was lost. {{quick}}</p>
-        <p class="how">511 test pages of the benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, read in the open on {{day}}: <a href="{{run}}">the run</a>. Right is F1 of 0.8 or more. Best as plain text: <b>rs-trafilatura</b>, 430.</p>
-      </div>
+      <p class="claim">A cell is a page, point at one. Ice: its content was found, menus and adverts left out. Red: lost. {{quick}}</p>
+      <p class="how">511 test pages of the benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, read in the open on {{day}}: <a href="{{run}}">the run</a>, and <a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb">all {{ran}} readers</a>.<span class="roomy"> Right is F1 of 0.8 or more. Without <code>--sharp</code> Coldblood reads {{plain}}. As plain text <b>rs-trafilatura</b> reads 430.</span></p>
       <nav class="races" aria-label="More races, on GitHub">
-        <h3>More races on GitHub, each with the command that repeats it:</h3>
+        <h3><svg data-icon="github"></svg><span>More races on GitHub, each with the command that repeats it</span></h3>
         <ul>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>17 ms</b> <span>a page of a PDF, 79 of 100 right</span> <small>MinerU: 3.1 s, 85</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>18 ms</b> <span>a page of a PDF, 79 of 100 right</span> <small>MinerU: 2.9 s, 85</small></a></li>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.2 s</b> <span>a website of 544 pages</span> <small>Scrapy: 54 s</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>products found in 60 sites</span> <small>httpx: 433</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>addresses for data in 15 sites</span> <small>LinkFinder: 312</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>technologies found on 60 sites</span> <small>httpx: 433</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>API endpoints found on 15 sites</span> <small>LinkFinder: 312</small></a></li>
         </ul>
       </nav>
     </div>

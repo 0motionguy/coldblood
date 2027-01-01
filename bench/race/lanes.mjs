@@ -5,22 +5,22 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [run, ...files] = process.argv.slice(2),
   F = new URL("../../site/sample/race.json", import.meta.url),
   of = new Map(files.flatMap((f) => JSON.parse(readFileSync(f, "utf8")).readers).map((r) => [r.name, r]));
-// name on the page, who stands behind it, its logo (site/icons.json)
+// the name people know, its tool, its logo (site/icons.json)
 const SHOWN = [
-  ["coldblood-sharp", "Coldblood", "Blood", "blood", "--sharp"],
-  ["bleedability", "bleedability", "Blood", "blood"],
-  ["defuddle", "Defuddle", "Obsidian", "obsidian"],
-  ["trafilatura", "trafilatura", "FineWeb", "huggingface"],
-  ["readability", "Readability", "Firefox", "firefox"],
-  ["firecrawl-blood", "firecrawl-blood", "Firecrawl", "firecrawl"],
-  ["jina", "Jina Reader", "Jina AI, a cloud", "jina"],
-  ["crawl4ai", "Crawl4AI", "Python", "python"],
-  ["docling", "Docling", "IBM", "ibm"],
-  ["markitdown", "MarkItDown", "Microsoft", "microsoft"],
-  ["langchain", "Html2Text", "LangChain", "langchain"],
-  ["beautifulsoup", "Beautiful Soup", "Python", "python"],
+  ["coldblood-sharp", "Coldblood", "", "blood", "--sharp"],
+  ["bleedability", "bleedability", "", "blood"],
+  ["defuddle", "Obsidian", "Defuddle", "obsidian"],
+  ["trafilatura", "trafilatura", "used for FineWeb", "python"],
+  ["readability", "Firefox", "Readability", "firefox"],
+  ["firecrawl-blood", "Firecrawl", "firecrawl-blood", "firecrawl"],
+  ["jina", "Jina AI", "Reader, a cloud", "jina"],
+  ["crawl4ai", "Crawl4AI", "", "python"],
+  ["docling", "IBM", "Docling", "ibm"],
+  ["markitdown", "Microsoft", "MarkItDown", "microsoft"],
+  ["langchain", "LangChain", "Html2Text", "langchain"],
+  ["beautifulsoup", "Beautiful Soup", "", "python"],
 ];
-const lanes = SHOWN.filter(([id]) => of.has(id)).map(([id, name, who, icon, call]) => ({ id, name, who, icon, call, r: of.get(id) })),
+const lanes = SHOWN.filter(([id]) => of.has(id)).map(([id, name, tool, icon, call]) => ({ id, name, tool, icon, call, r: of.get(id) })),
   [ours, ...others] = lanes;
 others.sort((a, b) => b.r.right - a.r.right || a.r.seconds - b.r.seconds);
 const old = JSON.parse(readFileSync(F, "utf8")),
@@ -35,9 +35,9 @@ writeFileSync(
     at: `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`,
     run,
     machine: ours.r.machine,
-    lanes: all.map(({ name, who, icon, call, r }, i) => ({
+    lanes: all.map(({ name, tool, icon, call, r }, i) => ({
       name,
-      who,
+      tool,
       icon,
       ...(call ? { call } : {}),
       right: r.right,
@@ -45,10 +45,12 @@ writeFileSync(
       second: r.second,
       ...(i ? {} : { plain: [plain.right, plain.seconds, plain.second] }),
     })),
+    ran: of.size,
+    quicker: [...of.values()].filter((r) => r.second > plain.second && !r.name.startsWith("coldblood")).length,
     pages: old.pages,
     show: old.show,
     readers: all.map(({ r }) => r.bits),
     took: all.map(({ r }) => r.took),
   }),
 );
-console.log(all.map(({ name, r }) => `${name} ${r.right} in ${r.seconds} s`).join(", "));
+console.log(all.map(({ name, tool, r }) => `${name}${tool && ` ${tool}`} ${r.right} in ${r.seconds} s`).join(", "));

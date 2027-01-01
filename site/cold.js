@@ -73,7 +73,7 @@ sections[0].classList.add("front");
 const wells = all("#field i"),
   of = Number($("#field").dataset.of),
   runners = all("#field li").map((e) => ({
-    name: e.querySelector("strong").firstChild.data.trim(),
+    name: e.dataset.name,
     right: e.querySelector("b"),
     time: e.querySelector("time"),
   })),
@@ -408,6 +408,7 @@ if (!still) {
   let before = scrollY,
     down = true,
     rest,
+    read = -1, // (the last of the high screens whose end was seen)
     fingers = 0;
   const settle = () => {
       clearTimeout(rest);
@@ -415,8 +416,13 @@ if (!still) {
       const i = tops.findLastIndex((t) => scrollY >= t - 2),
         next = tops[i + 1],
         stay = Math.max(tops[i], next - innerHeight); // (a screen that is higher than the window can be read to its end)
-      if (next === undefined || scrollY <= stay + 2 || next - scrollY < 2) return;
-      scrollTo({ top: down ? next : stay, behavior: "smooth" });
+      if (next === undefined || scrollY <= stay + 2 || next - scrollY < 2) {
+        if (stay > tops[i] + 24 && Math.abs(scrollY - stay) < 24) read = i;
+        return;
+      }
+      const first = stay > tops[i] + 24 && read !== i && scrollY - stay < innerHeight * 0.6; // (a turn that only just went past its end comes to rest there, once)
+      if (first) read = i;
+      scrollTo({ top: down && !first ? next : stay, behavior: "smooth" });
     },
     later = (ms) => {
       clearTimeout(rest);
@@ -1044,7 +1050,7 @@ const thread = $("#thread polyline"),
   clock = $("#clock"),
   pacing = $("#pacing"),
   traced = { page: -1, next: 0, nth: 0, hand: false };
-const dash = { state: "waits", from: 0, clock: 0, was: 0, after: 0, home: [] }; // waits, line (all go to the start), runs, done
+const dash = { state: "waits", from: 0, clock: 0, was: 0, after: 0, back: 0, home: [] }; // waits, line (all go to the start), runs, done
 let benchmark, pagesOfRace; // (asked for one screen early: the addresses, and for each reader a sign and a time a page)
 const book = () =>
   (benchmark ??= json("race.json").then(({ pages, readers: signs, show, took }) => {
@@ -1106,6 +1112,15 @@ function tally(t) {
     time.classList.toggle("on", n < of);
   });
 }
+/** All are home: the clock goes back to what ours took, for that is the number to take along, and says how long the last one needed. */
+function homeward(now) {
+  const { rows, last } = pagesOfRace,
+    k = Math.min(1, (now - dash.back) / 800),
+    done = 1 - (1 - k) ** 3;
+  say(clock, (last * (1 - done) + rows[0].took * done).toFixed(1));
+  say(pacing, `seconds for Coldblood, ${figure(last)} for the last`);
+  if (k === 1) dash.back = 0;
+}
 function raced(now) {
   if (!pagesOfRace) return;
   const { rows, last } = pagesOfRace,
@@ -1119,8 +1134,8 @@ function raced(now) {
     if (dash.state !== "done") {
       // (the picture can fall still in the middle of it, on a device that is too slow: then the end stands there, its numbers too)
       tally(last + 0.01);
-      say(pacing, "seconds, one page at a time");
       dash.state = "done";
+      homeward(Infinity);
       $("#again").hidden = true;
     }
     $("#field").classList.add("home");
@@ -1166,11 +1181,13 @@ function raced(now) {
     });
     if (k === 1 && u.uRest.value.subarray(0, rows.length).every((x) => x === 1)) {
       dash.state = "done";
+      dash.back = now;
       traced.next = now + 1600;
       $("#field").classList.add("home");
     }
   }
   if (dash.state !== "done" || before !== dash.clock) tally(dash.clock);
+  else if (dash.back) homeward(now);
   dash.after = dash.clock > last && dash.clock === before ? Math.min(9, dash.after + passed) : 0; // (all are home and the clock stands: the cells that were read last still turn to their end)
   u.uClock.value = dash.clock + dash.after;
   u.uPop.value = 0.2 * Math.max(1, Math.min(30, (dash.clock - before) / Math.max(0.004, passed)));
@@ -1178,7 +1195,7 @@ function raced(now) {
 /** Everybody to the start: what was read becomes dark again, the blood goes back to its place. */
 function restart(now = performance.now()) {
   if (!pagesOfRace || !picture) return;
-  Object.assign(dash, { state: "line", from: dash.state === "waits" ? now - 260 : now, was: dash.clock }); // (the first time nobody has to come back to the line)
+  Object.assign(dash, { state: "line", from: dash.state === "waits" ? now + 400 : now, was: dash.clock, back: 0 }); // (the first time a moment more, until the eye has found the lanes)
   $("#field").classList.remove("home");
   say(pacing, "seconds, true speed");
   traced.page = -1;
