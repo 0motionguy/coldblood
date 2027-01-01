@@ -22,3 +22,18 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: "shots-${{ matrix.what }}", path: shots, retention-days: 3, if-no-files-found: ignore }
+  # the film as two sheets of pictures, two a second from its seventh second on
+  strips:
+    needs: look
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: shots-film, path: film }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+          F=$(ls film/*.webm | head -1); mkdir strips; ffprobe -v error -show_entries format=duration "$F"
+          for i in 1 2; do ffmpeg -v error -ss $((7 + (i - 1) * 12)) -t 12 -i "$F" -vf "fps=2,scale=480:-1,tile=4x6" -frames:v 1 -q:v 3 strips/film-strip-$i.jpg; done; ls -la strips
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: shots-strips, path: strips, retention-days: 3 }
