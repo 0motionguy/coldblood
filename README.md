@@ -40,9 +40,23 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
 
-**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, without a network in between: its 544 pages on this computer, 50 ms an answer, from the start of the program to the last file. As they come: Coldblood 2.2 s, firecrawl-blood 3.8 s, Scrapy with html2text 54 s, Crawl4AI 72 s. With 16 requests at once for each, Coldblood takes 2.2 s and firecrawl-blood 2.0 s. [bench/](bench/) has the table, with spider (Rust) in it.
+**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53095696712) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
-A crawl begins with eight requests at once and sends one more with every answer that comes as quickly as the first ones did, up to 16 or to what `--at-once` allows. It reads the pages on other threads meanwhile.
+| Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
+|---|---|---:|---:|---:|
+| Spider | HTML | 2.1 s |  | 515 |
+| **Coldblood** | Markdown | 2.6 s | 2.6 s | 515 |
+| Firecrawl, `fcb crawl` | Markdown | 3.9 s | 2.1 s | 512 |
+| Katana (ProjectDiscovery) | HTML | 5.1 s | 4.2 s | 515 |
+| Scrapy (Zyte) | HTML | 33 s | 35 s | 515 |
+| Colly | HTML | 35 s | 3.7 s | 514 |
+| wget, recursive | HTML | 41 s |  | 515 |
+| Scrapy with html2text | Markdown | 57 s | 54 s | 515 |
+| Crawlee (Apify) | HTML | 60 s | 61 s | 515 |
+| Crawl4AI, without a browser | Markdown | 78 s | 63 s | 515 |
+| Crawl4AI, with its browser | Markdown | 226 s | 198 s | 514 |
+
+Of those that hand over clean text, Coldblood is the first as they come, and Firecrawl's with 16 requests at once. [bench/](bench/#bringing-a-whole-website-home) has their processor time and memory as well.
 
 ## How well
 
@@ -69,24 +83,24 @@ With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura 
 
 The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53093035201) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
-**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its pages that nobody here has looked at, 20 of them scans, in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53093038038) is in the open as well:
+**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its pages that nobody here has looked at, 20 of them scans, in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53099273991) is in the open as well:
 
 | Reader | 236 pages with text | All 256, scans too | A page with text takes |
 |---|---:|---:|---:|
-| MinerU (OpenDataLab) | 85.4 | 84.9 | 2.9 s |
-| **Coldblood** | 79.1 | 76.9 | 18 ms |
-| Marker (Datalab) | 78.5 | 76.4 | 766 ms |
-| bloodparse | 73.0 | 66.3 | 118 ms |
+| MinerU (OpenDataLab) | 85.4 | 84.9 | 3.3 s |
+| **Coldblood** | 79.5 | 77.5 | 35 ms |
+| Marker (Datalab) | 78.5 | 76.4 | 2.0 s |
+| bloodparse | 73.0 | 66.3 | 70 ms |
 | pdfblood | 63.6 | 53.9 | 6 ms |
-| PyMuPDF4LLM | 57.1 | 49.7 | 316 ms |
-| Docling (IBM) | 48.8 | 46.2 | 1.5 s |
-| pypdfium2 | 45.7 | 37.0 | 5 ms |
-| pypdf | 43.7 | 35.1 | 18 ms |
-| pdfminer.six | 38.6 | 31.4 | 86 ms |
-| MarkItDown (Microsoft) | 34.2 | 29.6 | 149 ms |
-| pdfplumber | 15.4 | 14.3 | 77 ms |
+| PyMuPDF4LLM | 57.1 | 49.7 | 228 ms |
+| Docling (IBM) | 48.8 | 46.2 | 1.3 s |
+| pypdfium2 | 45.7 | 37.0 | 4 ms |
+| pypdf | 43.7 | 35.1 | 20 ms |
+| pdfminer.six | 38.6 | 31.4 | 67 ms |
+| MarkItDown (Microsoft) | 34.2 | 29.6 | 153 ms |
+| pdfplumber | 15.4 | 14.3 | 91 ms |
 
-MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that hold no letters, and reads the others in 18 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
+MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that are pictures, two of these 236 among them: scans with a line stamped on them. The others take it 17 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
 
 **What a website is built with:** the front pages of sixty websites drawn by lot, the same recorded answer for every program. How many products each names, over all sixty:
 

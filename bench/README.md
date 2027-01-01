@@ -43,53 +43,58 @@ The page of this project reads the same twelve on the cores of your own machine 
 
 ## Bringing a whole website home
 
-The documentation of Python, 544 pages, the folder `Doc/html` that comes with Python 3.13 for Windows (or the archive from [docs.python.org](https://docs.python.org/3/download.html)). It stands on the same computer, and every answer takes 50 ms to begin, like one from a server not far away. Each crawler begins at the front page, follows the links and writes one file a page; the whole program counts, from its start to its end. In a box without a network, eight cores for website and crawler together, the middle of several runs, on 1 January 2027:
+**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53095696712) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
 
-| Crawler | As it comes | Requests at once then | At most 16 at once | Pages |
-|---|---:|---:|---:|---:|
-| **Coldblood**, `coldblood crawl` | 2.2 s | 16 | 2.2 s | 535 |
-| firecrawl-blood 0.6.0, `fcb crawl` | 3.8 s | 8 | 2.0 s | 538 |
-| Scrapy 2.20 with html2text | 54 s | 8 | 51 s | 540 |
-| Crawl4AI 0.9.7, breadth first, its HTTP road | 72 s | 5 | 60 s | 539 |
-| spider 2.55 (Rust), brings HTML, no Markdown | 2.0 s | 20 |  | 539 |
+| Crawler | Version | Hands over | As it comes | Requests at once then | At most 16 at once | Pages | Right of 518 | Processor time | Memory |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.9 s | 167 MB |
+| **Coldblood** | 0.2.0 | Markdown | 2.6 s | 16 | 2.6 s | 568 | 515 | 4.8 s | 285 MB |
+| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 1.0 s | 38 MB |
+| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 5.1 s | 10 | 4.2 s | 576 | 515 | 10.4 s | 160 MB |
+| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 33 s | 8 | 35 s | 575 | 515 | 25.1 s | 183 MB |
+| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 35 s | 1 | 3.7 s | 574 | 514 | 8.4 s | 180 MB |
+| wget, recursive | 1.25 | HTML | 41 s | 1 |  | 575 | 515 | 9.6 s | 13 MB |
+| Scrapy with html2text | 2.20.0 | Markdown | 57 s | 8 | 54 s | 575 | 515 | 47.3 s | 185 MB |
+| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 60 s | 9 | 61 s | 575 | 515 | 25.9 s | 1,127 MB |
+| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 78 s | 5 | 63 s | 575 | 515 | 59.4 s | 495 MB |
+| Crawl4AI, with its browser | 0.9.7 | Markdown | 226 s | 199 | 198 s | 574 | 514 | 460.4 s | 831 MB |
 
-What takes Scrapy and Crawl4AI their time here is not the website but turning the pages into Markdown. Coldblood goes up to 16 requests while a site stays quick and leaves out a page that says the same as another one.
+AMD EPYC 7763 64-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time, and then waits for more before it ends. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to.
+
+To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 
 ```sh
-npm run build && node bench/crawl.mjs Doc/html          # Coldblood
-node bench/crawl.mjs serve Doc/html                     # the same website for any other: http://127.0.0.1:8099/
-fcb crawl http://127.0.0.1:8099/ --limit 1000 --max-depth 50 --out pages/
+npm run build && docker build -t race bench/race-crawl                                     # every crawler in one image, each at the version of the table
+bash bench/race-crawl/race.sh <folder of the documentation> 3 rows.jsonl                   # python-3.15.0-docs-html.zip from python.org, unpacked
+node bench/race-crawl/count.mjs rows.jsonl <folder of the documentation> race-crawl.json
 ```
 
-```python
-class Docs(CrawlSpider): rules = (Rule(LinkExtractor(), callback="page", follow=True),)      # Scrapy; page() writes html2text's answer
-AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy())                                 # Crawl4AI, with BFSDeepCrawlStrategy(max_depth=50, max_pages=1000)
-```
+[`one.mjs`](race-crawl/one.mjs) says how each is called, and the files `with_*` beside it are the few lines that a crawler without a command of its own needs. Coldblood alone, on any computer: `node bench/crawl.mjs <folder of the documentation>`.
 
 ## Reading PDFs: olmOCR-bench
 
 [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (Allen Institute for AI) puts questions to what a reader makes of a PDF page: does this sentence stand there, does this one come before that one, which cell is to the left of 17.3, and does the page's head stay out. Its counter is its own (`olmocr.bench.benchmark`, at commit f7cfe4c), and so is the mean of the parts.
 
-**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53093038038) of 1 January 2027, in per cent of 1059 questions answered right:
+**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53099273991) of 1 January 2027, in per cent of 1,059 questions answered right:
 
 | Reader | Version | 236 pages with text | All 256 | Heads and feet | Small text | Columns | Tables | A page with text takes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 2.9 s |
-| **Coldblood** | 0.2.0 | 79.1 | 76.9 | 71.3 | 83.3 | 80.7 | 81.0 | 18 ms |
-| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 766 ms |
-| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 118 ms |
+| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 3.3 s |
+| **Coldblood** | 0.2.0 | 79.5 | 77.5 | 71.7 | 83.3 | 81.1 | 82.1 | 35 ms |
+| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 2.0 s |
+| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 70 ms |
 | pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 6 ms |
-| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 316 ms |
-| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 1.5 s |
-| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 5 ms |
-| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 18 ms |
-| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 86 ms |
-| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 149 ms |
-| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 77 ms |
+| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 228 ms |
+| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 1.3 s |
+| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 4 ms |
+| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 20 ms |
+| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 67 ms |
+| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 153 ms |
+| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 91 ms |
 
-None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, and now 79.1. 20 of them are pictures without a letter.
+None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, 79.1, and now 79.5. 20 of them are pictures without a letter.
 
-MinerU reads better, with neural networks that look at every page, and takes 158 times as long here. Coldblood looks only at pages without a letter; a page with letters takes it 18 ms, one that is a picture 3.3 s. Where a program is started anew for each page, its time holds that start.
+MinerU reads better, with neural networks that look at every page, and takes 97 times as long here. Coldblood looks only at pages that are pictures, 2.8 s each. Two of the 236 with text are scans with a line stamped on them and are looked at as well, 1 and 3 s; the other 234 take 17 ms each, and 35 ms is the mean of all. Where a program is started anew for each page, its time holds that start.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home
 

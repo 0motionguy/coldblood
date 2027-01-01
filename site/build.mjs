@@ -100,19 +100,15 @@ const files = () => {
       most = Math.max(...lanes.map((l) => l.right)),
       named = (l) => (l.icon === "ibm" ? `<span class="unseen">${words(l.name)}</span>` : words(l.name)), // (that logo is the name)
       row = (l, i) =>
-        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
-      quick = others.filter((l) => l.seconds < ours.seconds).length,
-      better = others.filter((l) => l.right > ours.right).length;
+        `<li${i ? (l.tool.length > 16 ? ' class="long"' : "") : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+      better = others.filter((l) => l.right > ours.right);
+    if (better.length) throw new Error(`the words on the page do not know that ${better[0].name} loses less`);
     return html
       .replace(
         /(<ol class="field"[^>]*aria-label=")\w+( readers[^>]*>)[^]*?(<\/ol>)/,
         (_, a, b, c) => `${a}${big(NUMBER[lanes.length])}${b}\n      ${lanes.map(row).join("\n      ")}\n    ${c}`,
       )
       .replaceAll("{{lanes}}", NUMBER[lanes.length])
-      .replaceAll(
-        "{{quick}}",
-        `${big(NUMBER[quick])} ${quick === 1 ? "rival is" : "rivals are"} quicker${quick ? `, and ${quick === 1 ? "loses" : "lose"} more` : ""}.${better ? ` ${big(NUMBER[better])} ${better === 1 ? "loses" : "lose"} less.` : ""}`,
-      )
       .replace('id="beside"></dl>', () => {
         // (on the same machine as the race: names one knows, the quickest first, each with a bar to the scale of ours)
         const second = ours.plain[2],
@@ -126,7 +122,7 @@ const files = () => {
       // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
       .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
       .replaceAll("{{ran}}", NUMBER[ran])
-      .replaceAll("{{quicker}}", `${big(NUMBER[quicker])} ${quicker === 1 ? "reader in Blood is" : "readers in Blood are"} quicker and ${quicker === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{quicker}}", `${quicker.join(" and ").replace(/^./, (x) => x.toUpperCase())} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
       .replaceAll("{{plain}}", `${lanes[0].plain[0]} right, in ${lanes[0].plain[1].toFixed(1)} s`);

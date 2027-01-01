@@ -50,9 +50,9 @@
     <dl class="facts"><div><dt>pages read</dt><dd data-crawl="pages">400</dd></div><div><dt>links found</dt><dd data-crawl="links">9,894</dd></div><div><dt>seconds</dt><dd data-crawl="took">3.5</dd></div></dl>
     <button type="button" class="cmd" data-copy="npx coldblood crawl https://docs.python.org/3/ --include /3/ --max 400 --out pages/"><code><i>$</i> coldblood crawl docs.python.org/3/</code><span class="said">Copy</span></button>
     <div class="beside">
-      <h3>A copy of the same site on one PC, each crawler as it comes:</h3>
-      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.2 s</dd></div><div><dt>firecrawl-blood</dt><dd>3.8 s</dd></div><div><dt>Scrapy</dt><dd>54 s</dd></div><div><dt>Crawl4AI</dt><dd>72 s</dd></div></dl>
-      <p>Each brought home 535 to 540 of the 544 pages. spider, in Rust, takes 2.0 s and keeps HTML.</p>
+      <h3>A copy of this site on a GitHub machine, each crawler as it comes:</h3>
+      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.6 s</dd></div><div><dt>Firecrawl</dt><dd>3.9 s</dd></div><div><dt>Scrapy</dt><dd>33 s</dd></div><div><dt>Crawl4AI</dt><dd>78 s</dd></div></dl>
+      <p>Spider (2.1&nbsp;s), Scrapy and Crawlee (60&nbsp;s) bring HTML, the others clean text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All eleven, on GitHub</a></p>
     </div>
   </div>
 </section>
@@ -123,14 +123,14 @@
         <h3>At this speed, for the reading alone:</h3>
         <dl class="means">
           <div><dt>docs.python.org, 400 pages</dt><dd data-means="400">0.04 s</dd></div>
-          <div><dt>the English Wikipedia, 7,282,660 articles</dt><dd data-means="7282660">12 min</dd></div>
-          <div><dt>Common Crawl, December 2026, 2.36 billion pages</dt><dd data-means="2360000000">2.8 days</dd></div>
+          <div><dt>English Wikipedia, 7.3&nbsp;M articles</dt><dd data-means="7282660">12 min</dd></div>
+          <div><dt>Common Crawl, 2.36&nbsp;billion pages</dt><dd data-means="2360000000">2.8 days</dd></div>
         </dl>
       </div>
       <div class="told">
         <h3>The same pages on one core of a GitHub machine:</h3>
         <dl class="means rivals" id="beside"></dl>
-        <p class="how">{{quicker}}: <a href="https://github.com/0motionguy/coldblood/tree/main/bench#speed">all of them on GitHub</a>.</p>
+        <p class="how">{{quicker}}. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#speed">All readers, on GitHub</a></p>
       </div>
     </div>
   </div>
@@ -143,7 +143,7 @@
       <p class="clock"><b id="clock">106.1</b> <span id="pacing">seconds, one page at a time</span></p>
       <button type="button" class="go" id="again">Race again</button>
     </div>
-    <div class="rows"><ol class="field" id="field" data-of="511" aria-label="Nine readers, the same 511 pages: how many each read right, and in what time, one page after the other">
+    <div class="rows"><p class="heads" aria-hidden="true"><span>right of 511</span> <span>time</span></p><ol class="field" id="field" data-of="511" aria-label="Nine readers, the same 511 pages: how many each read right, and in what time, one page after the other">
       <li class="us"><strong>Coldblood <code>--sharp</code></strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b class="first">425</b> <time>1.3 s</time></li>
       <li><strong>bleedability</strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b>422</b> <time>4.8 s</time></li>
       <li><strong>Defuddle</strong> <span><svg data-icon="javascript"></svg>JavaScript</span> <i></i> <b>409</b> <time>101 s</time></li>
@@ -157,15 +157,15 @@
     <svg id="thread" aria-hidden="true"><polyline pathLength="1"/></svg></div>
     <p class="which" id="which" aria-hidden="true"></p>
     <div class="after">
-      <p class="claim">A cell is a page, point at one. Ice: content found, menus and adverts left out. Red: lost. {{quick}}</p>
-      <p class="how">511 test pages of the benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, read in the open on {{day}}: <a href="{{run}}">the run</a>, and <a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb">all {{ran}} readers</a>.<span class="roomy"> Right is F1 of 0.8 or more. Without <code>--sharp</code> Coldblood reads {{plain}}.</span></p>
+      <p class="claim">A cell is a page, <span class="mouse">point at</span><span class="touch">tap</span> one. Ice: content found, menus and adverts left out. Red: lost. {{quicker}}.</p>
+      <p class="how">511 test pages of the benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, run publicly on GitHub on {{day}}: <a href="{{run}}">the run</a>, and <a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb">all {{ran}} readers</a>.<span class="roomy"> A page counts as right from an F1 of 0.8. Without <code>--sharp</code> Coldblood reads {{plain}}. As plain text <b>rs-trafilatura</b> reads 430.</span></p>
       <nav class="races" aria-label="More races, on GitHub">
-        <h3><svg data-icon="github"></svg>More races on GitHub, each with its command</h3>
+        <a class="all" href="https://github.com/0motionguy/coldblood/tree/main/bench"><svg data-icon="github"></svg><b>More on GitHub</b> <span>every race, with its command</span></a>
         <ul>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>18 ms</b> <span>a PDF page, 79%</span> <small>MinerU 2.9 s, 85%</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.2 s</b> <span>544-page website</span> <small>Scrapy 54 s</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>technologies named</span> <small>httpx 433</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>API endpoints</span> <small>LinkFinder 312</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>35 ms</b> <span>a PDF page, 80 of 100</span> <small>IBM 1.3 s, 49</small> <small>MinerU 3.3 s, 85</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.6 s</b> <span>a 575-page website</span> <small>Scrapy 33 s</small> <small>Spider 2.1 s</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>technologies on 60 websites</span> <small>httpx 433</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>API endpoints on 15 websites</span> <small>LinkFinder 312</small></a></li>
         </ul>
       </nav>
     </div>
