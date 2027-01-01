@@ -263,7 +263,7 @@ function gives(h, x) {
   one.setStart(words, at);
   one.setEnd(words, at + 1);
   const gap = one.getBoundingClientRect(),
-    k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width / 2 - h.getBoundingClientRect().left),
+    k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width * (race === races[0] ? 0.5 : 0.64) - h.getBoundingClientRect().left), // (in the wide gap nearer to the last word: a hand on the buttons draws the blade to the left)
     next = k > 0.74 && k < 1.1 ? k : 1;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
