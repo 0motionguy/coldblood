@@ -34,19 +34,23 @@ jobs:
           trap 'docker stop docs' EXIT
           for i in $(seq 120); do docker logs docs 2>&1 | grep pages && break || sleep .25; done
           cp dist/crew.js /tmp/full.js
-          for i in $(seq 1 4); do
-            order="full solo inline small reduced"
-            if (( i % 2 == 0 )); then order="reduced small inline solo full"; fi
+          cp dist/crawl.js /tmp/crawl.js
+          for i in $(seq 1 5); do
+            order="full reuse digest both"
+            if (( i % 2 == 0 )); then order="both digest reuse full"; fi
             for label in $order; do
               here="$PWD"
               cp /tmp/full.js dist/crew.js
-              case "$label" in
-                solo) sed -i 's/Math.min(8, availableParallelism() - 1)/Math.min(1, availableParallelism() - 1)/' dist/crew.js ;;
-                inline) sed -i 's/++pages <= AT_HOME/true/' dist/crew.js ;;
-                small) sed -i 's/++pages <= AT_HOME/html.length < 65536 || ++pages <= AT_HOME/' dist/crew.js ;;
-                reduced) sed -i 's/++pages <= AT_HOME/html.length < 65536 || ++pages <= AT_HOME/;s/Math.min(8, availableParallelism() - 1)/Math.min(1, availableParallelism() - 1)/' dist/crew.js ;;
-              esac
-              if [[ $i == 1 ]]; then grep -E 'function crew|AT_HOME|if \(true' dist/crew.js; fi
+              cp /tmp/crawl.js dist/crawl.js
+              if [[ $label == reuse || $label == both ]]; then
+                sed -i 's/Math.min(8, availableParallelism() - 1)/Math.min(8, availableParallelism() - 2)/;s/++pages <= AT_HOME/hands.length >= most \&\& hands.every(h=>h.has.size) \&\& html.length < 196608 || ++pages <= AT_HOME/' dist/crew.js
+              fi
+              if [[ $label == digest || $label == both ]]; then
+                sed -i '1iimport {hash} from "node:crypto";' dist/crawl.js
+                sed -i '/if (page.markdown \&\& texts.has(page.markdown))/i\        const keyText = page.markdown.length < 256 ? "m" + page.markdown : hash("sha256", page.markdown);' dist/crawl.js
+                sed -i 's/texts.has(page.markdown)/texts.has(keyText)/;s/texts.add(page.markdown)/texts.add(keyText)/' dist/crawl.js
+              fi
+              if [[ $i == 1 ]]; then grep -E 'function crew|AT_HOME|keyText' dist/crew.js dist/crawl.js; fi
               docker run --rm --network race --cpuset-cpus 1-3 --memory 6g --shm-size 1g --pids-limit 3000 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=3g,mode=1777,exec -v "$race:/race:ro" -v "$here/dist:/coldblood/dist:ro" -v "$here/wasm:/coldblood/wasm:ro" -v "$here/package.json:/coldblood/package.json:ro" "$image" node /race/one.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge > current.json
               node -e 'const r=require("./current.json"); console.log("RACE",process.argv[1],r.code,r.took_ms,r.processor_s,r.memory_mb,r.files,r.bytes,r.right,r.obeys_robots); if(r.code||!r.obeys_robots||!r.files)throw Error(r.said);' "$label"
             done
