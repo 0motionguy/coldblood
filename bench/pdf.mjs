@@ -19,12 +19,15 @@ const pdfs = new Set(
 );
 let ms = 0,
   empty = 0;
+const looked = []; // how long each took that is a picture
 for (const pdf of pdfs) {
   const file = readFileSync(join(folder, "pdfs", pdf)),
     t = performance.now();
   let text = "";
   try {
-    text = readPdf(file).text;
+    const got = readPdf(file);
+    text = got.text;
+    if (got.seen) looked.push(performance.now() - t);
   } catch {
     /* a file that cannot be read has no text */
   }
@@ -37,4 +40,7 @@ for (const pdf of pdfs) {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, text);
 }
-console.log(`${pdfs.size} PDFs, ${(ms / pdfs.size).toFixed(1)} ms each, ${empty} without a letter in them (scans)`);
+const slow = looked.reduce((a, b) => a + b, 0);
+looked.sort((a, b) => a - b);
+console.log(`${pdfs.size} PDFs, ${((ms - slow) / (pdfs.size - looked.length)).toFixed(1)} ms each, ${empty} without a letter in the answer`);
+if (looked.length) console.log(`${looked.length} of them are pictures: ${(looked[looked.length >> 1] / 1000).toFixed(1)} s in the middle, ${(looked.at(-1) / 1000).toFixed(1)} s at the most`);

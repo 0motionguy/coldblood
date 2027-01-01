@@ -1,0 +1,49 @@
+name: pdf
+# The PDFs of olmOCR-bench that the rules were made on (bench/pdf-seen.txt), by this state, by 0.1.0 and by variants of the first reader, counted by the benchmark's own counter.
+on:
+  push: { branches: [pdf-count] }
+permissions: { contents: read }
+
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix: { name: [as-it-is] }
+    name: "${{ matrix.name }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: The questions and the PDFs
+        run: |
+          H=https://huggingface.co/datasets/allenai/olmOCR-bench/resolve/main/bench_data
+          mkdir -p b/all b/data/pdfs
+          for f in headers_footers long_tiny_text multi_column table_tests; do curl -fsSL --retry 3 -o b/all/$f.jsonl $H/$f.jsonl; done
+          node -e '
+            const f = require("node:fs"), seen = new Set(f.readFileSync("bench/pdf-seen.txt", "utf8").split(/\r?\n/).filter(Boolean)), want = new Set();
+            for (const p of ["headers_footers", "long_tiny_text", "multi_column", "table_tests"]) { const l = f.readFileSync(`b/all/${p}.jsonl`, "utf8").split(/\r?\n/).filter(Boolean).filter((x) => seen.has(JSON.parse(x).pdf)); for (const x of l) want.add(JSON.parse(x).pdf); f.writeFileSync(`b/data/${p}.jsonl`, l.join("\n") + "\n"); console.log(p, l.length, "questions"); }
+            f.writeFileSync("b/get.txt", [...want].map((p) => `url = "${process.argv[1]}/pdfs/${p.split("/").map(encodeURIComponent).join("/")}"\noutput = "b/data/pdfs/${p}"\n`).join("")); console.log(want.size, "PDFs");
+          ' "$H"
+          curl -fsSL --create-dirs --parallel --parallel-max 16 --retry 3 --config b/get.txt && find b/data/pdfs -name '*.pdf' | wc -l
+      - name: The counter
+        run: |
+          python3 -m venv b/py && b/py/bin/pip install -q numpy beautifulsoup4 tqdm rapidfuzz fuzzysearch pypdf pillow playwright
+          R=https://raw.githubusercontent.com/allenai/olmocr/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d/olmocr
+          for f in bench/benchmark bench/tests bench/table_parsing bench/report bench/utils bench/katex/render data/renderpdf repeatdetect; do curl -fsSL --create-dirs --retry 3 -o b/code/olmocr/$f.py $R/$f.py; done
+          for d in . bench bench/katex data; do touch b/code/olmocr/$d/__init__.py; done
+      - name: The reader
+        env: { NAME: "${{ matrix.name }}" }
+        run: |
+          REF=HEAD; [ "$NAME" = v0.1.0 ] && REF=v0.1.0
+          git worktree add -q --detach r $REF && cd r && bash ../bench/pdf-variant.sh "$NAME" && cp ../bench/pdf.mjs bench/pdf.mjs
+          cp ../bench/eyes-cost.mjs bench/ && npm ci --ignore-scripts && npm run build && node bench/pdf.mjs ../b/data
+          [ -f wasm/eyes.wasm.br ] && cp ../bench/pictures.txt ../b/data/ && node bench/eyes-cost.mjs ../b/data
+      - name: Counted
+        run: |
+          PYTHONPATH=b/code b/py/bin/python -W ignore -m olmocr.bench.benchmark --dir b/data --candidate coldblood --skip_baseline --bootstrap_samples 50 > b/count.txt 2>&1 || true; tail -n 5 b/count.txt
+          mkdir out && cp b/count.txt out/ && cp -r b/data/coldblood out/answers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "pdf-${{ matrix.name }}", path: out, retention-days: 5 }
