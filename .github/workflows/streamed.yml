@@ -16,15 +16,14 @@ jobs:
         with: { node-version: "24" }
       - name: Give both revisions the same page engine and the same documents
         run: |
-          git worktree add --detach ../before 0733eb620269a7e328498e7e02af901d1c944b15
-          for dir in . ../before; do
+          for dir in .; do
             (cd "$dir" && git restore --source=fadac77a616854d903af1fc6f6c58f824f526b1b --worktree -- src/page.ts wasm/page.wasm.br && npm ci --ignore-scripts && npm run build)
           done
           git restore --source=e5097bd31c6181a34ab1aab633dc43b8a4a807c9 --worktree -- bench/race-crawl/{one,site,letters}.mjs
           curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
           echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
           unzip -q docs.zip -d docs
-      - name: Seven alternating pairs, 16 requests, same reader and same judge
+      - name: Compare page worker and handover costs on the same documents
         run: |
           set -eu
           image=node:22-trixie-slim
@@ -34,12 +33,20 @@ jobs:
           docker run -d --rm --name docs --network race --network-alias docs.race.test --cpuset-cpus 0 -v "$(realpath docs/*):/docs:ro" -v "$race:/race:ro" "$image" node /race/site.mjs /docs 50
           trap 'docker stop docs' EXIT
           for i in $(seq 120); do docker logs docs 2>&1 | grep pages && break || sleep .25; done
-          for i in $(seq 1 7); do
-            order="old new"
-            if (( i % 2 == 0 )); then order="new old"; fi
+          cp dist/crew.js /tmp/full.js
+          for i in $(seq 1 4); do
+            order="full solo inline small reduced"
+            if (( i % 2 == 0 )); then order="reduced small inline solo full"; fi
             for label in $order; do
               here="$PWD"
-              if [[ $label == old ]]; then here="$(realpath ../before)"; fi
+              cp /tmp/full.js dist/crew.js
+              case "$label" in
+                solo) sed -i 's/Math.min(8, availableParallelism() - 1)/Math.min(1, availableParallelism() - 1)/' dist/crew.js ;;
+                inline) sed -i 's/++pages <= AT_HOME/true/' dist/crew.js ;;
+                small) sed -i 's/++pages <= AT_HOME/html.length < 65536 || ++pages <= AT_HOME/' dist/crew.js ;;
+                reduced) sed -i 's/++pages <= AT_HOME/html.length < 65536 || ++pages <= AT_HOME/;s/Math.min(8, availableParallelism() - 1)/Math.min(1, availableParallelism() - 1)/' dist/crew.js ;;
+              esac
+              if [[ $i == 1 ]]; then grep -E 'function crew|AT_HOME|if \(true' dist/crew.js; fi
               docker run --rm --network race --cpuset-cpus 1-3 --memory 6g --shm-size 1g --pids-limit 3000 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=3g,mode=1777,exec -v "$race:/race:ro" -v "$here/dist:/coldblood/dist:ro" -v "$here/wasm:/coldblood/wasm:ro" -v "$here/package.json:/coldblood/package.json:ro" "$image" node /race/one.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge > current.json
               node -e 'const r=require("./current.json"); console.log("RACE",process.argv[1],r.code,r.took_ms,r.processor_s,r.memory_mb,r.files,r.bytes,r.right,r.obeys_robots); if(r.code||!r.obeys_robots||!r.files)throw Error(r.said);' "$label"
             done
