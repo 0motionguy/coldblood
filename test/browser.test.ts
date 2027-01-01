@@ -61,6 +61,7 @@ function server(how: string) {
   return {
     p,
     ask,
+    log,
     ended: new Promise<number | null>((r) => p.on("close", r)),
     /** (node-compile-cache is Node's own) */ left: () => readdirSync(temp).filter((f) => f !== "node-compile-cache"),
     temp,
@@ -228,13 +229,18 @@ test(
   },
 );
 
-test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async () => {
+test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async (t) => {
   const s = server("stays");
-  await s.ask("/a");
-  const t = performance.now();
+  t.after(() => {
+    if (s.p.exitCode === null && s.p.signalCode === null) s.p.kill("SIGKILL");
+  });
+  assert.match(await s.ask("/a"), /Words that a script has written/);
   s.p.stdin.end();
   assert.equal(await s.ended, 0, s.said());
-  assert.ok(performance.now() - t < 9_000, `${Math.round(performance.now() - t)} ms`);
+  const log = readFileSync(s.log, "utf8");
+  const shutdown = /^shutdown alive ([\d.]+)$/m.exec(log);
+  assert.ok(shutdown, log);
+  assert.ok(Number(shutdown[1]) < 9_000, `${shutdown[1]} ms`);
 });
 
 test(
