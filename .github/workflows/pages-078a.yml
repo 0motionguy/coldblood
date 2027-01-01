@@ -11,23 +11,22 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: "22" }
-      - run: |
-          cat > engine/page/names-ld <<'EOF'
-          #!/bin/bash
-          args=()
-          for arg in "$@"; do
-            case "$arg" in --strip-all|--strip-debug|-s|-S) ;; *) args+=("$arg") ;; esac
-          done
-          exec /usr/bin/wasm-ld-16 "${args[@]}" --Map=/tmp/reader.map
-          EOF
-          chmod +x engine/page/names-ld
-          sed 's/\&\& blood build pagetext/\&\& BLOOD_WASM_LD=\/page\/names-ld blood build pagetext --symbols/' engine/page/Dockerfile > /tmp/named
-          docker build --target build -t reader -f /tmp/named engine
-          cid=$(docker create reader)
-          docker cp "$cid:/plain.wasm" /tmp/plain.wasm
-          docker cp "$cid:/page.wasm.br" /tmp/page.wasm.br
-          docker rm "$cid"
-          cmp /tmp/page.wasm.br wasm/page.wasm.br && echo "SYMBOLS matching build" || echo "SYMBOLS compare function ordering"
-          docker run --rm reader sh -c 'if test -e /tmp/reader.map; then head -15 /tmp/reader.map; fi'
-          docker run --rm reader blood build --help | grep -E 'debug|strip|name|sym|llvm|arg' || true
-          node bench/names-078a.mjs
+      - name: Build the release module
+        run: |
+          docker build --progress=plain -o wasm -f engine/page/Dockerfile engine
+          wc -c wasm/page.wasm.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: page-trial, path: wasm/page.wasm.br, retention-days: 3 }
+      - name: Same data and host
+        run: |
+          git worktree add --detach before 002eabed96453d796a933d26169663808db6cc44
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - run: node --expose-gc --no-liftoff bench/page-pairs.mjs
+      - run: node --test test/coldblood.test.ts test/limits.test.ts
