@@ -960,6 +960,42 @@ test("depth zero asks only for the first page", async () => {
   assert.deepEqual(asked, ["/"]);
 });
 
+test("duplicate articles contribute their different links, whichever arrives first", async () => {
+  const asked: string[] = [];
+  let reverse = false;
+  const copy = (to: string) =>
+    `<main><h1>Crossing the lake</h1><p>${"Two ferries run from the pier on weekdays. ".repeat(16)}</p></main><nav><a href="/${to}">Next</a></nav>`;
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    asked.push(path);
+    a.setHeader("content-type", "text/html");
+    if (path === "/start") {
+      const links = ['<a href="/a">West</a>', '<a href="/b">East</a>'];
+      return void a.end((reverse ? links.reverse() : links).join(" "));
+    }
+    if (path === "/a" || path === "/b") return void a.end(copy(path === "/a" ? "west" : "east"));
+    a.end(`<p>The ferry leaves from the ${path.slice(1)} pier.</p>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const [west, east] = ["west", "east"].map((to) => readPage(copy(to), base));
+    assert.equal(west.markdown, east.markdown);
+    assert.notDeepEqual(west.links, east.links);
+    for (const depth of [2, 2, 1]) {
+      asked.length = 0;
+      const c = await crawl(base + "/start", { ...open, atOnce: 1, depth });
+      assert.equal(c.pages.length, depth === 2 ? 4 : 2);
+      assert.deepEqual(c.skipped, [{ url: base + (reverse ? "/a" : "/b"), why: "the same text as another page" }]);
+      assert.deepEqual(asked.sort(), depth === 2 ? ["/a", "/b", "/east", "/start", "/west"] : ["/a", "/b", "/start"]);
+      reverse = !reverse;
+    }
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
 test("a root crawl waits for a late sitemap hint only when the ordinary maps give no addresses", async () => {
   let ordinary = false;
   const own = http.createServer((q, a) => {
