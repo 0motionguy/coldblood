@@ -7,12 +7,7 @@ const [before, after, folder] = process.argv.slice(2),
   pages = pagesOf(folder),
   read = (at) => JSON.parse(readFileSync(at, "utf8")),
   rounds = (of, reader) =>
-    [1, 2, 3].map(
-      (n) =>
-        `${(
-          Object.values(read(`${of}-${n}/times-${reader}.json`).ms).reduce((a, b) => a + b, 0) / 1000
-        ).toFixed(3)} s`,
-    );
+    [1, 2, 3].map((n) => `${(Object.values(read(`${of}-${n}/times-${reader}.json`).ms).reduce((a, b) => a + b, 0) / 1000).toFixed(3)} s`);
 for (const reader of ["coldblood", "coldblood-sharp"]) {
   const [a, b] = [before, after].map((of) => read(`${of}-1/answers-${reader}.json`)),
     other = pages

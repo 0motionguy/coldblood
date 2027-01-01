@@ -58,14 +58,18 @@ self.onmessage = async ({ data: { id, bytes, name, url = "", load, module, run, 
       file.subarray(0, 4000).some((b) => b < 9 || (b > 13 && b < 32 && b !== 27))
     )
       throw new Error("it is neither a document nor a web page");
-    await Promise.all((pdf ? ["paper", "pdf"] : picture ? ["eyes"] : office === "epub" ? ["office", "page"] : office ? ["office"] : ["page"]).map(engine)); // (the chapters of a book are pages)
+    await Promise.all(
+      (pdf ? ["paper", "pdf"] : picture ? ["eyes"] : office === "epub" ? ["office", "page"] : office ? ["office"] : ["page"]).map(engine),
+    ); // (the chapters of a book are pages)
     const raw = new TextDecoder(packed ? "latin1" : "utf-8").decode(file);
     let ms = Infinity,
       read;
     for (let i = 0, t0 = performance.now(); i < 3 && (!i || performance.now() - t0 < 900); i++) {
       // the best of three: the first one still warms the engine up
       const t = performance.now();
-      read = pdf ? readPdf(file) : { text: picture ? readPicture(file) : office ? readOffice(file, office).markdown : readPage(file, url).markdown };
+      read = pdf
+        ? readPdf(file)
+        : { text: picture ? readPicture(file) : office ? readOffice(file, office).markdown : readPage(file, url).markdown };
       ms = Math.min(ms, performance.now() - t);
     }
     if (pdf && !read.text) {

@@ -484,8 +484,7 @@ test("a PDF: isolated rows of small type can be a running head and foot even on 
     60,
     660 - i * 14,
   ]);
-  const page = (head: Put, foot: Put) =>
-    readPdf(spaced(drawn([head, ["A winter in the north", 60, 700, 18], ...body, foot]))).text;
+  const page = (head: Put, foot: Put) => readPdf(spaced(drawn([head, ["A winter in the north", 60, 700, 18], ...body, foot]))).text;
   const report = page(["FIELD NOTES FROM THE NORTH", 60, 760, 9], ["Ice Bulletin", 60, 32, 9]);
   assert.doesNotMatch(report, /FIELD NOTES|Ice Bulletin/);
   assert.match(report, /A winter in the north/);

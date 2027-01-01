@@ -43,7 +43,12 @@ const readers = readdirSync(out)
       version,
       start,
       broke: broke?.length ?? 0,
-      ms: ms && middle(ms, pages.filter((p) => !pictures.has(p))), // (of a page with text in it, in the mean)
+      ms:
+        ms &&
+        middle(
+          ms,
+          pages.filter((p) => !pictures.has(p)),
+        ), // (of a page with text in it, in the mean)
       pictureMs: ms && middle(ms, [...pictures]),
       all: score(sets.all),
       text: score(sets.text),
@@ -51,10 +56,17 @@ const readers = readdirSync(out)
   })
   .filter(Boolean)
   .sort((a, b) => b.text[0] - a.text[0]);
-writeFileSync(join(out, "race-pdf.json"), JSON.stringify({ pages: pages.length, pictures: pictures.size, questions: tests.length, readers }));
+writeFileSync(
+  join(out, "race-pdf.json"),
+  JSON.stringify({ pages: pages.length, pictures: pictures.size, questions: tests.length, readers }),
+);
 console.log(
   `${pages.length - pictures.size} pages with text in them, ${sets.text.length} questions (and in brackets all ${pages.length}, ${pictures.size} of them pictures)\n`,
 );
-console.log("| Reader | Version | Mean | Heads and feet | Small text | Columns | Tables | A page with text takes | A picture |\n|---|---|---:|---:|---:|---:|---:|---:|---:|");
+console.log(
+  "| Reader | Version | Mean | Heads and feet | Small text | Columns | Tables | A page with text takes | A picture |\n|---|---|---:|---:|---:|---:|---:|---:|---:|",
+);
 for (const r of readers)
-  console.log(`| ${r.name} | ${r.version ?? ""} | ${r.text[0]} (${r.all[0]}) | ${r.text.slice(1).join(" | ")} | ${r.ms ? `${r.ms} ms | ${r.pictureMs} ms` : " | "} |`);
+  console.log(
+    `| ${r.name} | ${r.version ?? ""} | ${r.text[0]} (${r.all[0]}) | ${r.text.slice(1).join(" | ")} | ${r.ms ? `${r.ms} ms | ${r.pictureMs} ms` : " | "} |`,
+  );

@@ -163,8 +163,7 @@ for (const f of lib) {
   for (const [, next] of js.matchAll(/from "\.\/([\w-]+)\.js"/g)) lib.add(next);
   writeFileSync(new URL(`lib/${f}.js`, out), js);
 }
-for (const f of ENGINES)
-  writeFileSync(new URL(`${f}.wasm`, out), brotliDecompressSync(readFileSync(at(`wasm/${f}.wasm.br`))));
+for (const f of ENGINES) writeFileSync(new URL(`${f}.wasm`, out), brotliDecompressSync(readFileSync(at(`wasm/${f}.wasm.br`))));
 
 const port = Number(process.argv[2]);
 if (port) {
