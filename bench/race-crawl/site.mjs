@@ -33,15 +33,21 @@ const [dir, wait = "50"] = process.argv.slice(2),
 /** One page that the front page links to and robots.txt closes to everybody: whoever asks for it does not keep to robots.txt. */
 const CLOSED = "/3/copyright.html",
   ROBOTS = `User-agent: *\nDisallow: ${CLOSED}\n`;
-/** The longest sentence of a page's own text that no tag interrupts: a page is right when it came home. */
-const sentences = [];
+/** The longest sentence of a page's own text that no tag interrupts and that stands on no other page (the line about the licence under every page is none): the page is right when it came home. */
+const said = new Map(),
+  times = new Map();
 for (const [p, f] of files) {
   if (!p.endsWith(".html") || p === CLOSED) continue;
   const html = f.raw.toString("utf8"),
     own = html.slice(Math.max(0, html.indexOf('role="main"'))).replace(/<(script|style|pre|footer)\b[^]*?<\/\1>/g, "<>"),
-    all = [...own.matchAll(/>([^<>&]{50,})(?=<)/g)].map((m) => letters(m[1])).sort((a, b) => b.length - a.length);
-  if (all[0]?.length >= 40) sentences.push([p, all[0].slice(0, 200)]);
+    all = new Set([...own.matchAll(/>([^<>&]{50,})(?=<)/g)].map((m) => letters(m[1]).slice(0, 200)).filter((x) => x.length >= 40));
+  said.set(p, all);
+  for (const x of all) times.set(x, (times.get(x) ?? 0) + 1);
 }
+const sentences = [...said].flatMap(([p, all]) => {
+  const [own] = [...all].filter((x) => times.get(x) === 1).sort((a, b) => b.length - a.length);
+  return own ? [[p, own]] : [];
+});
 const pages = [...files.keys()].filter((p) => p.endsWith(".html"));
 for (const [p, f] of [...files]) if (p.endsWith("/index.html")) files.set(p.slice(0, -10), f);
 
