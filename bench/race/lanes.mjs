@@ -23,6 +23,7 @@ const SHOWN = [
 const lanes = SHOWN.filter(([id]) => of.has(id)).map(([id, name, tool, icon, call]) => ({ id, name, tool, icon, call, r: of.get(id) })),
   [ours, ...others] = lanes;
 others.sort((a, b) => b.r.right - a.r.right || a.r.seconds - b.r.seconds);
+const named = (is) => [...of.values()].filter((r) => !r.name.startsWith("coldblood") && is(r)).map((r) => SHOWN.find(([id]) => id === r.name)?.[1] ?? r.name);
 const old = JSON.parse(readFileSync(F, "utf8")),
   all = [ours, ...others],
   plain = of.get("coldblood"),
@@ -46,9 +47,10 @@ writeFileSync(
       ...(i ? {} : { plain: [plain.right, plain.seconds, plain.second] }),
     })),
     ran: new Set([...of.keys()].map((n) => n.replace(/-sharp$/, ""))).size, // (ours stands in the table twice, with and without --sharp)
-    quicker: [...of.values()]
-      .filter((r) => r.second > plain.second && !r.name.startsWith("coldblood"))
-      .map((r) => SHOWN.find(([id]) => id === r.name)?.[1] ?? r.name),
+    // who is quicker: over the 511 pages than the lane that is shown, and on the twelve than we are as we come (within 3 per cent is level)
+    quicker: named((r) => r.seconds < ours.r.seconds),
+    faster: named((r) => r.second > plain.second * 1.03),
+    level: named((r) => Math.abs(r.second / plain.second - 1) <= 0.03),
     pages: old.pages,
     show: old.show,
     readers: all.map(({ r }) => r.bits),

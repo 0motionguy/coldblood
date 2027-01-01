@@ -91,7 +91,7 @@ const files = () => {
       .replace('id="ops-how"></p>', () => `id="ops-how">${how}</p>`);
   };
   // the lanes of the race, and what is said about them, come out of the race itself (sample/race.json, written by bench/race/lanes.mjs)
-  const { lanes, at: day, run, ran, quicker } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
+  const { lanes, at: day, run, ran, quicker, faster, level } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
     NUMBER = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"],
     big = (s) => s[0].toUpperCase() + s.slice(1);
   const raced = (html) => {
@@ -122,7 +122,8 @@ const files = () => {
       // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
       .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
       .replaceAll("{{ran}}", NUMBER[ran])
-      .replaceAll("{{quicker}}", `${quicker.join(" and ").replace(/^./, (x) => x.toUpperCase())} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{faster}}", `${big(faster.join(" and "))} ${faster.length === 1 ? "is" : "are"} quicker${level.length ? ` and ${level.join(" and ")} as quick` : ""}, and ${faster.length + level.length === 1 ? "loses" : faster.length + level.length === 2 ? "both lose" : "all lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
       .replaceAll("{{plain}}", `${lanes[0].plain[0]}, in ${lanes[0].plain[1].toFixed(1)}&nbsp;s`);
