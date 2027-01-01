@@ -97,6 +97,25 @@ test("a page made by its scripts is read in the browser, and the profile is gone
   assert.equal(s.starts(), 1);
 });
 
+test("a cold start leaves a measured visit time to settle, while a normal read keeps its deadline", () => {
+  for (const measure of [false, true]) {
+    const log = join(box, `cold-${measure}.log`),
+      script = `
+        import { closeChrome, render } from "./src/chrome.ts";
+        try {
+          await render(new URL("https://page.example/"), { private: true, timeoutMs: 15_000, opened: ${measure ? "{}" : "undefined"} });
+        } finally { await closeChrome(); }
+      `,
+      r = spawnSync(process.execPath, ["--import", "./test/stand-in.mjs", "--input-type=module", "-e", script], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, STAND_IN: "cold", STAND_IN_LOG: log, COLDBLOOD_CHROME: process.execPath },
+      });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(log, "utf8").includes("checked"), measure);
+  }
+});
+
 test("a stalled start is replaced once and the next page shares the working browser", { timeout: 30_000 }, async () => {
   const s = server("stalled");
   try {

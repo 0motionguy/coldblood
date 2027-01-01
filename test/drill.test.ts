@@ -1117,18 +1117,19 @@ test(
     asked.length = 0;
     const port = (site.address() as AddressInfo).port,
       d = await drill(`http://127.0.0.1:${port}/again`, { private: true, twice: true }),
-      o = d.opened!;
+      o = d.opened;
+    assert.ok(o?.again, d.notes.join("\n"));
     assert.deepEqual(
       [
         o.requests - asked.filter((x) => x === "/favicon.ico").length,
-        o.again!.requests,
+        o.again.requests,
         asked.filter((x) => x === "/kept.js").length,
         asked.filter((x) => x === "/fresh.js").length,
       ],
       [4, 2, 2, 3],
       "the page, two programs and an answer (and the browser's own question for an icon); then the page and what may not be kept (the look itself reads each program once)",
     );
-    assert.ok(o.bytes > 30_000 && o.again!.bytes < 3_000, JSON.stringify(o));
+    assert.ok(o.bytes > 30_000 && o.again.bytes < 3_000, JSON.stringify(o));
     assert.deepEqual(
       d.doors.filter((x) => x.asked).map((x) => [x.address, x.gives]),
       [["/api/kept", "{ a: number }"]],
