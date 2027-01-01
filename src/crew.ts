@@ -4,6 +4,7 @@ import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { compiled } from "./engine.ts";
 import type { PageOptions } from "./page.ts";
+import type { Found, Question } from "./hand.ts";
 import { bareOf, readLetters, together, type Pages, type Pdf } from "./pdf.ts";
 import { seen, type Seen } from "./seen.ts";
 
@@ -36,7 +37,7 @@ const SHORT = 300_000,
 function places(most: number) {
   const waiting: (() => void)[] = [];
   let taken = 0;
-  return async <A>(work: () => Promise<A>): Promise<A> => {
+  const take = async <A>(work: () => Promise<A>): Promise<A> => {
     while (taken >= most) await new Promise<void>((free) => waiting.push(free));
     taken++;
     try {
@@ -46,6 +47,7 @@ function places(most: number) {
       waiting.shift()?.();
     }
   };
+  return Object.assign(take, { free: () => most - taken });
 }
 const forLetters = places(ASIDE),
   forPictures = places(ASIDE); // (so a long scan does not keep the letters of others waiting)
@@ -79,6 +81,40 @@ async function onThread(workerData: object, use: (ask: Ask) => Promise<void>, of
   }
 }
 
+/** So many threads for pictures, or as many of them as are free, but one at the least. */
+const withEyes = (
+  n: number,
+  look: Uint8Array,
+  use: (asks: Ask[]) => Promise<void>,
+  off: AbortSignal | undefined,
+  ends: number,
+): Promise<void> =>
+  forPictures(() => {
+    const asks: Ask[] = [],
+      next = (left: number): Promise<void> =>
+        onThread(
+          { look, eyes: compiled("eyes") },
+          (ask) => (asks.push(ask), left ? forPictures(() => next(left - 1)) : use(asks)),
+          off,
+          ends,
+        );
+    return next(Math.min(n - 1, forPictures.free()));
+  });
+/** A page or a picture by one thread or by several: the first finds its lines, each reads its share of them, and the first tells what they say. */
+async function told([first, ...others]: Ask[], find: number | Uint8Array): Promise<string> {
+  const say = <B>(ask: Ask, question: Question) => ask<B>(question),
+    { lines, page } = await say<Found>(first, { find, share: others.length > 0 }),
+    all = page ? [first, ...others] : [first];
+  if (!lines) return "";
+  // (each is waited for, also when one of them breaks: else its answer would come to the next question)
+  const read = await Promise.allSettled(all.map((ask, i) => say<Uint8Array>(ask, { read: [i, all.length], page: i ? page : undefined })));
+  return say<string>(first, { tell: read.map((part) => (part.status === "fulfilled" ? part.value : ill(part.reason))) });
+}
+
+const ill = (reason: Error): never => {
+  throw reason;
+};
+
 /** How a file is read that may take its time. */
 export type Looking = {
   /** Calls it off. */
@@ -92,7 +128,8 @@ export type Looking = {
 const TWO_MINUTES = 120_000;
 /**
  * A PDF, where others wait meanwhile: a long one takes seconds, and on a thread of its own an agent is heard and a crawl gets its other answers. Pages that are pictures are looked at on several
- * threads, for as long as the time allows, each thread one page after the other. `home`: its letters are read on this thread, however many there are.
+ * threads, for as long as the time allows: each takes one page after the other, or, where there are fewer pages than threads, several read one page. `home`: its letters are read on this thread,
+ * however many there are.
  */
 export async function pdfAside(
   file: Uint8Array,
@@ -115,15 +152,16 @@ export async function pdfAside(
   let next = 0,
     done = 0;
   onLook?.(0, bare.length);
-  const look = async (ask: Ask) => {
+  const look = async (asks: Ask[]) => {
     for (let k = next++; k < bare.length; k = next++) {
-      seen[k] = await ask<string>(bare[k]);
+      seen[k] = await told(asks, bare[k]).catch(() => ""); // (a page that breaks the engine costs only itself)
       onLook?.(++done, bare.length);
     }
   };
+  const each = Math.max(1, Math.floor(ASIDE / bare.length));
   await Promise.all(
     Array.from({ length: Math.min(ASIDE, bare.length) }, () =>
-      forPictures(() => onThread({ look: shared, eyes: compiled("eyes") }, look, off, ends)).catch((e: Error) => {
+      withEyes(each, shared, look, off, ends).catch((e: Error) => {
         if (off?.aborted) throw e; // (else what was read by then is kept, and the letters are)
       }),
     ),
@@ -135,7 +173,7 @@ export async function pictureAside(picture: Uint8Array, ms: number, { signal, lo
   const ends = performance.now() + Math.max(ms, lookMs);
   let text = "";
   try {
-    await forPictures(() => onThread({ picture, eyes: compiled("eyes") }, async (ask) => void (text = await ask<string>()), signal, ends));
+    await withEyes(ASIDE, new Uint8Array(), async (asks) => void (text = await told(asks, picture)), signal, ends);
   } catch (e) {
     throw e instanceof Late ? new Error("there was no time to read it") : e;
   }

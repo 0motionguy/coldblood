@@ -52,15 +52,20 @@ const LINES: [string, number, number][] = [
 ];
 const ALL = LINES.map(([t]) => t).join(" ");
 
-type Kind = "text" | "shapes" | "nothing";
+/** A page with so many lines that it is worth more than one thread. */
+const MANY = Array.from({ length: 18 }, (_, i): [string, number, number] => [LINES[i % 3][0], 50 + i * 38, 16]);
+type Kind = "text" | "shapes" | "many" | "nothing";
 /** A PDF whose pages hold text, or the lines above as shapes, or nothing. */
 function pdf(...pages: Kind[]): Buffer {
-  const shapes = LINES.flatMap(([t, y, s]) => bars(t, 60, y, s)).map(
-    ([x, y, w, h]) => `${x.toFixed(2)} ${(792 - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`,
-  );
+  const shapes = (lines: [string, number, number][]) =>
+    lines
+      .flatMap(([t, y, s]) => bars(t, 60, y, s))
+      .map(([x, y, w, h]) => `${x.toFixed(2)} ${(792 - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`)
+      .join("\n");
   const draw: Record<Kind, string> = {
     text: "BT /F 12 Tf 60 700 Td (Every word of this page is set in a font.) Tj ET",
-    shapes: shapes.join("\n"),
+    shapes: shapes(LINES),
+    many: shapes(MANY),
     nothing: "",
   };
   const objects = [
@@ -201,6 +206,15 @@ test("pages that are pictures are read side by side and come in their order; whe
     going = read(file, { signal: off.signal });
   setTimeout(() => off.abort(), 30);
   await assert.rejects(going, /called off/);
+});
+
+test("a page of many lines is read by several threads, and says what one alone says", async () => {
+  const file = pdf("many"),
+    alone = readPdf(file);
+  assert.equal(words(alone.text), MANY.map(([t]) => t).join(" "));
+  writeFileSync(join(box, "many.pdf"), file);
+  const all = await read(join(box, "many.pdf"));
+  assert.deepEqual([all.markdown, all.notes.length], [alone.text, 1]);
 });
 
 test("whoever waits is told how far it is, and the next part of a long text comes out of the same reading", async () => {

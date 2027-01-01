@@ -9,12 +9,20 @@ priv const MOST_ROWS: u64 = 300
 /// A word and its place. The page's own measure: points, the lower left corner is (0, 0).
 priv struct Item { x0: f64, x1: f64, y: f64, h: f64, s: str, letters: u64, digits: u64 }
 
-/// The words of a page of a PDF, as they are to be read.
-pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32) -> Vec<bpypdf.Word> fails { bpypdf.Error } {
+/// A page or a picture whose lines are found, and how many of its points are one of the page.
+pub struct Laid { pub found: eyes.Found, pub k: f64 }
+
+/// A page of a PDF with its lines found; none when there is nothing on it.
+pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32) -> Option<Laid> fails { bpypdf.Error } {
     let (s, k) = sheet_of(d, num)?
     let Sheet { w, h, p, .. } = move s
-    if !painted(p) { return [] }
-    placed(e, mut fields, image.Image { w, h, pixels: p }, k)
+    if !painted(p) { return .None }
+    laid(e, mut fields, image.Image { w, h, pixels: p }, k)
+}
+
+priv fn laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, move pic: image.Image, k: f64) -> Option<Laid> {
+    let found = e.find_lines(mut fields, move pic) catch { _ => return .None }
+    .Some(Laid { found, k })
 }
 
 /// Is there more on it than a speck?
@@ -26,19 +34,19 @@ priv fn painted(p: [u8]) -> bool {
     false
 }
 
-/// The words on a picture that is a file of its own (JPEG, PNG, GIF, WebP, BMP, TIFF), as they are to be read. It is taken for a photograph of a sheet of paper.
-pub fn words_on(e: eyes.Eyes, mut fields: Vec<eyes.Field>, file: [u8]) -> Vec<bpypdf.Word> fails { bpypdf.Error } {
+/// A picture that is a file of its own (JPEG, PNG, GIF, WebP, BMP, TIFF) with its lines found. It is taken for a photograph of a sheet of paper.
+pub fn picture_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, file: [u8]) -> Option<Laid> fails { bpypdf.Error } {
     let .Some(pic) = photo(file) else { fail bpypdf.Error.Malformed("this picture cannot be read") }
     let up = eyes.told_turn(file)
     let right = if up == 0 { move pic } else { eyes.quarter(pic, up) }
     let k = std.f64.max(0.5, std.num.max(right.w, right.h).to_f64() / 842.0)
-    placed(e, mut fields, right, k)
+    laid(e, mut fields, move right, k)
 }
 
-/// What is written on a picture that has `k` points for one of the page.
-priv fn placed(e: eyes.Eyes, mut fields: Vec<eyes.Field>, pic: image.Image, k: f64) -> Vec<bpypdf.Word> {
-    let found = e.look(mut fields, pic, LEAST) catch { _ => return [] }
-    let items = items_of(found.lines, k, found.h.to_f64() / k)
+/// The words of it, as they are to be read, out of what was read of its lines.
+pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, mut l: Laid, read: [u8]) -> Vec<bpypdf.Word> {
+    let lines = e.settled(mut fields, mut l.found, read, LEAST) catch { _ => return [] }
+    let items = items_of(lines, l.k, l.found.pic.h.to_f64() / l.k)
     let pounds: u64 = 0
     for i in items { if i.s.starts_with("£") { pounds += 1 } }
     let all: Vec<u32> = [i.to_u32() for i in 0..items.len()]

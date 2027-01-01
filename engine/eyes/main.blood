@@ -1,56 +1,119 @@
 /// The engine for what holds no letters because it is a picture, called from JavaScript (src/eyes.ts): scanned and photographed pages of a PDF, pages whose letters are drawn as shapes, and picture
 /// files by themselves. Needs nothing from its host: no files, no network, no clock.
 ///
-/// The two networks that find the lines and read them come with the engine, as a section of its own file (`pack.mjs`). The host hands them over once and then asks for one page after the other;
-/// how long it goes on is for the host to say, because nothing in here knows the time.
+/// A page is read in three steps: its lines are found (`eyes_page`, `eyes_picture`), they are read (`eyes_read`), and what they say becomes Markdown (`eyes_tell`). Most of the time goes into the
+/// second one, and the lines do not know of each other: so another thread, with an engine of its own, can be handed the picture (`eyes_hand`, `eyes_take`) and read some of them.
+///
+/// The two networks that find the lines and read them come with the engine, as a section of its own file (`pack.mjs`). The host hands them over once; how long it goes on is for the host to say,
+/// because nothing in here knows the time.
 namespace doors
 
 /// What one stream of a PDF may unpack to, and how many objects a file may have.
 priv const MOST_STREAM: u64 = 64 * 1_048_576
 priv const MOST_OBJECTS: u64 = 500_000
 
-/// Told in place of a length when there is nothing to tell: the page or the picture cannot be read.
+/// Told in place of a number when there is nothing to tell: the page or the picture cannot be read.
 priv const UNREADABLE: u32 = 0xFFFF_FFFF
 
-/// Both networks, the fields they reckon in, and the document whose pages are asked for.
-priv struct Reader { eyes: eyes.Eyes, fields: Vec<eyes.Field>, doc: bpypdf.Doc }
+/// Both networks, the fields they reckon in, the document whose pages are asked for, and the page that is being read.
+priv struct Reader { eyes: eyes.Eyes, fields: Vec<eyes.Field>, doc: bpypdf.Doc, page: Option<sheet.Laid> }
 
-/// Keeps the networks and the PDF `file`, which is empty where somebody only wants to read pictures. 0 when one of them is not what it should be.
+/// Keeps the networks and the PDF `file`, which is empty where somebody only reads pictures. 0 when one of them is not what it should be.
 @export("eyes_open")
 pub fn eyes_open(nets: [u8], file: [u8]) -> u64 {
     let .Some(e) = eyes.eyes_of(nets) else { return 0 }
     let doc = if file.is_empty() { bpypdf.Doc.empty() } else {
         try { let d = bpypdf.Doc.open_within(file.to_vec(), [], MOST_STREAM, MOST_OBJECTS)?; d.need_open()?; d } catch { _ => return 0 }
     }
-    match move std.hot.try_box_new_shared<Reader>(Reader { eyes: move e, fields: [], doc: move doc }) { .Ok(h) => h, .Err(_) => 0 }
+    match move std.hot.try_box_new_shared<Reader>(Reader { eyes: move e, fields: [], doc: move doc, page: .None }) { .Ok(h) => h, .Err(_) => 0 }
 }
 
-/// The page with the number `i`, the first one is 0, as Markdown, read off its picture. Tells how long it is; when that is more than `out` holds, nothing is written.
+/// Paints the page with the number `i`, the first one is 0, and finds its lines. Tells how many.
 @export("eyes_page")
-pub fn eyes_page(reader: u64, i: u32, mut out: [u8]) -> u32 {
+pub fn eyes_page(reader: u64, i: u32) -> u32 {
     let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
     let t = move r
-    let told: Result<str, bpypdf.Error> = try {
+    let laid: Result<Option<sheet.Laid>, bpypdf.Error> = try {
         if i.to_u64() >= t.doc.pages.len() { fail bpypdf.Error.Argument("there is no such page") }
-        paper.of_words(sheet.words_of(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()])?)
+        sheet.page_laid(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()])?
+    }
+    keep(reader, move t, move laid)
+}
+
+/// The same for a picture (JPEG, PNG, GIF, WebP, BMP, TIFF).
+@export("eyes_picture")
+pub fn eyes_picture(reader: u64, file: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    let laid: Result<Option<sheet.Laid>, bpypdf.Error> = try { sheet.picture_laid(t.eyes, mut t.fields, file)? }
+    keep(reader, move t, move laid)
+}
+
+priv fn keep(reader: u64, move r: Reader, move laid: Result<Option<sheet.Laid>, bpypdf.Error>) -> u32 {
+    let t = move r
+    t.page = .None
+    let n: u32 = UNREADABLE
+    if move laid is .Ok(page) {
+        t.page = move page
+        n = if t.page is .Some(l) { l.found.boxes.len().to_u32() } else { 0 }
     }
     let _ = std.hot.try_box_put<Reader>(reader, move t)
-    give(told, mut out)
+    n
 }
 
-/// What is written on a picture (JPEG, PNG, GIF, WebP, BMP, TIFF), as Markdown.
-@export("eyes_picture")
-pub fn eyes_picture(reader: u64, file: [u8], mut out: [u8]) -> u32 {
+/// Reads every `step`th of these lines, from the one with the number `from` on. What they say goes into `out`, in a form for `eyes_tell`; tells how long it is, and when that is more than
+/// `out` holds, nothing is written.
+@export("eyes_read")
+pub fn eyes_read(reader: u64, from: u32, step: u32, mut out: [u8]) -> u32 {
     let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
     let t = move r
-    let told: Result<str, bpypdf.Error> = try { paper.of_words(sheet.words_on(t.eyes, mut t.fields, file)?) }
+    let said: Vec<u8> = []
+    if t.page is .Some(l) { said = t.eyes.read_some(mut t.fields, l.found, from.to_u64(), step.to_u64()) }
     let _ = std.hot.try_box_put<Reader>(reader, move t)
-    give(told, mut out)
+    give(said, mut out)
 }
 
-priv fn give(told: Result<str, bpypdf.Error>, mut out: [u8]) -> u32 {
-    let .Ok(s) = told else { return UNREADABLE }
-    let text: [u8] = s
-    if text.len() <= out.len() { let _ = out.copy_bytes(text) }
-    text.len().to_u32()
+/// Markdown out of all that was read of the page, by one or by several, in any order. The page is done with then.
+@export("eyes_tell")
+pub fn eyes_tell(reader: u64, read: [u8], mut out: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    let text = ""
+    if std.mem.take(mut t.page) is .Some(l) {
+        let page = move l
+        text = paper.of_words(sheet.words_of(t.eyes, mut t.fields, mut page, read))
+    }
+    let _ = std.hot.try_box_put<Reader>(reader, move t)
+    give(text, mut out)
+}
+
+priv fn give(said: [u8], mut out: [u8]) -> u32 {
+    if said.len() <= out.len() { let _ = out.copy_bytes(said) }
+    said.len().to_u32()
+}
+
+/// The page with its lines as bytes, for the engine of another thread. Tells how many these are, and writes nothing when `out` holds less.
+@export("eyes_hand")
+pub fn eyes_hand(reader: u64, mut out: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    let n: u64 = 0
+    if t.page is .Some(l) { n = l.found.handed(mut out) }
+    let _ = std.hot.try_box_put<Reader>(reader, move t)
+    n.to_u32()
+}
+
+/// Takes such a page; 0 when it is none.
+@export("eyes_take")
+pub fn eyes_take(reader: u64, page: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    t.page = .None
+    let n: u32 = 0
+    if eyes.taken(page) is .Some(found) {
+        t.page = .Some(sheet.Laid { found, k: 1.0 })
+        n = 1
+    }
+    let _ = std.hot.try_box_put<Reader>(reader, move t)
+    n
 }

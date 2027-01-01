@@ -181,15 +181,15 @@ priv fn spell(e: Eyes, x: Field, places: u64, b: Box) -> Line {
         let best: u64 = 0
         for i in 1..n { if v[i] > v[best] { best = i } }
         let top = v[best]
-        let all: f64 = 0.0
-        for i in 0..n { if v[i] > top - 16.0 { all = all + std.f64.exp((v[i] - top).to_f64()) } }
-        let sure = chance(v, best, top, all)
-        let gap = chance(v, blank, top, all)
-        if best != blank && gap * 2.0 > sure { best = blank; sure = gap }
-        if e.other[best] != 0 { sure = std.f64.min(1.0, sure + chance(v, e.other[best].to_u64(), top, all)) }
-        if best == blank { sure = std.f64.min(1.0, sure + chance(v, 0, top, all)) }
+        if best != blank && chance(v, blank, top, 1.0) * 2.0 > 1.0 { best = blank }
         if best != 0 && best == last { until[until.len() - 1] = t.to_u32() }
         if best != 0 && best != last {
+            // (how sure it is of a letter costs a power for each of them, so only where a new one begins)
+            let all: f64 = 0.0
+            for i in 0..n { if v[i] > top - 16.0 { all = all + std.f64.exp((v[i] - top).to_f64()) } }
+            let sure = chance(v, best, top, all)
+            if e.other[best] != 0 { sure = std.f64.min(1.0, sure + chance(v, e.other[best].to_u64(), top, all)) }
+            if best == blank { sure = std.f64.min(1.0, sure + chance(v, 0, top, all)) }
             sum = sum + sure
             which.push(best.to_u32())
             first.push(t.to_u32())
