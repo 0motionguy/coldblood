@@ -74,7 +74,7 @@ if (!isMainThread) {
       if (open>=limit) await new Promise(done=>queue.push(done));
       else open++;
       try{
-        const p=await read(base+'/show/'+id,{private:true,timeoutMs:Math.max(1,20000-(now()-t))});
+        const p=await read(base+'/show/'+id,{private:true,timeoutMs:Math.max(1,Math.ceil(20000-(now()-t)))});
         via=p.via;
         ok=p.markdown.includes(marker(id)) && p.markdown.includes('Two maps') && (id%5!==1||p.url.endsWith('/books/'+id));
       }catch(e){via=e.code||'error';} finally {if(queue.length) queue.shift()(); else open--;}
@@ -92,6 +92,7 @@ if (!isMainThread) {
     console.log('AUTO',label,places,'all',JSON.stringify({...summarize(rows),elapsed:Math.round(elapsed),perSec:Number((total*1000/elapsed).toFixed(2))}));
     for(const k of kinds)console.log('AUTO',label,places,k,JSON.stringify(summarize(rows.filter(x=>x.kind===k))));
     console.log('AUTO',label,places,'via',JSON.stringify(Object.fromEntries([...new Set(rows.map(x=>x.via))].map(v=>[v,rows.filter(x=>x.via===v).length]))));
+    if (!rows.some(x=>x.via==='browser')) throw new Error('No browser reads completed');
   } finally {
     await closeChrome();
     closeConnections();site.closeAllConnections();site.close();
