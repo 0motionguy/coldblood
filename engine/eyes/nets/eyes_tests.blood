@@ -1,0 +1,126 @@
+namespace eyes
+
+/// Numbers that look like chance and are the same every time.
+priv fn noise(mut seed: u64) -> f32 {
+    seed = (seed * 48_271) % 2_147_483_647
+    (seed % 2000).to_f32() / 1000.0 - 1.0
+}
+
+priv fn field_of(h: u64, w: u64, c: u64, mut seed: u64) -> Field {
+    let d: Vec<f32> = []
+    for _ in 0..h * w * c { d.push(noise(mut seed)) }
+    Field { h, w, c, d }
+}
+
+priv fn layer(kind: u32, k: u64, s: u64, pad: u64, ic: u64, oc: u64, mut seed: u64) -> Layer {
+    let per = if kind == DENSE { k * k * ic } else { k * k }
+    let w: Vec<f32> = []
+    let b: Vec<f32> = []
+    for _ in 0..(oc + 7) / 8 * per * 8 { w.push(noise(mut seed)) }
+    for _ in 0..(oc + 7) / 8 * 8 { b.push(noise(mut seed)) }
+    Layer { kind, act: 0, alpha: 0.0, from: [0; 4], many: 1, to: 1, kh: k, kw: k, sh: s, sw: s, top: pad, left: pad, bottom: pad, right: pad, ic, oc, f: 0, w, b }
+}
+
+/// The same sum, written as the formula says it.
+priv fn slowly(x: Field, l: Layer, y: u64, i: u64, o: u64) -> f32 {
+    let sum = l.b[o]
+    let per = if l.kind == DENSE { l.kh * l.kw * l.ic } else { l.kh * l.kw }
+    for ky in 0..l.kh {
+        for kx in 0..l.kw {
+            let (v, u) = ((y * l.sh + ky).to_i64() - l.top.to_i64(), (i * l.sw + kx).to_i64() - l.left.to_i64())
+            if v < 0 || u < 0 || v >= x.h.to_i64() || u >= x.w.to_i64() { continue }
+            let at = (v.to_u64() * x.w + u.to_u64()) * x.c
+            if l.kind == DENSE {
+                for k in 0..l.ic { sum = sum + x.d[at + k] * l.w[o / 8 * per * 8 + ((ky * l.kw + kx) * l.ic + k) * 8 + o % 8] }
+            } else { sum = sum + x.d[at + o] * l.w[o / 8 * per * 8 + (ky * l.kw + kx) * 8 + o % 8] }
+        }
+    }
+    sum
+}
+
+priv fn differ(kind: u32, h: u64, w: u64, k: u64, s: u64, pad: u64, ic: u64, oc: u64) -> f32 {
+    let seed: u64 = 7 + h * w + k + oc
+    let x = field_of(h, w, ic, mut seed)
+    let l = layer(kind, k, s, pad, ic, oc, mut seed)
+    let (hh, ww) = ((h + 2 * pad - k) / s + 1, (w + 2 * pad - k) / s + 1)
+    let d: Vec<f32> = Vec.filled(hh * ww * oc, 0.0)
+    let o = d.view_of_mut()
+    if kind == DENSE { dense(x, l, hh, ww, mut o) } else { deep(x, l, hh, ww, mut o) }
+    let most: f32 = 0.0
+    for y in 0..hh { for i in 0..ww { for c in 0..oc { most = std.f32.max(most, (d[(y * ww + i) * oc + c] - slowly(x, l, y, i, c)).abs()) } } }
+    most
+}
+
+test "four places at once give what the formula gives: at the edges, with strides, with a last panel that is not full" {
+    assert differ(DENSE, 5, 11, 1, 1, 0, 6, 10) < 0.001
+    assert differ(DENSE, 7, 13, 3, 1, 1, 3, 8) < 0.001
+    assert differ(DENSE, 8, 14, 3, 2, 1, 5, 17) < 0.001
+    assert differ(DENSE, 6, 3, 3, 1, 1, 4, 3) < 0.001
+    assert differ(DEEP, 6, 9, 3, 1, 1, 16, 16) < 0.001
+    assert differ(DEEP, 9, 12, 5, 1, 2, 32, 32) < 0.001
+    assert differ(DEEP, 8, 7, 3, 2, 1, 48, 48) < 0.001
+}
+
+test "a number of sixteen bits" {
+    assert half(0x3C00) == 1.0
+    assert half(0xC000) == -2.0
+    assert (half(0x3555) - 0.33325).abs() < 0.0001
+    assert half(0) == 0.0
+}
+
+test "the bent lines are where they should be" {
+    for i in 0..60 {
+        let x = i.to_f64() / 6.0 - 5.0
+        let up = std.f64.exp(x)
+        let down = std.f64.exp(0.0 - x)
+        let v = std.simd.f32x8.lane(tanh(std.simd.f32x8.splat(x.to_f32())), 0).to_f64()
+        assert (v - (up - down) / (up + down)).abs() < 0.00001
+    }
+    assert std.simd.f32x8.lane(bent(1, 0.0, std.simd.f32x8.splat(-3.0)), 0) == 0.0
+    assert (std.simd.f32x8.lane(bent(5, 0.0, std.simd.f32x8.splat(2.0)), 0) - 0.880797).abs() < 0.0001
+}
+
+test "a bright bar becomes one line, larger all round than the bar; a speck becomes none" {
+    let p: Vec<f32> = Vec.filled(80 * 40, 0.0)
+    for y in 10..16 { for x in 10..50 { p[y * 80 + x] = 0.9 } }
+    p[30 * 80 + 60] = 0.9
+    let found = lines(p, 80, 40)
+    assert found.len() == 1
+    let b = found[0]
+    assert b.x[0] < 10.0 && b.x[1] > 49.0 && b.y[0] < 10.0 && b.y[3] > 16.0
+    assert (length(b, 0, 1) - 48.0).abs() < 3.0 && (length(b, 0, 3) - 14.0).abs() < 3.0
+}
+
+test "a slanting line keeps its slant" {
+    let p: Vec<f32> = Vec.filled(120 * 60, 0.0)
+    for x in 10..100 { for k in 0..7 { p[(15 + x / 5 + k) * 120 + x] = 0.8 } }
+    let found = lines(p, 120, 60)
+    assert found.len() == 1
+    let slope = (found[0].y[1] - found[0].y[0]) / (found[0].x[1] - found[0].x[0])
+    assert (slope - 0.2).abs() < 0.03
+}
+
+test "a picture turned four times is itself again, and once clockwise its first row stands at the right" {
+    let p: Vec<u8> = []
+    for i in 0..6 { p.push(i.to_u8()); p.push(0); p.push(0); p.push(255) }
+    let pic = image.Image { w: 3, h: 2, pixels: p }
+    let one = quarter(pic, 1)
+    assert one.w == 2 && one.h == 3
+    let first: [u8; 6] = [3, 0, 4, 1, 5, 2]
+    for i in 0..6 { assert one.pixels[i * 4] == first[i] }
+    let round_again = quarter(quarter(one, 2), 1)
+    for i in 0..24 { assert round_again.pixels[i] == pic.pixels[i] }
+}
+
+test "which way a telephone was held, in both ways of writing numbers" {
+    let large: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0xFF, 0xDA, 0, 2]
+    assert told_turn(large) == 1
+    let small: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xDA, 0, 2]
+    assert told_turn(small) == 3
+    assert told_turn([0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 1, 2, 3]) == 0
+    assert told_turn([0xFF, 0xD8, 0xFF, 0xE1, 0xFF]) == 0
+}
+
+test "a letter's other form" {
+    assert turned('A') == 'a' && turned('z') == 'Z' && turned(0xE9) == 0xC9 && turned(0x160) == 0x161 && turned(0x17E) == 0x17D && turned('7') == 0 && turned(0xD7) == 0
+}

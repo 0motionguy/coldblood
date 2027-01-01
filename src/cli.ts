@@ -13,7 +13,7 @@ node.enableCompileCache?.();
 
 const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websites as clean Markdown, on your own computer
 
-  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book or a saved page
+  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book, a scan or a saved page
   ${NAME} crawl <address>              read a website, page by page
   ${NAME} autopsy <address> ...        what a website is built with, and what its domain gives away
   ${NAME} drill <address> ...          deeper: its data doors, open lines (WebSockets), libraries, routes, how it loads and what is kept
@@ -28,7 +28,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   --foot                 also hours, phone, mail and address that stand only in a page's head or foot
   --no-browser           never open the browser on this computer
   --browser              open every page in it
-  --timeout <seconds>    how long a page may take (20)
+  --timeout <seconds>    how long a page may take (20); a scan on this computer may take two minutes
   --private              also read addresses inside your own network
   --yes                  connect and disconnect without asking
 
@@ -79,6 +79,11 @@ const options = {
   sharp: v.sharp,
   timeoutMs: v.timeout ? number(v.timeout)! * 1000 : undefined,
 } as const;
+/** Pages that are pictures take their time, and whoever waits sees how far it is: at a terminal in one line, in a pipe one word when it begins. */
+const looking = (done: number, of: number) => {
+  if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pages that are pictures are read, letter by letter`);
+  else if (!done) console.error(`${NAME}: ${of} pages are pictures and are read letter by letter, which takes a while`);
+};
 const report = (a: Autopsy) => {
   const wide = Math.max(4, ...a.found.map((f) => f.name.length)),
     kinds = [...new Set(a.found.map((f) => f.kind))];
@@ -186,7 +191,10 @@ async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./i
   }
   for (const [i, target] of [what, ...rest].entries()) {
     try {
-      const r = await read(target, options);
+      let looked = false;
+      const r = await read(target, { ...options, onLook: (done, of) => ((looked = true), looking(done, of)) }).finally(
+        () => looked && process.stderr.isTTY && process.stderr.write("\n"),
+      );
       if (i) console.log("\n---\n");
       console.log(v.json ? JSON.stringify(r, null, 2) : text(r));
       for (const n of r.notes) console.error(`${NAME}: ${n}`);

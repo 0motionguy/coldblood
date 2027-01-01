@@ -1,0 +1,56 @@
+/// The engine for what holds no letters because it is a picture, called from JavaScript (src/eyes.ts): scanned and photographed pages of a PDF, pages whose letters are drawn as shapes, and picture
+/// files by themselves. Needs nothing from its host: no files, no network, no clock.
+///
+/// The two networks that find the lines and read them come with the engine, as a section of its own file (`pack.mjs`). The host hands them over once and then asks for one page after the other;
+/// how long it goes on is for the host to say, because nothing in here knows the time.
+namespace doors
+
+/// What one stream of a PDF may unpack to, and how many objects a file may have.
+priv const MOST_STREAM: u64 = 64 * 1_048_576
+priv const MOST_OBJECTS: u64 = 500_000
+
+/// Told in place of a length when there is nothing to tell: the page or the picture cannot be read.
+priv const UNREADABLE: u32 = 0xFFFF_FFFF
+
+/// Both networks, the fields they reckon in, and the document whose pages are asked for.
+priv struct Reader { eyes: eyes.Eyes, fields: Vec<eyes.Field>, doc: bpypdf.Doc }
+
+/// Keeps the networks and the PDF `file`, which is empty where somebody only wants to read pictures. 0 when one of them is not what it should be.
+@export("eyes_open")
+pub fn eyes_open(nets: [u8], file: [u8]) -> u64 {
+    let .Some(e) = eyes.eyes_of(nets) else { return 0 }
+    let doc = if file.is_empty() { bpypdf.Doc.empty() } else {
+        try { let d = bpypdf.Doc.open_within(file.to_vec(), [], MOST_STREAM, MOST_OBJECTS)?; d.need_open()?; d } catch { _ => return 0 }
+    }
+    match move std.hot.try_box_new_shared<Reader>(Reader { eyes: move e, fields: [], doc: move doc }) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+/// The page with the number `i`, the first one is 0, as Markdown, read off its picture. Tells how long it is; when that is more than `out` holds, nothing is written.
+@export("eyes_page")
+pub fn eyes_page(reader: u64, i: u32, mut out: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    let told: Result<str, bpypdf.Error> = try {
+        if i.to_u64() >= t.doc.pages.len() { fail bpypdf.Error.Argument("there is no such page") }
+        paper.of_words(sheet.words_of(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()])?)
+    }
+    let _ = std.hot.try_box_put<Reader>(reader, move t)
+    give(told, mut out)
+}
+
+/// What is written on a picture (JPEG, PNG, GIF, WebP, BMP, TIFF), as Markdown.
+@export("eyes_picture")
+pub fn eyes_picture(reader: u64, file: [u8], mut out: [u8]) -> u32 {
+    let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
+    let t = move r
+    let told: Result<str, bpypdf.Error> = try { paper.of_words(sheet.words_on(t.eyes, mut t.fields, file)?) }
+    let _ = std.hot.try_box_put<Reader>(reader, move t)
+    give(told, mut out)
+}
+
+priv fn give(told: Result<str, bpypdf.Error>, mut out: [u8]) -> u32 {
+    let .Ok(s) = told else { return UNREADABLE }
+    let text: [u8] = s
+    if text.len() <= out.len() { let _ = out.copy_bytes(text) }
+    text.len().to_u32()
+}

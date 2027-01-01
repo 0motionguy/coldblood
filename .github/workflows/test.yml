@@ -49,6 +49,7 @@ jobs:
           - { name: office, build: "-f engine/office/Dockerfile engine" }
           - { name: pdf, build: "-f engine/pdf/Dockerfile engine" }
           - { name: paper, build: "-f engine/paper/Dockerfile engine" }
+          - { name: eyes, build: "-f engine/eyes/Dockerfile engine" }
           - { name: mcp, build: "-f engine/mcp/Dockerfile engine" }
     runs-on: ubuntu-latest
     timeout-minutes: 45
