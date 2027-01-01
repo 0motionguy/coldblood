@@ -1,43 +1,124 @@
 /// Which way up is a picture? A telephone writes it into the file, a scanner does not: then the lines tell it, by how they lie and by how well they read one way and the other.
 namespace eyes
 
-/// What is written on a picture, and how large it is once it stands upright: the places of the lines are those of that one.
-pub struct Found { pub lines: Vec<Line>, pub w: u32, pub h: u32 }
+/// A picture that stands upright, as far as the way its lines run can tell, and the lines found in it. What they say is read next, by one thread or by several.
+pub struct Found { pub pic: image.Image, pub boxes: Vec<Box> }
 
 /// Lines that are tried both ways, the largest ones first.
 priv const TRIED: u64 = 8
 
-/// Every line of a picture, without those that the second network is less sure of than \`least\`.
-pub fn Eyes.look(e: Eyes, mut fields: Vec<Field>, pic: image.Image, least: f64) -> Found fails { image.Error } {
+/// Finds the lines of a picture. One that lies on its side is put upright first.
+pub fn Eyes.find_lines(e: Eyes, mut fields: Vec<Field>, move pic: image.Image) -> Found fails { image.Error } {
     let boxes = boxes_of(e.find, mut fields, pic)?
-    if lies(boxes) {
-        // laid down one way the lines read, the other way they stand on their heads
-        let up = if e.reads_turned(mut fields, pic, boxes) { 1u32 } else { 3u32 }
-        let other = quarter(pic, up)
-        let again = boxes_of(e.find, mut fields, other)?
-        return Found { lines: e.read_all(mut fields, other, again, least), w: other.w, h: other.h }
+    if !lies(boxes) { return Found { pic: move pic, boxes } }
+    // laid down one way the lines read, the other way they stand on their heads
+    let other = quarter(pic, if e.reads_turned(mut fields, pic, boxes) { 1 } else { 3 })
+    let again = boxes_of(e.find, mut fields, other)?
+    Found { pic: other, boxes: again }
+}
+
+/// What every `step`th line says, from the one with number `from` on, as bytes for `lines_of`: so several can share them.
+pub fn Eyes.read_some(e: Eyes, mut fields: Vec<Field>, f: Found, from: u64, step: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if fields.is_empty() { fields.push(Field { h: 0, w: 0, c: 0, d: [] }) } // (one that has found no lines itself)
+    let i = from
+    while i < f.boxes.len() {
+        if cut(f.pic, f.boxes[i], mut fields) is .Some(n) {
+            e.read.run(mut fields)
+            push_line(mut out, i, spell(e, fields[e.read.out], n, f.boxes[i]))
+        }
+        i += std.num.max(step, 1)
     }
-    let lines = e.read_all(mut fields, pic, boxes, 0.0)
+    out
+}
+
+priv fn push_line(mut out: Vec<u8>, i: u64, l: Line) {
+    out.push_u32_le(i.to_u32())
+    out.push_u64_le(std.f64.to_bits(l.sure))
+    out.push_u32_le(l.words.len().to_u32())
+    for w in l.words {
+        out.push_u64_le(std.f64.to_bits(w.from))
+        out.push_u64_le(std.f64.to_bits(w.to))
+        out.push_u32_le(w.s.len().to_u32())
+        out.push_bytes(w.s)
+    }
+}
+
+/// The lines that say something, in the order in which they were found, out of what one or several have read of them.
+priv fn lines_of(f: Found, read: [u8]) -> Vec<Line> {
+    let all: Vec<Option<Line>> = []
+    for _ in 0..f.boxes.len() { all.push(.None) }
+    let r = std.bytes.Reader.new(read)
+    while r.remaining() > 0 {
+        let .Some(one) = line_from(mut r, f) else { break }
+        let (i, line) = move one
+        if line.words.len() > 0 { all[i] = .Some(line) }
+    }
+    let out: Vec<Line> = []
+    for l in move all { if l is .Some(line) { out.push(line) } }
+    out
+}
+
+priv fn line_from(mut r: std.bytes.Reader, f: Found) -> Option<(u64, Line)> {
+    let i = r.u32_le()?.to_u64()
+    let sure = std.f64.from_bits(r.u64_le()?)
+    let n = r.u32_le()?
+    if i >= f.boxes.len() { return .None }
+    let words: Vec<Said> = []
+    for _ in 0..n {
+        let from = std.f64.from_bits(r.u64_le()?)
+        let to = std.f64.from_bits(r.u64_le()?)
+        let size = r.u32_le()?
+        words.push(Said { s: std.text.from_utf8_lossy(r.take(size.to_u64())?), from, to })
+    }
+    .Some((i, Line { at: f.boxes[i], words, sure }))
+}
+
+/// Every line of the picture, out of what was read, without those that the second network is less sure of than `least`. One that stands on its head reads badly: it is turned, and found and read anew.
+pub fn Eyes.settled(e: Eyes, mut fields: Vec<Field>, mut f: Found, read: [u8], least: f64) -> Vec<Line> fails { image.Error } {
+    let lines = lines_of(f, read)
     let all: Vec<f64> = [l.sure for l in lines]
-    if all.len() > 2 && middle(move all) < 0.9 && e.reads_turned(mut fields, pic, boxes) {
-        let other = quarter(pic, 2)
-        let again = boxes_of(e.find, mut fields, other)?
-        return Found { lines: e.read_all(mut fields, other, again, least), w: other.w, h: other.h }
+    if all.len() > 2 && middle(move all) < 0.9 && e.reads_turned(mut fields, f.pic, f.boxes) {
+        let other = quarter(f.pic, 2)
+        f.boxes = boxes_of(e.find, mut fields, other)?
+        f.pic = other
+        let again = e.read_some(mut fields, f, 0, 1)
+        lines = lines_of(f, again)
     }
     let kept: Vec<Line> = []
     for l in move lines { if l.sure >= least { kept.push(l) } }
-    Found { lines: kept, w: pic.w, h: pic.h }
+    kept
 }
 
-priv fn Eyes.read_all(e: Eyes, mut fields: Vec<Field>, pic: image.Image, boxes: Vec<Box>, least: f64) -> Vec<Line> {
-    let out: Vec<Line> = []
-    for b in boxes {
-        let .Some(n) = cut(pic, b, mut fields) else { continue }
-        e.read.run(mut fields)
-        let line = spell(e, fields[e.read.out], n, b)
-        if line.words.len() > 0 && line.sure >= least { out.push(line) }
+/// The picture and its lines as bytes, for another thread to read some of them.
+pub fn Found.handed(f: Found, mut out: [u8]) -> u64 {
+    let head: Vec<u8> = []
+    head.push_u32_le(f.pic.w)
+    head.push_u32_le(f.pic.h)
+    head.push_u32_le(f.boxes.len().to_u32())
+    for b in f.boxes { for i in 0..4 { head.push_u64_le(std.f64.to_bits(b.x[i])); head.push_u64_le(std.f64.to_bits(b.y[i])) } }
+    let size = head.len() + f.pic.pixels.len()
+    if size <= out.len() {
+        let _ = std.slice.copy_from(mut out[..head.len()], head)
+        let _ = std.slice.copy_from(mut out[head.len()..size], f.pic.pixels)
     }
-    out
+    size
+}
+
+/// The same, back from those bytes.
+pub fn taken(d: [u8]) -> Option<Found> {
+    let r = std.bytes.Reader.new(d)
+    let w = r.u32_le()?
+    let h = r.u32_le()?
+    let n = r.u32_le()?
+    let boxes: Vec<Box> = []
+    for _ in 0..n {
+        let b = Box { x: [0.0; 4], y: [0.0; 4] }
+        for i in 0..4 { b.x[i] = std.f64.from_bits(r.u64_le()?); b.y[i] = std.f64.from_bits(r.u64_le()?) }
+        boxes.push(b)
+    }
+    let pixels = r.take(w.to_u64() * h.to_u64() * 4)?
+    .Some(Found { pic: image.Image { w, h, pixels: pixels.to_vec() }, boxes })
 }
 
 /// Do most of the lines run from top to bottom?

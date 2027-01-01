@@ -112,6 +112,27 @@ test "a picture turned four times is itself again, and once clockwise its first 
     for i in 0..24 { assert round_again.pixels[i] == pic.pixels[i] }
 }
 
+priv fn box_at(x: f64) -> Box { Box { x: [x, x + 1.5, x + 1.5, x], y: [0.25, 0.25, 7.0, 7.0] } }
+priv fn line_of_words(words: [str]) -> Line { Line { at: box_at(0.0), words: [Said { s: w.clone(), from: 0.125, to: 0.75 } for w in words], sure: 0.9 } }
+
+test "what two threads read of a page comes together in the order of its lines, and a page that is handed over is the same" {
+    let pic = image.Image { w: 2, h: 1, pixels: [1, 2, 3, 4, 5, 6, 7, 8] }
+    let f = Found { pic, boxes: [box_at(1.0), box_at(2.0), box_at(3.0)] }
+    let read: Vec<u8> = []
+    push_line(mut read, 1, line_of_words([]))
+    push_line(mut read, 2, line_of_words(["gr\u{FC}n"]))
+    push_line(mut read, 0, line_of_words(["one"]))
+    let lines = lines_of(f, read)
+    assert lines.len() == 2 && lines[0].words[0].s == "one" && lines[1].words[0].s == "gr\u{FC}n" && lines[1].at.x[1] == 4.5 && lines[1].words[0].to == 0.75 && lines[0].sure == 0.9
+    let none: Vec<u8> = []
+    let size = f.handed(mut none)
+    let out: Vec<u8> = Vec.filled(size, 0)
+    assert size == 12 + 3 * 64 + 8 && f.handed(mut out) == size
+    let .Some(g) = taken(out) else { assert false; return }
+    assert g.boxes.len() == 3 && g.boxes[2].x[2] == 4.5 && g.boxes[2].y[3] == 7.0 && g.pic.w == 2 && g.pic.pixels[7] == 8
+    assert taken(out[..size - 1]) is .None
+}
+
 test "which way a telephone was held, in both ways of writing numbers" {
     let large: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0xFF, 0xDA, 0, 2]
     assert told_turn(large) == 1

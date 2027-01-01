@@ -4,13 +4,18 @@ import { compiled, start, type Common } from "./engine.ts";
 
 type EyesEngine = Common & {
   eyes_open(nets: number, netsBytes: number, file: number, fileBytes: number): bigint;
-  eyes_page(reader: bigint, page: number, out: number, outBytes: number): number;
-  eyes_picture(reader: bigint, file: number, fileBytes: number, out: number, outBytes: number): number;
+  eyes_page(reader: bigint, page: number): number;
+  eyes_picture(reader: bigint, file: number, fileBytes: number): number;
+  eyes_read(reader: bigint, from: number, step: number, out: number, outBytes: number): number;
+  eyes_tell(reader: bigint, read: number, readBytes: number, out: number, outBytes: number): number;
+  eyes_hand(reader: bigint, out: number, outBytes: number): number;
+  eyes_take(reader: bigint, page: number, pageBytes: number): number;
 };
 
 const MB = 1_048_576,
   MEMORY = 512 * MB,
-  MOST_TEXT = MB;
+  ROOM = 4 * MB,
+  UNREADABLE = 0xffff_ffff;
 /** Engine steps for one page: an ordinary one takes 10 to 30 thousand million, a page of a dictionary 100, and a whole sheet of a newspaper may take twice that. */
 const WORK = 300_000_000_000n;
 
@@ -29,63 +34,98 @@ export function isPicture(file: Uint8Array): boolean {
   return /^(?:\xff\xd8\xff|\x89PNG\r\n\x1a\n|GIF8[79]a|RIFF[^]{4}WEBP|BM[^]{4}\0\0\0\0|II\*\0|MM\0\*)/.test(head);
 }
 
-/** An engine with its networks and one document in it; `ask` puts one question to it. Nothing of an engine that broke is used again. */
-function open(file: Uint8Array) {
-  const e = start<EyesEngine>("eyes", MEMORY, WORK),
-    room = (bytes: number): number => e.blood_alloc(bytes || 1, 16) >>> 0 || no("it needs too much memory"),
-    put = (bytes: Uint8Array): number => {
-      const at = room(bytes.length);
-      new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
-      return at;
-    };
-  const nets = new Uint8Array(WebAssembly.Module.customSections(compiled("eyes"), "eyes")[0] ?? no("the engine has lost its networks")),
-    [net, doc] = [put(nets), put(file)],
-    reader = e.eyes_open(net, nets.length, doc, file.length) || no("it is no PDF, damaged, or locked with a password");
-  e.blood_free(net, nets.length);
-  e.blood_free(doc, file.length || 1);
-  const out = room(MOST_TEXT);
-  return {
-    put,
-    ask(question: (e: EyesEngine, reader: bigint, out: number, room: number) => number): string | undefined {
-      e.work_left.value = WORK;
-      const n = question(e, reader, out, MOST_TEXT) >>> 0;
-      return n > MOST_TEXT ? undefined : new TextDecoder().decode(new Uint8Array(e.memory.buffer, out, n)); // (a new view: the memory may have grown)
-    },
-  };
-}
 const no = (why: string): never => {
   throw new Error(why);
 };
 
+/** A reader of pictures with one document in it. A page is read in three steps: its lines are found, they are read, each for itself, and what they say becomes Markdown. */
+export type Eyes = {
+  /** Finds the lines of a page of the document, the first one is 0, or of a picture; tells how many. */
+  find(what: number | Uint8Array): number;
+  /** Reads every `step`th of them, from the one with the number `from` on. */
+  read(from: number, step: number): Uint8Array;
+  /** The page as Markdown, out of all that was read of it. */
+  tell(read: Uint8Array[]): string;
+  /** The page with its lines, for the reader of another thread. */
+  hand(): Uint8Array;
+  take(page: Uint8Array): void;
+};
+function open(file: Uint8Array): Eyes {
+  const e = start<EyesEngine>("eyes", MEMORY, WORK),
+    room = (bytes: number): number => e.blood_alloc(bytes || 1, 16) >>> 0 || no("it needs too much memory");
+  /** Puts bytes into the engine's memory for as long as `use` needs them. */
+  const given = <A>(bytes: Uint8Array, use: (at: number) => A): A => {
+    const at = room(bytes.length);
+    new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+    const said = use(at);
+    e.blood_free(at, bytes.length || 1);
+    return said;
+  };
+  const nets = new Uint8Array(WebAssembly.Module.customSections(compiled("eyes"), "eyes")[0] ?? no("the engine has lost its networks")),
+    reader = given(nets, (net) => given(file, (doc) => e.eyes_open(net, nets.length, doc, file.length))),
+    out = reader ? room(ROOM) : no("it is no PDF, damaged, or locked with a password");
+  /** What the engine wrote, out of its memory. (A new view each time: it may have grown.) */
+  const written = (n: number, at = out, size = ROOM) =>
+    n > size ? no("it holds too much text") : new Uint8Array(e.memory.buffer, at, n).slice();
+  const work = <A>(ask: () => A): A => ((e.work_left.value = WORK), ask());
+  return {
+    find(what) {
+      const n =
+        work(() =>
+          typeof what === "number" ? e.eyes_page(reader, what) : given(what, (at) => e.eyes_picture(reader, at, what.length)),
+        ) >>> 0;
+      return n === UNREADABLE ? no("it is damaged, too large, or of a kind that is not known here") : n;
+    },
+    read: (from, step) => written(work(() => e.eyes_read(reader, from, step, out, ROOM)) >>> 0),
+    tell(parts) {
+      const read = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+      parts.reduce((at, part) => (read.set(part, at), at + part.length), 0);
+      return new TextDecoder().decode(written(work(() => given(read, (at) => e.eyes_tell(reader, at, read.length, out, ROOM))) >>> 0));
+    },
+    hand() {
+      const size = e.eyes_hand(reader, out, 0) >>> 0,
+        at = room(size),
+        shared = new Uint8Array(new SharedArrayBuffer(e.eyes_hand(reader, at, size) >>> 0)); // (the other threads look at the same one)
+      shared.set(new Uint8Array(e.memory.buffer, at, size));
+      e.blood_free(at, size);
+      return shared;
+    },
+    take: (page) => void (given(page, (at) => e.eyes_take(reader, at, page.length)) === 1 || no("this is no page")),
+  };
+}
+/** All of a page by one reader. */
+const whole = (at: Eyes, lines: number): string => (lines ? at.tell([at.read(0, 1)]) : "");
+
+/** A reader that is opened with the first question, and anew after one broke: nothing of that one is used again. Throws with the reason. */
+export function eyesOn(file: Uint8Array = new Uint8Array()): <A>(ask: (at: Eyes) => A) => A {
+  let at: Eyes | undefined, shut: unknown;
+  return (ask) => {
+    if (shut) throw shut;
+    try {
+      at ??= open(file);
+    } catch (reason) {
+      throw (shut = reason); // (a file that it cannot open once it cannot open again)
+    }
+    try {
+      return ask(at);
+    } catch (reason) {
+      at = undefined;
+      throw reason instanceof WebAssembly.RuntimeError ? new Error("it takes too much work") : reason;
+    }
+  };
+}
+
 /** A PDF whose pages can be asked for, the first one is 0: each comes as Markdown, and empty when there is nothing on it, when it cannot be read, or when it was made to take for ever. */
 export function pictured(file: Uint8Array): (page: number) => string {
-  let at: ReturnType<typeof open> | undefined,
-    shut = false;
+  const eyes = eyesOn(file);
   return (page) => {
     try {
-      if (!at && !shut) {
-        shut = true; // (a file that it cannot open once it cannot open again)
-        at = open(file);
-        shut = false;
-      }
-      return at?.ask((e, reader, out, room) => e.eyes_page(reader, page, out, room)) ?? "";
+      return eyes((at) => whole(at, at.find(page)));
     } catch {
-      at = undefined;
       return "";
     }
   };
 }
 
 /** What is written on a picture, as Markdown. Throws with the reason when it is none, damaged, or takes too much work. */
-export function readPicture(file: Uint8Array): string {
-  try {
-    const at = open(new Uint8Array()),
-      put = at.put(file);
-    return (
-      at.ask((e, reader, out, room) => e.eyes_picture(reader, put, file.length, out, room)) ??
-      no("it is damaged, too large, or of a kind that is not known here")
-    );
-  } catch (reason) {
-    throw reason instanceof WebAssembly.RuntimeError ? new Error("it takes too much work") : reason;
-  }
-}
+export const readPicture = (file: Uint8Array): string => eyesOn()((at) => whole(at, at.find(file)));
