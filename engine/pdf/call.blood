@@ -1,8 +1,17 @@
-/// Coldblood's one call beside those of pdfsheaf.
+/// Coldblood's two calls beside those of pdfsheaf.
 namespace bpypdf.cabi
 
 /// The pages of the document as Markdown (package `paper`), a zero byte behind each; after `most` letters no further page is read.
 @export("bpdf_markdown")
 pub fn c_markdown(h: u64, most: u64) -> i64 {
     with(h) { mut s => try { s.doc.need_open()?; paper.of_document(s.doc, mut s.fonts, most)? } }
+}
+
+/// Of the pages that two readers told, a zero byte behind each, the better ones in the same form (package `paper`, choose.blood). Tells how long that is; when it is more than `out` holds, nothing
+/// is written.
+@export("bpdf_choose")
+pub fn c_choose(theirs: [u8], mine: [u8], mut out: [u8]) -> u32 {
+    let all = paper.chosen(theirs, mine)
+    if all.len() <= out.len() { let _ = out.copy_bytes(all.view_range(0, all.len())) }
+    all.len().to_u32()
 }
