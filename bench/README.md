@@ -131,35 +131,47 @@ node bench/doors.mjs count kept/ katana=katana/ draw=40
 
 [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) is a public benchmark of 2,008 web pages with their content marked by hand: articles, documentation, forums, products, listings. These are its 511 test pages and its own formula: the words a reader found against the words that belong to the content (F1).
 
+**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53084210580) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
+
+| Reader | Version | F1 | Precision | Words kept | Right of 511 | All 511 in | Of the twelve pages a second |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Coldblood, `--sharp`** | 0.1.0 | 0.888 | 0.846 | 0.974 | 425 | 0.84 s | 573 |
+| bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 3.2 s | 108 |
+| **Coldblood** | 0.1.0 | 0.881 | 0.833 | 0.979 | 418 | 0.64 s | 751 |
+| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 9.4 s | 39 |
+| Defuddle | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 63 s | 5.0 |
+| firecrawl-blood | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.65 s | 835 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 64 s | 5.0 |
+| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.15 s | 3,750 |
+| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 42 s | 8.0 |
+| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 74 s | 3.4 |
+| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 98 s | 5.8 |
+| Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 40 s | 8.6 |
+| MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 23 s | 18 |
+| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 8.6 s | 49 |
+| html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 9.5 s | 44 |
+| Jina Reader, a cloud |  | 0.714 | 0.606 | 0.975 | 253 | 178 s |  |
+| Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 5.9 s | 73 |
+
+The seconds are for the reading alone, out of memory. The last column is one core over the twelve pages of the speed test, the best time of each. A cloud's time holds the way there and back. The last ones in the table turn the whole page into text and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count.
+
+Measured on our own computer with the same formula: rs-trafilatura 0.2, by the author of the benchmark, 0.891 and 430 right as plain text, 0.856 and 411 as Markdown; trafilatura as it comes, without `favor_recall`, 0.862 and 396; readability-lxml 0.9 with markdownify 0.765 and 358; node-html-markdown 2.0.0 0.720 and 253.
+
+What is more than chance: with the 511 pages drawn anew two thousand times, Coldblood is ahead of trafilatura in 97 of a hundred draws and of Defuddle in 99, with `--sharp` of both in more than 99, and either way of every reader below them in all of them. [bleedability](https://github.com/v2nt/bleedability), Mozilla's Readability written anew in Blood, is ahead of Coldblood in 76 and level with `--sharp` (40 to 60): it leaves more out, and loses more words of the content. The plain text of [rs-trafilatura](https://github.com/murroughfoley/rs-trafilatura) is ahead of Coldblood in 84 and level with `--sharp` (61 to 39).
+
+To repeat it: press "Run workflow" in a fork of your own, or at home
+
 ```sh
 git clone https://github.com/Murrough-Foley/web-content-extraction-benchmark
-npm run build && node bench/wcxb.mjs web-content-extraction-benchmark
+npm run build && node bench/wcxb.mjs web-content-extraction-benchmark                     # Coldblood alone
+(cd bench/race && npm install) && pip install -r bench/race/requirements.txt
+node bench/race/readers.mjs defuddle web-content-extraction-benchmark out/                # one of the others; those in Python: readers.py
+node bench/race/count.mjs web-content-extraction-benchmark out/                           # the table
 ```
-
-| Reader | F1 | Precision | Words kept | Pages with F1 of 0.8 or more |
-|---|---:|---:|---:|---:|
-| rs-trafilatura 0.2, its plain text | 0.891 | 0.894 | 0.926 | 430 |
-| **Coldblood, `--sharp`** | 0.888 | 0.846 | 0.974 | 425 |
-| bleedability 0.1.0 | 0.886 | 0.875 | 0.931 | 422 |
-| **Coldblood** | 0.881 | 0.833 | 0.979 | 418 |
-| trafilatura 2.4.0, `favor_recall=True` | 0.867 | 0.875 | 0.897 | 401 |
-| Defuddle 0.19.13 | 0.863 | 0.868 | 0.905 | 409 |
-| trafilatura 2.4.0, as it comes | 0.862 | 0.879 | 0.884 | 396 |
-| rs-trafilatura 0.2, its Markdown | 0.856 | 0.851 | 0.900 | 411 |
-| firecrawl-blood (`fcb`) | 0.842 | 0.773 | 0.978 | 383 |
-| Readability 0.6.0 (Mozilla) with Turndown | 0.837 | 0.878 | 0.852 | 387 |
-| bloodstream 0.3.0, `minimal: true` | 0.817 | 0.752 | 0.960 | 363 |
-| Crawl4AI 0.9.7, `fit_markdown` | 0.795 | 0.725 | 0.944 | 346 |
-| readability-lxml 0.9 with markdownify | 0.765 | 0.862 | 0.755 | 358 |
-| MarkItDown 0.1.10 (Microsoft) | 0.721 | 0.610 | 0.988 | 251 |
-| html2text 2025.4.15 | 0.720 | 0.610 | 0.986 | 252 |
-| node-html-markdown 2.0.0 | 0.720 | 0.610 | 0.987 | 253 |
-
-The last three turn the whole page into Markdown and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count. What is more than chance: with the 511 pages drawn anew two thousand times, Coldblood is ahead of trafilatura in 97 of a hundred draws and of Defuddle in 99, with `--sharp` of both in more than 99, and either way of every reader below them in all of them. [bleedability](https://github.com/v2nt/bleedability), Mozilla's Readability written anew in Blood, is ahead of Coldblood in 76 and level with `--sharp` (40 to 60): it leaves more out, and loses more words of the content. The plain text of [rs-trafilatura](https://github.com/murroughfoley/rs-trafilatura) is ahead of Coldblood in 84 and level with `--sharp` (61 to 39).
 
 The count leaves program code as it stands. Until the last day of 2026 ours took the `<` in a program for a tag and dropped what followed it; without that every reader has 0.001 to 0.003 more.
 
-How the others were called, each the way its own README shows it:
+How the others are called, each the way its own README shows it ([`race/readers.mjs`](race/readers.mjs), [`race/readers.py`](race/readers.py)):
 
 ```js
 await Defuddle(parseHTML(html).document, url, { markdown: true, useAsync: false })   // with linkedom
@@ -177,8 +189,13 @@ extract_with_options(&html, &Options { output_markdown: true, include_links: tru
 trafilatura.extract(html, url=url, output_format="markdown", include_links=True, include_tables=True, include_comments=True, favor_recall=True)
 markdownify(Document(html, url=url).summary())                                        # readability-lxml
 MarkItDown(enable_plugins=False).convert_stream(io.BytesIO(html.encode()), file_extension=".html", url=url).text_content
+DocumentConverter(allowed_formats=[InputFormat.HTML]).convert(stream).document.export_to_markdown()   # Docling
+"\n\n".join(str(e) for e in partition_html(text=html))                                 # Unstructured
+Html2TextTransformer().transform_documents([Document(page_content=html)])             # LangChain
+BeautifulSoup(html, "lxml").get_text()                                                # Beautiful Soup
+pypandoc.convert_text(html, "gfm-raw_html", format="html")                            # pandoc
 DefaultMarkdownGenerator(content_filter=PruningContentFilter())                       # Crawl4AI: its own cleaning first, then fit_markdown
-h = html2text.HTML2Text(baseurl=url); h.body_width = 0; h.handle(html)
+html2text.html2text(html, baseurl=url)
 ```
 
 `fcb scrape http://127.0.0.1:8080/<page>.html --markdown`, the pages served from the same machine, its cloud switched off.

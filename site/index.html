@@ -21,7 +21,7 @@
 <div class="names tags" id="tags" aria-hidden="true"></div>
 <header class="bar">
   <a class="mark" href="#top">Coldblood</a>
-  <nav aria-label="Page"><a href="#crawl">Crawl</a><a href="#cut">Cut</a><a href="#autopsy">Autopsy</a><a href="#speed">Speed</a><a href="#race">Race</a><a href="#cold">Install</a><a href="https://github.com/0motionguy/coldblood">GitHub</a></nav>
+  <nav aria-label="Page"><a href="#crawl">Crawl</a><a href="#cut">Cut</a><a href="#autopsy">Autopsy</a><a href="#hands">Operate</a><a href="#speed">Speed</a><a href="#race">Race</a><a href="#cold">Install</a><a href="https://github.com/0motionguy/coldblood">GitHub</a></nav>
 </header>
 <main>
 <section id="top" data-shot="stream" data-pace="0.16">
@@ -68,7 +68,7 @@
       <div class="grip" id="grip" role="slider" tabindex="0" aria-label="The blade: raw page to its left, data to its right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="36"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><path d="M22 5 39 22 22 39 5 22Z"/><path d="m18 16-6 6 6 6m8-12 6 6-6 6"/></svg></div>
     </div>
     <div class="under"><p class="took" role="status"><b id="ms"></b><span id="ms-says"></span></p><div class="sizes"><span id="in-says"></span><button type="button" data-copy=""><span id="out-says"></span> <span class="said">Copy</span></button><button type="button" class="more" id="more" hidden>Click to scroll</button></div></div>
-    <input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.epub,.csv,.tsv,.odt,.ods,.odp,.rtf,.doc,.xls,.ppt,application/pdf,text/html" hidden>
+    <input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.epub,.csv,.tsv,.odt,.ods,.odp,.rtf,.doc,.xls,.ppt,.jpg,.jpeg,.png,.webp,.tif,.tiff,.bmp,application/pdf,text/html" hidden>
   </div>
 </section>
 
@@ -88,11 +88,32 @@
   </div>
 </section>
 
+<!-- hands -->
+<section id="hands" data-shot="hands" data-pace="0.12" aria-labelledby="h-hands">
+  <div class="wide">
+    <div class="start">
+      <h2 id="h-hands" data-cut=".2">Steady hands</h2>
+      <p class="clock"><b id="beat">0.0</b> <span id="beat-says">seconds, ten tasks</span></p>
+      <button type="button" class="go" id="beat-again">Race again</button>
+    </div>
+    <p class="plainly">Say what you want in plain words. It presses, types and scrolls in the Chrome you already have, and brings the answer back as data. Your agent steers it over MCP: no second model, no key.</p>
+    <div class="tabs" role="group" aria-label="Ten tasks on real websites" id="jobs"></div>
+    <button type="button" class="cmd order" data-copy=""><code><i>$</i> <span id="order"></span></code><span class="said">Copy</span></button>
+    <div class="ops" id="ops" role="table" aria-label="The same ten tasks for everybody: how many were answered right, in what time, at what cost">
+      <canvas id="pulse" aria-hidden="true"></canvas>
+    </div>
+    <div class="came"><h3 id="came-who"></h3><pre id="came"></pre></div>
+    <input type="range" class="seconds" id="beat-at" min="0" max="100" step="0.5" value="0" aria-label="The second of the race that is looked at">
+    <p class="how" id="ops-how"></p>
+  </div>
+</section>
+<!-- /hands -->
+
 <section id="speed" data-shot="swift" data-pace="0.24" aria-labelledby="h-speed">
   <div class="wide">
     <h2 id="h-speed" data-cut=".2"><b data-rate>9,900</b> pages a second</h2>
     <canvas class="cores" id="cores" aria-hidden="true"></canvas>
-    <div class="split">
+    <div class="split three">
       <div class="told">
         <p id="bench-says">Counted on a PC with 16 cores, in a browser tab: twelve real pages, turned from memory into Markdown again and again. Yours is counted as soon as this page runs.</p>
         <button type="button" class="go" id="go">All cores, five seconds</button>
@@ -104,6 +125,10 @@
           <div><dt>the English Wikipedia, 7,282,660 articles</dt><dd data-means="7282660">12 min</dd></div>
           <div><dt>Common Crawl, December 2026, 2.36 billion pages</dt><dd data-means="2360000000">2.8 days</dd></div>
         </dl>
+      </div>
+      <div class="told">
+        <h3>The same pages on one core, a second:</h3>
+        <dl class="means" id="beside"></dl>
       </div>
     </div>
   </div>
@@ -129,8 +154,21 @@
     </ol>
     <svg id="thread" aria-hidden="true"><polyline pathLength="1"/></svg></div>
     <p class="which" id="which" aria-hidden="true"></p>
-    <p class="claim">A cell is a page, point at one. Ice was read right, red was lost. Two of nine are quicker than Coldblood and lose more, none loses less.</p>
-    <p class="how">The 511 test pages of the public benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, at the speed measured on one PC on 1 January 2027. Right: what the page says was found and the rest left out, F1 of 0.8 or more by the benchmark’s own count. Each reader was called the way its README shows it. Without <code>--sharp</code> Coldblood reads 418 right, in 1.0 s. rs-trafilatura, by the author of the benchmark, reads 411 as Markdown and 430 as plain text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench">How to repeat it</a></p>
+    <div class="after">
+      <div>
+        <p class="claim">A cell is a page, point at one: ice was read right, red was lost. {{quick}}</p>
+        <p class="how">511 test pages of the benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, read in the open on {{day}}: <a href="{{run}}">the run</a>. Right is F1 of 0.8 or more. Best as plain text: rs-trafilatura, 430.</p>
+      </div>
+      <nav class="races" aria-label="More races, on GitHub">
+        <h3>More races on GitHub, each with the command that repeats it:</h3>
+        <ul>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>15 ms</b> <span>a page of a PDF, 76 of 100 right</span> <small>MinerU: 5.7 s, 85</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.2 s</b> <span>a website of 544 pages</span> <small>Scrapy: 54 s</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>products found in 60 sites</span> <small>httpx: 433</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>addresses for data in 15 sites</span> <small>LinkFinder: 312</small></a></li>
+        </ul>
+      </nav>
+    </div>
   </div>
 </section>
 
@@ -138,15 +176,8 @@
   <div class="low">
     <h2 id="h-cold">Nothing gets out</h2>
     <div class="sealed">
-      <p>What reads a stranger’s page and what speaks with your agent is written in <a href="https://blood-lang.org">Blood</a> and sealed as WebAssembly: no way to a file, the network or the clock. Your browser has just asked all eight engines what they want from your computer. The empty list is the whole answer.</p>
-      <pre class="source" id="asks"><span>page.wasm    1.31 MB  asks for: []</span>
-<span>paper.wasm   4.37 MB  asks for: []</span>
-<span>pdf.wasm     1.71 MB  asks for: []</span>
-<span>office.wasm  2.07 MB  asks for: []</span>
-<span>mcp.wasm      600 KB  asks for: []</span>
-<span>site.wasm     402 KB  asks for: []</span>
-<span>judge.wasm    104 KB  asks for: []</span>
-<span>places.wasm    18 KB  asks for: []</span></pre>
+      <p>What reads a stranger’s page and what speaks with your agent is written in <a href="https://blood-lang.org">Blood</a> and sealed as WebAssembly: no way to a file, the network or the clock. Your browser has just asked all {{engines}} engines what they want from your computer. The empty list is the whole answer.</p>
+      <pre class="source" id="asks">{{seals}}</pre>
     </div>
     <div class="wired">
       <div><h3 id="wire-says">Into every agent on your computer, in one go</h3><button type="button" class="cmd" id="wire" data-copy="npx coldblood connect"><code>npx coldblood connect</code><span class="said">Copy</span></button></div>

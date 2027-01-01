@@ -7,12 +7,15 @@ import { brotliDecompressSync } from "node:zlib";
 const root = new URL("../", import.meta.url),
   out = new URL("site/out/", root),
   at = (p) => new URL(p, root);
+/** In the order in which the page asks them what they want. */
+const ENGINES = ["page", "paper", "pdf", "eyes", "office", "mcp", "site", "judge", "places"];
 const FILES = [
   "index.html",
   "cold.css",
   "cold.js",
   "reader.js",
   "stream.js",
+  "hands.js",
   "veins.js",
   "plates.js",
   "three/",
@@ -57,6 +60,70 @@ const files = () => {
     html.replace(/<svg data-icon="(\w+)"><\/svg>/g, (_, name) =>
       icons[name] ? `<svg data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true">${path(icons[name])}</svg>` : (none.push(name), ""),
     );
+  // the race of the browsers comes out of what was measured (sample/hands.json); without that there is no such screen and no way to it
+  const measured = at("site/sample/hands.json"),
+    words = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const operated = (html) => {
+    if (!existsSync(measured))
+      return html.replace(/<!-- hands -->[^]*?<!-- \/hands -->\n*/, "").replace('<a href="#hands">Operate</a>', "");
+    const { tasks, hands, heads, how } = JSON.parse(readFileSync(measured, "utf8")),
+      cell = (role, inner, more = "") => `<span role="${role}"${more}>${inner}</span>`,
+      tabs = tasks.map(
+        (t, i) =>
+          `<button type="button" value="${t.id}" aria-pressed="${!i}">${t.icon ? `<svg data-icon="${t.icon}"></svg>` : ""}${words(t.tab)}</button>`,
+      ),
+      top = `<div class="op" role="row">${cell("columnheader", "", ' aria-label="Browser"')}${cell("columnheader", "", ' aria-label="What it did, second by second"')}${heads.map((x) => cell("columnheader", words(x))).join("")}</div>`,
+      rows = hands.map(
+        (x, i) =>
+          `<div class="op${i ? "" : " us"}" role="row">${cell("rowheader", `<strong>${words(x.name)}</strong><small>${words(x.where)}</small>`)}${cell("cell", '<ol class="unseen"></ol>', ' class="beats" data-hand')}${x.told.map((v) => cell("cell", words(v))).join("")}</div>`,
+      );
+    return html
+      .replace('id="jobs"></div>', () => `id="jobs">${tabs.join("")}</div>`)
+      .replace(
+        '<canvas id="pulse" aria-hidden="true"></canvas>\n',
+        () => `<canvas id="pulse" aria-hidden="true"></canvas>\n      ${[top, ...rows].join("\n      ")}\n`,
+      )
+      .replace('id="order"></span>', () => `id="order">coldblood do ${words(tasks[0].site)} "${words(tasks[0].task)}"</span>`)
+      .replace(
+        'id="came-who"></h3><pre id="came"></pre>',
+        () => `id="came-who">${words(hands[0].name)}</h3><pre id="came">${words(hands[0].runs[tasks[0].id].answer ?? "")}</pre>`,
+      )
+      .replace('id="ops-how"></p>', () => `id="ops-how">${how}</p>`);
+  };
+  // the lanes of the race, and what is said about them, come out of the race itself (sample/race.json, written by bench/race/lanes.mjs)
+  const { lanes, at: day, run } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
+    NUMBER = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"],
+    big = (s) => s[0].toUpperCase() + s.slice(1);
+  const raced = (html) => {
+    if (!lanes) return html;
+    const [ours, ...others] = lanes,
+      most = Math.max(...lanes.map((l) => l.right)),
+      row = (l, i) =>
+        `<li${i ? "" : ' class="us"'}><strong>${words(l.name)}${l.call ? ` <code>${words(l.call)}</code>` : ""}</strong> <span>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${words(l.who)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+      quick = others.filter((l) => l.seconds < ours.seconds).length,
+      better = others.filter((l) => l.right > ours.right).length;
+    return html
+      .replace(
+        /(<ol class="field"[^>]*aria-label=")\w+( readers[^>]*>)[^]*?(<\/ol>)/,
+        (_, a, b, c) => `${a}${big(NUMBER[lanes.length])}${b}\n      ${lanes.map(row).join("\n      ")}\n    ${c}`,
+      )
+      .replaceAll("{{lanes}}", NUMBER[lanes.length])
+      .replaceAll(
+        "{{quick}}",
+        `${big(NUMBER[quick])} ${quick === 1 ? "is" : "are"} quicker${quick ? `, and ${quick === 1 ? "loses" : "lose"} more` : ""}.${better ? ` ${big(NUMBER[better])} ${better === 1 ? "loses" : "lose"} less.` : ""}`,
+      )
+      .replace('id="beside"></dl>', () => {
+        // (on the same machine as the race: names one knows, the quickest first)
+        const beside = lanes
+            .filter((l) => l.second && ["Docling", "MarkItDown", "Html2Text", "Beautiful Soup", "Readability"].includes(l.name))
+            .sort((a, b) => b.second - a.second),
+          line = (name, second) => `<div><dt>${words(name)}</dt><dd>${second < 9.95 ? second.toFixed(1) : Math.round(second)}</dd></div>`;
+        return `id="beside">${[line("Coldblood", ours.plain[2]), ...beside.map((l) => line(l.who === "Python" ? l.name : `${l.name}, ${l.who}`, l.second))].join("")}</dl>`;
+      })
+      .replaceAll("{{day}}", day)
+      .replaceAll("{{run}}", run)
+      .replaceAll("{{plain}}", `${lanes[0].plain[0]} right, in ${lanes[0].plain[1].toFixed(1)} s`);
+  };
   // the numbers of the crawl come out of the crawl itself
   const crawl = JSON.parse(readFileSync(at("site/sample/crawl.json"), "utf8")),
     told = {
@@ -66,11 +133,13 @@ const files = () => {
     };
   writeFileSync(
     new URL("index.html", out),
-    drawn(readFileSync(at("site/index.html"), "utf8"))
+    drawn(raced(operated(readFileSync(at("site/index.html"), "utf8"))))
       .replace("<!-- card -->\n", card && `${card}\n`)
       .replace(/(data-crawl="(\w+)">)[^<]*/g, (_, tag, what) => tag + told[what])
+      .replace("{{engines}}", NUMBER[ENGINES.length])
+      .replace("{{seals}}", ENGINES.map((name) => `<span>${name}.wasm</span>`).join("\n"))
       // (what every engine asks for, for whoever reads the page without a script: out of the files themselves, in the words of cold.js)
-      .replace(/<span>(\w+)\.wasm [^<]*<\/span>/g, (_, name) => {
+      .replace(/<span>(\w+)\.wasm<\/span>/g, (_, name) => {
         const file = brotliDecompressSync(readFileSync(at(`wasm/${name}.wasm.br`))),
           n = file.length;
         return `<span>${`${name}.wasm`.padEnd(12)}${(n > 1e6 ? `${(n / 1e6).toFixed(2)} MB` : `${Math.round(n / 1000)} KB`).padStart(8)}  asks for: ${JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(file)).map((i) => `${i.module}.${i.name}`))}</span>`;
@@ -94,8 +163,7 @@ for (const f of lib) {
   for (const [, next] of js.matchAll(/from "\.\/([\w-]+)\.js"/g)) lib.add(next);
   writeFileSync(new URL(`lib/${f}.js`, out), js);
 }
-for (const f of ["page", "paper", "pdf", "office", "mcp", "site", "judge", "places"])
-  writeFileSync(new URL(`${f}.wasm`, out), brotliDecompressSync(readFileSync(at(`wasm/${f}.wasm.br`))));
+for (const f of ENGINES) writeFileSync(new URL(`${f}.wasm`, out), brotliDecompressSync(readFileSync(at(`wasm/${f}.wasm.br`))));
 
 const port = Number(process.argv[2]);
 if (port) {

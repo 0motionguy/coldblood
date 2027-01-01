@@ -43,7 +43,8 @@ test("the judge measures repaired text before XHTML expansion without repeating 
 });
 
 test("a picture inside a link leaves just the words around it in the count", () => {
-  const html = '<main><p>Consult <a href="/guide">the <img src="cover.png" alt="cover"> guide</a> for details of the latest standards.</p></main>';
+  const html =
+    '<main><p>Consult <a href="/guide">the <img src="cover.png" alt="cover"> guide</a> for details of the latest standards.</p></main>';
   const { page, letters } = pageTold<Page>(html, "https://example.org/", { counted: true });
   assert.match(page.markdown, /!\[cover\]/);
   assert.equal(letters, plain(page.markdown).length);

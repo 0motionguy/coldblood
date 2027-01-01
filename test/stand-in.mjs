@@ -43,7 +43,8 @@ if (process.argv[2] !== "as-browser") {
       const wanted = ++starts,
         end = performance.now() + ms,
         timer = wait(() => {
-          if (performance.now() < end && (!existsSync(log) || readFileSync(log, "utf8").split("started\n").length <= wanted)) timer.refresh();
+          if (performance.now() < end && (!existsSync(log) || readFileSync(log, "utf8").split("started\n").length <= wanted))
+            timer.refresh();
           else f(...a);
         }, 50);
       return timer;
@@ -68,7 +69,8 @@ if (process.argv[2] !== "as-browser") {
     for (const one of all) {
       const { id, method, params, sessionId } = JSON.parse(one),
         back = (result = {}) => say({ id, result, ...(sessionId && { sessionId }) });
-      if (how === "cold" && method === "Runtime.evaluate" && params.expression.includes("innerText.length")) appendFileSync(log, "checked\n");
+      if (how === "cold" && method === "Runtime.evaluate" && params.expression.includes("innerText.length"))
+        appendFileSync(log, "checked\n");
       if (method === "Target.createBrowserContext") {
         if (process.env.STAND_IN_LOG) appendFileSync(process.env.STAND_IN_LOG, `box ${JSON.stringify(params)}\n`);
         back({ browserContextId: "c" });

@@ -1,0 +1,79 @@
+name: race of the PDF readers
+# 256 pages of olmOCR-bench (Allen Institute for AI) that nobody of this project had looked at, the questions of the benchmark about them, and its own counter.
+# Each reader on a machine of its own, all of the same kind and without a graphics card. Press "Run workflow", or push to the branch `race-pdf`.
+on:
+  workflow_dispatch:
+  push: { branches: [race-pdf] }
+permissions: { contents: read }
+concurrency: { group: race-pdf, cancel-in-progress: true }
+
+jobs:
+  read:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { reader: coldblood }
+          - { reader: docling, pip: "docling==2.159.2", torch: true } # IBM
+          - { reader: marker, pip: "marker-pdf==2.2.1", torch: true } # Datalab
+          - { reader: mineru, pip: "mineru==4.5.8", torch: true } # OpenDataLab
+          - { reader: markitdown, pip: "markitdown[pdf]==0.1.10" } # Microsoft
+          - { reader: pymupdf4llm, pip: "pymupdf4llm==2.3" }
+          - { reader: pypdfium2, pip: "pypdfium2==5.16.1" }
+          - { reader: pypdf, pip: "pypdf==7.4.2" }
+          - { reader: pdfminer, pip: "pdfminer.six==20260107" }
+          - { reader: pdfplumber, pip: "pdfplumber==0.11.11" }
+          - { reader: bloodparse, program: "doug-andrade/bloodparse/releases/download/v0.2.0/bloodparse-linux-x64.tar.gz", sum: ecc9c39824516d5cd69a78e914a09b52c83b5be78dae73290352453b92c34ff4 }
+          - { reader: pdfblood, program: "ohernandezdev/pdfblood/releases/download/v0.7.1/pdfblood-linux-x64.tar.gz", sum: f6f937ff531811c7e3f6a184b000cbdcd5b8b3730d9f89934b1a3fe9d526e8eb }
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: python3 -m venv py && py/bin/pip install -q huggingface_hub && py/bin/python bench/race/pdf_set.py olm
+      - if: ${{ matrix.reader == 'coldblood' }}
+        run: npm ci --ignore-scripts && npm run build && node bench/pdf.mjs olm/bench_data
+      - if: ${{ matrix.torch }}
+        run: py/bin/pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - if: ${{ matrix.pip }}
+        run: |
+          py/bin/pip install -q "${{ matrix.pip }}"
+          PATH="$PWD/py/bin:$PATH" PYTHONWARNINGS=ignore py/bin/python bench/race/pdfs.py ${{ matrix.reader }} olm/bench_data
+      - if: ${{ matrix.program }}
+        run: |
+          curl -fsSL -o program.tgz "https://github.com/${{ matrix.program }}" && echo "${{ matrix.sum }}  program.tgz" | sha256sum -c -
+          mkdir program && tar -xzf program.tgz -C program && P=$(find program -name ${{ matrix.reader }} -type f | head -1) && chmod +x $P && ln -s $P ${{ matrix.reader }}
+          py/bin/python bench/race/pdfs.py ${{ matrix.reader }} olm/bench_data
+      - run: |
+          mkdir answers && mv olm/bench_data/${{ matrix.reader }} answers/ && (mv olm/bench_data/times-*.json answers/ || true)
+          tar -czf ${{ matrix.reader }}.tgz -C answers .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "answers-${{ matrix.reader }}", path: "${{ matrix.reader }}.tgz", retention-days: 3 }
+
+  count:
+    needs: read
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" } # (the counter does not start with 3.14)
+      - run: |
+          python -m venv py && py/bin/pip install -q huggingface_hub numpy "olmocr[bench] @ git+https://github.com/allenai/olmocr@f7cfe4c"
+          py/bin/python bench/race/pdf_set.py olm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "answers-*", path: got, merge-multiple: true }
+      - name: The benchmark's own counter, once for every reader
+        run: |
+          mkdir out; for f in got/*.tgz; do
+            r=$(basename $f .tgz); tar -xzf $f -C olm/bench_data
+            (py/bin/python -W ignore -m olmocr.bench.benchmark --dir olm/bench_data --candidate $r --skip_baseline --bootstrap_samples 200 > out/count-$r.txt 2>&1 || tail -5 out/count-$r.txt) &
+            [ $(jobs -r | wc -l) -lt 4 ] || wait -n
+          done; wait
+      - run: node bench/race/pdf-count.mjs olm/bench_data out | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: race-pdf, path: out/race-pdf.json, retention-days: 90 }
