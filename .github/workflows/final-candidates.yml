@@ -1,0 +1,146 @@
+name: measured final candidates
+on:
+  push: { branches: [try-samples-all-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Same data and host
+        run: |
+          git worktree add --detach before 17e14573952792bd154a5adbc865a96308e01d79
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Measure all fields and count both readers
+        run: |
+          git show 50cf9641c8d57bc2ad60a5a62b95b6d004a2f591:bench/page-pairs.mjs | sed '/^for(const o of /,$d' > bench/compare.mjs
+          sed '/^let log =/,$d' bench/race-crawl/site.mjs > bench/race-crawl/sentences.mjs
+          echo 'export {sentences};' >> bench/race-crawl/sentences.mjs
+          cat >> bench/compare.mjs <<'EOF'
+          import {score,pagesOf} from "./wcxb-count.mjs";
+          import {letters} from "./race-crawl/letters.mjs";
+          import {sentences} from "./race-crawl/sentences.mjs";
+          import {traitsOf,factsOf} from "../dist/judge.js";
+          const keyed=new Map(sentences), table={};
+          const group=(r)=>table[r]??={old:0,now:0,qualify:0,added:0,lost:0,adds:0,cuts:0};
+          function check(items,label,opt) {
+            let diff=0,words=0,meta=0,total1=0,total2=0,right1=0,right2=0;
+            for(const {html,url,content} of items){
+              const a=old(html,url,opt).page,b=now(html,url,opt).page;
+              const {markdown:m1,...left}=a,{markdown:m2,...right}=b;
+              if(!isDeepStrictEqual(left,right))meta++;
+              const p=group(label+JSON.stringify(opt));
+              if(label==="docs"){
+                const test=keyed.get(new URL(url).pathname);
+                if(test){
+                  const left=+letters(m1).includes(test),right=+letters(m2).includes(test);
+                  p.qualify++; p.old+=left;p.now+=right;p.added+=+(right>left);p.lost+=+(right<left);
+                }
+              }
+              if(m1!==m2 && label!=="holdout" && opt.sharp){
+                const x=letters(m1),y=letters(m2);
+                if(x!==y){
+                  const plain=now(html,url,{}).page.markdown;
+                  const indented=/^ {1,3}(?:`{3,}|~{3,})[ \t]*$/m.test(plain);
+                  const long=/^(?:`{4,}|~{4,})/m.test(plain);
+                  let plus=0,minus=0;
+                  const left=new Set(m1.split("\n").map(letters)),right=new Set(m2.split("\n").map(letters));
+                  for (const k of left)if(!right.has(k))minus+=k.length;
+                  for (const k of right)if(!left.has(k))plus+=k.length;
+                  console.log("DELTA",label,label==="docs"?new URL(url).pathname:"dev",x.length,y.length,plus,minus,indented,long);
+                  if(label==="docs"){
+                    const lost=m1.split("\n").filter(l=>letters(l).length>0&&!right.has(letters(l)));
+                    const added=m2.split("\n").filter(l=>letters(l).length>0&&!left.has(letters(l)));
+                    console.log("LINES",new URL(url).pathname,lost.length,added.length,JSON.stringify(lost.map(l=>l.trim().slice(0,34)).slice(0,3)),JSON.stringify(added.map(l=>l.trim().slice(0,34)).slice(0,3)));
+                  }
+                  p.adds+=plus;p.cuts+=minus;
+                }
+              }
+              if(m1!==m2){
+                diff++;
+                if(m1.replace(/\s+/g," ")!==m2.replace(/\s+/g," "))words++;
+              }
+              if(content!==undefined){
+                const one=score(m1,content)[0],two=score(m2,content)[0];
+                total1+=one;total2+=two;right1+=+(one>=.8);right2+=+(two>=.8);
+              }
+            }
+            console.log("SCORES",label,JSON.stringify(opt),items.length,diff,words,meta,right1,right2,(total1/items.length).toFixed(7),(total2/items.length).toFixed(7));
+            if(meta||right2<right1)process.exitCode=1;
+          }
+          const hold=pagesOf("wcxb").map(p=>({...p,html:Buffer.from(p.html())}));
+          if(hold.length!==511)throw Error("wrong count");
+          for(const o of [{},{sharp:true}]){
+           check(dev,"dev",o);check(hold,"holdout",o);check(docs,"docs",o);
+          }
+          console.log("QUALITY",JSON.stringify(table));
+          bench(docs,"docs",{sharp:true},1,7);
+          bench(dev.filter((_,i)=>i%5===0),"dev",{sharp:true},1,7);
+          EOF
+          node --expose-gc --no-liftoff bench/compare.mjs "$(realpath docs/*)"
+      - run: node --test test/judge.test.ts test/limits.test.ts test/coldblood.test.ts test/reader-rest.test.ts
+      - name: Compare code samples through the public interfaces
+        run: |
+          node --input-type=module <<'EOF'
+          import {createServer} from "node:http";
+          import {once} from "node:events";
+          import {execFile} from "node:child_process";
+          import {promisify} from "node:util";
+          import assert from "node:assert/strict";
+          import {read,readPage,crawl,closeConnections} from "./dist/index.js";
+          import {answer} from "./dist/mcp.js";
+          import {end} from "./dist/work.js";
+          const samples=[
+            ["python",'def docs():\n    return "[guide](https://example.org/reference/letters)"'],
+            ["python",'def template():\n    return """First line of a letter  \n\n\nFinal line of a letter"""'],
+            ["markdown",'How to write an example using a fence inside another example.\n```js\nlet x = 1;\n\nlet y = 2;\n```\n\nKeep this line too.'],
+            ["markdown","A sample that includes a different type of delimiter.\n~~~\n\nSecond paragraph of the same example.\n~~~"],
+            ["json",'{"town":"Reykjavík","seats":14,"words":["slow","fast","一","🍊"]}']
+          ];
+          const page=([lang,body])=>'<main><pre><code class="language-'+lang+'">'+body+'</code></pre></main>';
+          const site=createServer((q,r)=>{
+            if(q.url==="/robots.txt")return r.writeHead(200,{"content-type":"text/plain"}).end("User-agent: *\nAllow: /");
+            const row=samples[Number(q.url.slice(1))];
+            if(!row)return r.writeHead(404).end();
+            r.writeHead(200,{"content-type":"text/html; charset=utf-8"}).end(page(row));
+          });
+          site.listen(0,"127.0.0.1");await once(site,"listening");
+          let id=0;
+          const rpc=async(name,args)=>{
+            const {result,error}=await answer({id:++id,jsonrpc:"2.0",method:"tools/call",params:{name,arguments:args}},{here:{private:true,browser:false}});
+            assert.equal(error,undefined);
+            const text=result.content[0].text;
+            assert.ok(!result.isError,text);
+            return text;
+          };
+          try{
+          for(const sharp of [false,true]){
+            const opts={sharp,browser:"never",private:true};
+            for(const [i,row] of samples.entries()){
+              const url="http://127.0.0.1:"+site.address().port+"/"+i;
+              const body=readPage(page(row),url,opts).markdown;
+              assert.ok(body.includes(row[1]),body);
+              const single=await read(url,opts), walk=await crawl(url,{...opts,max:1,depth:0});
+              assert.equal(single.markdown,body);
+              assert.equal(walk.pages[0].markdown,body);
+              const cli=async(args)=>JSON.parse((await promisify(execFile)(process.execPath,["dist/cli.js",...args,"--private","--no-browser","--json",...(sharp?["--sharp"]:[])])).stdout);
+              assert.equal((await cli([url])).markdown,body);
+              assert.equal((await cli(["crawl",url,"--max","1","--depth","0"])).pages[0].markdown,body);
+              const a=await rpc("read_page",{url,sharp}),b=await rpc("crawl_site",{url,sharp,max_pages:1,depth:0});
+              assert.ok(a.endsWith(body),a);assert.ok(b.includes(body),b);
+              console.log("PARITY",sharp,i,...[body,a,b].map(s=>Buffer.byteLength(s)));
+            }
+          }
+          }finally{await end();closeConnections();site.closeAllConnections();site.close()}
+          EOF
