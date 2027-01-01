@@ -1,0 +1,22 @@
+name: Compare a reader choice on development pages
+on:
+  push:
+    branches: [try-choose-reader-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Development pages
+        run: |
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD -- dev
+      - run: node engine/judge/teach/choose.mjs wcxb choice.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: choice, path: choice.json, retention-days: 7 }
