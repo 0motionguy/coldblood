@@ -1694,7 +1694,7 @@ async function reads(ms) {
   if (!spoken) pack = Math.max(1, Math.round(((n / took) * 1000) / rows / 15));
   spoken = true;
   $("#bench-says").textContent =
-    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. ${per > 1 ? `${WORDS[per][0].toUpperCase()}${WORDS[per].slice(1)} lanes are a thread` : "A lane is a thread"}, a streak ${pack > 1 ? `${WORDS[pack] ?? pack} pages` : "one page"}.`;
+    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. ${per > 1 ? `Each thread has ${WORDS[per]} lanes` : "Each lane is a thread"}, a streak is ${pack > 1 ? `${WORDS[pack] ?? pack} pages` : "one page"}.`;
 }
 $("#go").addEventListener("click", async (e) => {
   const b = e.currentTarget;

@@ -234,7 +234,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .claim, .how { text-wrap: pretty; }
 .after { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-5); }
 /* the other races: our number, what it is, and the one most people know beside it */
-.races { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr); align-items: start; gap: var(--space-3); padding-top: 0.625rem; box-shadow: inset 0 1px var(--color-line); }
+.races { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr); align-items: start; gap: var(--space-3); padding-top: 0.625rem; box-shadow: inset 0 1px var(--color-line); }
 .races h3 { display: flex; gap: 0.75rem; color: var(--color-ice); line-height: 1.4; }
 .races h3 svg { width: 1.5rem; height: 1.5rem; flex: none; }
 .races ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
@@ -390,6 +390,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .head { grid-template-columns: minmax(0, 1fr); }
   .finds:not(.ribs) button { font-size: 1.375rem; }
   .field i { aspect-ratio: 64 / 8; }
+  .rivals dt small { display: none; } /* (the name one knows is enough where there is no room for both) */
   .field li { column-gap: var(--space-1); }
   .field strong { font-size: 0.9375rem; }
   .which { height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
