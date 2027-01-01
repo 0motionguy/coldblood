@@ -8,7 +8,7 @@ jobs:
   data:
     strategy:
       fail-fast: false
-      matrix: { part: [0, 1, 2, 3] }
+      matrix: { part: [0] }
     name: "${{ matrix.part }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -25,26 +25,8 @@ jobs:
             f.writeFileSync("b/get.txt", l.map((p) => `url = "${process.argv[1]}/pdfs/${p.split("/").map(encodeURIComponent).join("/")}"\noutput = "b/data/pdfs/${p}"\n`).join("")); console.log(l.length, "PDFs");
           ' "$H"
           curl -fsSL --create-dirs --parallel --parallel-max 16 --retry 3 --config b/get.txt && find b/data/pdfs -name '*.pdf' | wc -l
-      - name: The sizes of the sheets
+      - name: The fonts
         run: |
-          python3 -m venv b/py && b/py/bin/pip install -q pypdf
-          b/py/bin/python - <<'E'
-          import json, logging, os
-          from pypdf import PdfReader
-          logging.disable(50)
-          out = {}
-          for d, _, fs in os.walk("b/data/pdfs"):
-              for f in fs:
-                  p = os.path.join(d, f)
-                  try:
-                      g = PdfReader(p).pages[0]; b = g.cropbox
-                      out[os.path.relpath(p, "b/data/pdfs")] = [float(b.left), float(b.bottom), float(b.width), float(b.height), g.rotation]
-                  except Exception as e: out[os.path.relpath(p, "b/data/pdfs")] = str(e)[:80]
-          json.dump(out, open("b/sizes.json", "w"))
-          E
-      - name: The pages
-        run: |
-          npm ci --ignore-scripts && npm run build && mkdir -p out && cp b/sizes.json out/
-          for i in 0 1 2 3; do node bench/look-data.mjs b/data bench/pdf-seen.txt $((${{ matrix.part }} * 4 + i)) 16 out/data-$((${{ matrix.part }} * 4 + i)).jsonl & done; wait; wc -l out/*.jsonl
+          python3 -m venv b/py && b/py/bin/pip install -q pypdf cryptography && mkdir -p out && b/py/bin/python bench/fonts.py b/data > out/fonts.txt; wc -l out/fonts.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "data-${{ matrix.part }}", path: out, retention-days: 5 }
