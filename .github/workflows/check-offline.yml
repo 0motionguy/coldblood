@@ -1,0 +1,31 @@
+name: offline saved documents
+on:
+  push: { branches: [try-saved-docs-078a] }
+permissions: { contents: read, actions: read }
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Load the checked image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53115211602 -n offline-reader-linux-amd64
+          echo "c06f5147364f4887cd954934c83608db9b7aedcb94a028fbdd4105c583ed4bb1  reader-linux-amd64.tar.gz" | sha256sum -c -
+          docker load -i reader-linux-amd64.tar.gz
+      - name: Build the library and check the documentation
+        run: |
+          npm ci --ignore-scripts && npm run build
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Compare saved files with one CPU, 512 MiB and no network
+        run: |
+          export SEAT=1
+          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-1
+          trap 'docker stop -t 20 coldblood-reader-078a && docker rm coldblood-reader-078a' EXIT
+          node bench/check-offline.mjs
