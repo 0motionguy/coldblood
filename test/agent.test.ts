@@ -465,6 +465,15 @@ test("where there is no browser and no second question, the tools say so", async
   const tools = async (here: Around["here"]) => (await ask("tools/list", undefined, { here })).result.tools,
     [home, away] = [await tools({}), await tools({ browser: false, pages: 50, goesOn: false })];
   assert.ok(home[0].description.includes("browser on this computer") && !away[0].description.includes("browser"));
+  for (const tool of away) {
+    const fields = tool.inputSchema.properties;
+    for (const field of [fields.max_chars, fields.max_chars_per_page]) {
+      if (field) assert.match(field.description, /characters/i);
+    }
+  }
+  assert.match(away[2].description, /hosting/i);
+  assert.match(away[3].description, /API/);
+  assert.match(away[4].description, /e-mail/i);
   assert.deepEqual([home[1].inputSchema.properties.max_pages.maximum, away[1].inputSchema.properties.max_pages.maximum], [200, 50]);
   assert.deepEqual(
     ["live" in home[3].inputSchema.properties, "live" in away[3].inputSchema.properties, away[3].description.includes("browser")],

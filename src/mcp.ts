@@ -53,7 +53,7 @@ const shape = (properties: Record<string, object>) => ({
   found = many(shape({ value: text, page: text }));
 /** An agent with many tools sees only their names and these words until it looks one up. */
 const FOR =
-  "Read the public web locally without a key. Give a URL. Web search is unavailable. read_page reads a web page, PDF, Office file or picture. crawl_site reads a website. inspect_site reports what it is built with. drill_site summarizes its programs. find_contacts cites public contact details.";
+  "Read the public web locally without a key. Give a URL. Web search is unavailable. read_page reads a web page, PDF, Office file or picture. crawl_site reads a website. inspect_site reports what it is built with. drill_site describes your site's API requests and libraries. find_contacts cites public contact details.";
 const USES =
   " For interactive pages, call open_page then use_page.";
 
@@ -71,8 +71,8 @@ const toolsOf = (here: Here): Tool[] => [
     description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
     fields: {
       url: str("Page or document URL"),
-      from: { type: "integer", description: "Text offset", default: 0, minimum: 0 },
-      max_chars: num("Text limit", 40_000, 400_000),
+      from: { type: "integer", description: "Starting character offset", default: 0, minimum: 0 },
+      max_chars: num("Maximum characters", 40_000, 400_000),
       ...reading,
     },
   },
@@ -86,7 +86,7 @@ const toolsOf = (here: Here): Tool[] => [
       depth: { type: "integer", description: "Link depth, 0 for the start page", minimum: 0, default: 3 },
       include: list("Keep paths containing any of these"),
       exclude: list("Skip paths containing any of these"),
-      max_chars_per_page: num("Text limit per page", 8_000, 100_000),
+      max_chars_per_page: num("Maximum characters per page", 8_000, 100_000),
       ...reading,
       ...(here.goesOn && { next: str("Continuation from the last answer") }),
     },
@@ -94,7 +94,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "inspect_site",
     title: "What a website is built with",
-    description: "Summarize the website’s technology and hosting with evidence for each finding.",
+    description: "Report evidence for your site's framework, hosting, CDN, analytics, payments, mail and DNS.",
     fields: { url: str("The website, for example stripe.com") },
     output: shape({
       url: text,
@@ -107,7 +107,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "drill_site",
     title: "How a website gets its data",
-    description: `Summarize page resources, libraries, routes and loading behavior with source references.${here.browser ? " Set live to include the browser visit." : ""}`,
+    description: `Summarize API addresses referenced by your site's scripts, GraphQL, WebSockets, event streams, library versions and routes. Cite sources without trying the listed addresses.${here.browser ? " Set live to include the browser visit." : ""}`,
     fields: {
       url: str("The website or one of its pages"),
       ...(here.browser && { live: { type: "boolean", description: "Also open the page in the browser and listen", default: false } }),
@@ -116,7 +116,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "find_contacts",
     title: "Who stands behind a website",
-    description: "Find published contact details, people and social profiles with source pages.",
+    description: "Find published e-mail, phone, postal addresses, people and social profiles with source pages.",
     fields: { url: str("The website") },
     output: shape({
       url: text,
