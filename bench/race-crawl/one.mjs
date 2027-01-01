@@ -59,7 +59,7 @@ const files = [];
     else files.push(x);
   }
 })(OUT);
-let right;
+let right, missed;
 if (judge) {
   const open = new Map(await book("/sentences"));
   const look = (text) => {
@@ -75,6 +75,7 @@ if (judge) {
       }
     } else if (!/\.(?:png|css|js|txt|svg)$/.test(f) || name === "katana") look(readFileSync(f, "utf8"));
   right = [of - open.size, of];
+  missed = [...open].map(([page, sentence]) => [page, sentence.slice(0, 120)]);
 }
 console.log(
   JSON.stringify({
@@ -89,6 +90,7 @@ console.log(
     files: files.length,
     bytes: files.reduce((n, f) => n + statSync(f).size, 0),
     right,
+    missed,
     said: said.slice(-400),
     log,
   }),
