@@ -1,0 +1,39 @@
+name: Check first-party formats for public posts
+on:
+  push: { branches: [try-public-posts-078a] }
+permissions: { contents: read }
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Check a public example per platform without credentials
+        run: |
+          node --input-type=module <<'EOF'
+          import "./src/engines.ts";
+          import {get,closeConnections} from './src/net.ts';
+          import {seen} from './src/seen.ts';
+          const pages=[
+            ["X","https://x.com/jack/status/20","https://publish.x.com/oembed","setting up my twttr"],
+            ["Reddit","https://www.reddit.com/r/reddit/comments/145bram/addressing_the_community_about_changes_to_our_api/","https://www.reddit.com/oembed","Addressing the community about changes"]
+          ];
+          try{
+            for(const [name,url,where,needle] of pages){
+              const method=new URL(where);method.searchParams.set("url",url);
+              if(name==="X"){method.searchParams.set("omit_script","true");method.searchParams.set("dnt","true");}
+              for(const [type,address] of [["embed",method],["page",url]]){
+                try{
+                  const r=await get(address,{timeoutMs:9000,maxBytes:type==="embed"?256000:3000000});
+                  if(r.status!==200){console.log("STATUS",name,type,r.status);break}
+                  const data=type==="embed"?JSON.parse(new TextDecoder().decode(r.body)):undefined;
+                  const x=seen(data?.html||r.body,url,r.status,{});
+                  console.log("POST",name,type,r.status,r.type,r.body.length,x.letters,x.wall,x.empty,x.page.markdown.includes(needle),x.page.links.length,Object.keys(data||{}).join(","));
+                  if(data)console.log("FORM",name,data.provider_name,data.type,data.url||"absent",data.html.replace(/>[^<]+</g,">...<").replace(/href="[^"]+"/g,'href="..."').slice(0,320));
+                }catch(e){console.log("UNAVAILABLE",name,type,e.code||e.name);break}
+              }
+            }
+          }finally{closeConnections()}
+          EOF
