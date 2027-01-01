@@ -212,16 +212,22 @@ async function once(u: URL, o: GetOptions, signal: AbortSignal): Promise<{ res: 
       if (res) return { res };
     } // (else, or when the line broke, the old way: a line for each question, six at the most)
   }
-  return new Promise(
-    (done, no) =>
-      void (secure ? https : http)
-        .get(
-          u,
-          { lookup: lookupFor(o), signal, headers, agent: o.many ? (secure ? keep.few : keep.fewHttp) : secure ? keep.https : keep.http },
-          (res) => done({ res }),
-        )
-        .on("error", no),
-  );
+  const agent = o.many ? (secure ? keep.few : keep.fewHttp) : secure ? keep.https : keep.http;
+  return new Promise((done, no) => {
+    const send = (fresh: boolean) => {
+      let answered = false;
+      const req = (secure ? https : http).get(u, { lookup: lookupFor(o), signal, headers, agent: fresh ? false : agent }, (res) => {
+        answered = true;
+        done({ res });
+      });
+      req.on("error", (e: NodeJS.ErrnoException) => {
+        // The server may have closed an idle line just as we took it. One fresh GET within the original deadline.
+        if (!fresh && !answered && !signal.aborted && req.reusedSocket && e.code === "ECONNRESET") send(true);
+        else no(e);
+      });
+    };
+    send(false);
+  });
 }
 
 /** GETs a public address, following redirects. A bad status is no error: the caller decides. */
