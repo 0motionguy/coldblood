@@ -62,6 +62,24 @@ try {
   assert.equal(ask([op(pages[0].id, "get")])[0].error, "unknown id");
   console.log("RESTART", removed.length, "recovered, acknowledged and removed");
 
+  // Seed the two durable states an interrupted parse can leave before its result commits.
+  run([...compose, "stop", "-t", "20"]);
+  run([...compose, "run", "--rm", "--no-deps", "-T", "reader", "node", "--input-type=module", "-e", `
+    import { DatabaseSync } from "node:sqlite";
+    import { createHash } from "node:crypto";
+    const db = new DatabaseSync("/jobs/reader.db");
+    const { id, ...page } = JSON.parse(process.argv[1]);
+    const input = JSON.stringify(page);
+    const digest = createHash("sha256").update(input).digest("hex");
+    const add = db.prepare("INSERT INTO jobs(id, input, digest, attempts) VALUES (?, ?, ?, ?)");
+    add.run(id, input, digest, 1);
+    add.run("twice", input, digest, 2);
+    db.close();`, JSON.stringify(pages[0])]);
+  up();
+  assert.deepEqual(ask([pages[0], op("twice", "get")]), [expected[0], { id: "twice", error: "interrupted twice" }]);
+  assert(ask([op(pages[0].id, "ack"), op("twice", "ack")]).every(r => r.acknowledged));
+  console.log("RESTART", "pending page retried, repeat interruptions bounded");
+
   const sample = pages.slice(0, 16);
   const direct = `
     import "./dist/engines.js";
