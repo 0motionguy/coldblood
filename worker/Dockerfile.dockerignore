@@ -1,0 +1,14 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!LICENSE
+!NOTICES.md
+!src/
+!engine/licenses/
+!wasm/page.wasm.br
+!wasm/site.wasm.br
+!wasm/judge.wasm.br
+!worker/client.mjs
+!worker/reader.mjs
