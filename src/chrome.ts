@@ -116,14 +116,14 @@ class Browser {
 let running: Promise<Browser> | undefined, open: Browser | undefined, gate: ReturnType<typeof openGate> | undefined;
 const MARK = "coldblood-",
   RESTS_MS = 300_000;
-async function launch(retry = true): Promise<Browser> {
+async function launch(waitMs: number, retryMs = 0): Promise<Browser> {
   const chrome = findChrome();
   if (!chrome)
     throw new Problem(
       "unreadable",
       "this page needs a browser, and no Chrome, Edge, Brave or Chromium was found (name one with COLDBLOOD_CHROME)",
     );
-  if (retry) void sweep();
+  if (retryMs) void sweep();
   const folder = await mkdtemp(join(tmpdir(), `${MARK}${process.pid}-`));
   const child = spawn(
     chrome,
@@ -148,13 +148,13 @@ async function launch(retry = true): Promise<Browser> {
   );
   const b = (open = new Browser(child, folder));
   try {
-    await b.send("Target.setDiscoverTargets", { discover: false });
+    await b.send("Target.setDiscoverTargets", { discover: false }, undefined, waitMs);
   } catch {
     await b.close(true);
-    // Share the twenty seconds between two starts. Only silence before the first page merits a second try.
+    // Only silence before the first page merits a second try.
     if (open === b) {
       open = undefined;
-      if (retry && b.timedOut) return launch(false);
+      if (retryMs && b.timedOut) return launch(retryMs);
     }
     throw new Problem("unreadable", "the browser on this computer does not start for this program");
   }
@@ -227,10 +227,12 @@ export async function render(
   const timeout = o.timeoutMs ?? 20_000,
     deadline = performance.now() + timeout;
   if (!o.private) await mustBePublic(u);
+  // Loading Chrome from disk can take over ten seconds. The second start can use the disk cache.
+  const start = () => (o.opened ? launch(20_000, 10_000) : launch(15_000, 5_000));
   let b: Browser;
   for (;;) {
     // (one that does not start is not tried again with every page)
-    const mine: Promise<Browser> = (running ??= launch().catch((e) => {
+    const mine: Promise<Browser> = (running ??= start().catch((e) => {
       setTimeout(() => {
         if (running === mine) running = undefined;
       }, RESTS_MS).unref();

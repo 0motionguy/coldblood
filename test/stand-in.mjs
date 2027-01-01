@@ -30,12 +30,16 @@ if (process.argv[2] !== "as-browser") {
   if (how === "cold") {
     const now = performance.now.bind(performance);
     Object.defineProperty(performance, "now", { value: () => now() + (existsSync(log) ? 20_000 : 0) });
+    globalThis.setTimeout = (f, ms, ...a) => {
+      if (ms >= 10_000) appendFileSync(log, `wait ${ms}\n`);
+      return wait(f, ms, ...a);
+    };
   }
   // Shorten only a silent handshake, once the child has actually started, even on a busy runner.
   if (how === "silent" || how === "stalled") {
     let starts = 0;
     globalThis.setTimeout = (f, ms, ...a) => {
-      if (ms !== 10_000 || (how === "stalled" && starts)) return wait(f, ms, ...a);
+      if (ms !== (starts ? 5_000 : 15_000) || (how === "stalled" && starts)) return wait(f, ms, ...a);
       const wanted = ++starts,
         end = performance.now() + ms,
         timer = wait(() => {
