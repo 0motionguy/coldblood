@@ -1,6 +1,6 @@
 {
   "name": "coldblood",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and tells what they are built with, on your own computer. The reader is written in Blood and sealed in WebAssembly. No dependencies, no key. CLI, library and MCP server.",
   "keywords": ["crawler", "scraper", "web-scraping", "markdown", "html-to-markdown", "pdf", "docx", "xlsx", "pptx", "epub", "tech-stack", "mcp", "mcp-server", "ai-agents", "llm", "blood", "blood-lang", "webassembly"],
   "homepage": "https://coldblood.dev",
