@@ -1,0 +1,482 @@
+/// JBIG2 (ITU T.88): how scanners with "small files" keep black and white pages. Every letter shape is kept once and told again by its number, all of it packed with an arithmetic coder that learns.
+/// What is here: pages, generic regions, dictionaries of shapes, text made of them, refinements. Not here: the Huffman kind and halftones, which leave their part of the page white.
+namespace sheet
+
+/// Points of one shape or page, one byte each: 1 is ink.
+priv struct Ink { w: u64, h: u64, d: Vec<u8> }
+
+priv const MOST_INK: u64 = 64_000_000
+
+/// What was read so far: all shapes, which of them every dictionary gave out, and the page.
+priv struct Book { shapes: Vec<Ink>, given: Map<u32, Vec<u32>>, page: Ink, inked: u64 }
+
+// --- the arithmetic coder (Annex E) ---
+
+/// How likely the rarer value is, where to go after the usual and after the rare one, and whether they change places then.
+priv const LIKELY: [u32; 188] = [
+    0x5601, 1, 1, 1, 0x3401, 2, 6, 0, 0x1801, 3, 9, 0, 0x0ac1, 4, 12, 0, 0x0521, 5, 29, 0, 0x0221, 38, 33, 0, 0x5601, 7, 6, 1, 0x5401, 8, 14, 0,
+    0x4801, 9, 14, 0, 0x3801, 10, 14, 0, 0x3001, 11, 17, 0, 0x2401, 12, 18, 0, 0x1c01, 13, 20, 0, 0x1601, 29, 21, 0, 0x5601, 15, 14, 1, 0x5401, 16, 14, 0,
+    0x5101, 17, 15, 0, 0x4801, 18, 16, 0, 0x3801, 19, 17, 0, 0x3401, 20, 18, 0, 0x3001, 21, 19, 0, 0x2801, 22, 19, 0, 0x2401, 23, 20, 0, 0x2201, 24, 21, 0,
+    0x1c01, 25, 22, 0, 0x1801, 26, 23, 0, 0x1601, 27, 24, 0, 0x1401, 28, 25, 0, 0x1201, 29, 26, 0, 0x1101, 30, 27, 0, 0x0ac1, 31, 28, 0, 0x09c1, 32, 29, 0,
+    0x08a1, 33, 30, 0, 0x0521, 34, 31, 0, 0x0441, 35, 32, 0, 0x02a1, 36, 33, 0, 0x0221, 37, 34, 0, 0x0141, 38, 35, 0, 0x0111, 39, 36, 0, 0x0085, 40, 37, 0,
+    0x0049, 41, 38, 0, 0x0025, 42, 39, 0, 0x0015, 43, 40, 0, 0x0009, 44, 41, 0, 0x0005, 45, 42, 0, 0x0001, 45, 43, 0, 0x5601, 46, 46, 0,
+]
+
+priv struct Coder { at: u64, end: u64, high: u32, low: u32, left: u32, a: u32 }
+
+priv fn byte_at(d: [u8], i: u64, end: u64) -> u32 { if i < end { d[i].to_u32() } else { 0xff } }
+
+priv fn Coder.new(d: [u8], from: u64, end: u64) -> Coder {
+    let c = Coder { at: from, end, high: byte_at(d, from, end), low: 0, left: 0, a: 0x8000 }
+    c.more(d)
+    c.high = ((c.high << 7) & 0xffff) | ((c.low >> 9) & 0x7f)
+    c.low = (c.low << 7) & 0xffff
+    c.left -= 7
+    c
+}
+
+priv fn Coder.more(mut c: Coder, d: [u8]) {
+    if byte_at(d, c.at, c.end) == 0xff {
+        let next = byte_at(d, c.at + 1, c.end)
+        if next > 0x8f { c.low += 0xff00; c.left = 8 } else { c.at += 1; c.low += next << 9; c.left = 7 }
+    } else {
+        c.at += 1
+        c.low += byte_at(d, c.at, c.end) << 8
+        c.left = 8
+    }
+    if c.low > 0xffff { c.high += c.low >> 16; c.low = c.low & 0xffff }
+}
+
+/// The next value, 0 or 1, in the situation `i` of `known`: there stands where in the table it is, times two, and which value is the usual one.
+@inline
+priv fn Coder.bit(mut c: Coder, d: [u8], mut known: Vec<u8>, i: u64) -> u32 {
+    let k = known[i].to_u32()
+    let row = (k >> 1).to_u64() * 4
+    let usual = k & 1
+    let q = LIKELY[row]
+    let a = c.a - q
+    let rare = false
+    if c.high < q {
+        rare = a >= q
+        a = q
+    } else {
+        c.high -= q
+        if a & 0x8000 != 0 { c.a = a; return usual }
+        rare = a < q
+    }
+    let out = if rare { usual ^ 1 } else { usual }
+    let now = if rare && LIKELY[row + 3] == 1 { out } else { usual }
+    known[i] = ((if rare { LIKELY[row + 2] } else { LIKELY[row + 1] }) * 2 + now).to_u8()
+    while a & 0x8000 == 0 {
+        if c.left == 0 { c.more(d) }
+        a = a << 1
+        c.high = ((c.high << 1) & 0xffff) | ((c.low >> 15) & 1)
+        c.low = (c.low << 1) & 0xffff
+        c.left -= 1
+    }
+    c.a = a
+    out
+}
+
+/// What was learned about points, about refined points, about every kind of number, and about the numbers of shapes.
+priv struct Known { points: Vec<u8>, fine: Vec<u8>, numbers: Vec<u8>, names: Vec<u8> }
+
+priv fn Known.new() -> Known { Known { points: Vec.filled(65_536, 0), fine: Vec.filled(8192, 0), numbers: Vec.filled(13 * 512, 0), names: [] } }
+
+// the kinds of numbers
+priv const DT: u64 = 0
+priv const FS: u64 = 1
+priv const DS: u64 = 2
+priv const IT: u64 = 3
+priv const RI: u64 = 4
+priv const RDW: u64 = 5
+priv const RDH: u64 = 6
+priv const RDX: u64 = 7
+priv const RDY: u64 = 8
+priv const DH: u64 = 9
+priv const DW: u64 = 10
+priv const EX: u64 = 11
+priv const AI: u64 = 12
+
+/// The next whole number of a kind (Annex A); none is a sign of its own: here something ends.
+priv fn number_of(mut c: Coder, d: [u8], mut k: Known, kind: u64) -> Option<i64> {
+    let way: u64 = 1
+    let bits: [u64; 6] = [2, 4, 6, 8, 12, 32]
+    let more: [i64; 6] = [0, 4, 20, 84, 340, 4436]
+    let minus = step(mut c, d, mut k, kind, mut way) == 1
+    let n: u64 = 0
+    while n < 5 && step(mut c, d, mut k, kind, mut way) == 1 { n += 1 }
+    let v: i64 = 0
+    for _ in 0..bits[n] { v = v * 2 + step(mut c, d, mut k, kind, mut way).to_i64() }
+    v += more[n]
+    if !minus { return .Some(v) }
+    if v == 0 { .None } else { .Some(0 - v) }
+}
+
+@inline
+priv fn step(mut c: Coder, d: [u8], mut k: Known, kind: u64, mut way: u64) -> u32 {
+    let b = c.bit(d, mut k.numbers, kind * 512 + way)
+    way = if way < 256 { way * 2 + b.to_u64() } else { ((way * 2 + b.to_u64()) & 511) | 256 }
+    b
+}
+
+/// The number of a shape, `bits` long.
+priv fn name_of(mut c: Coder, d: [u8], mut k: Known, bits: u64) -> u64 {
+    if k.names.len() < 1u64 << bits { k.names = Vec.filled(1u64 << bits, 0) }
+    let way: u64 = 1
+    for _ in 0..bits { way = way * 2 + c.bit(d, mut k.names, way).to_u64() }
+    way - (1u64 << bits)
+}
+
+// --- points ---
+
+@inline
+priv fn Ink.at(p: Ink, x: i64, y: i64) -> u32 { if x < 0 || y < 0 || x >= p.w.to_i64() || y >= p.h.to_i64() { 0 } else { p.d[y.to_u64() * p.w + x.to_u64()].to_u32() } }
+
+priv fn blank_ink(mut b: Book, w: u64, h: u64) -> Option<Ink> {
+    if w > MOST_INK || h > MOST_INK || w * h > MOST_INK || b.inked + w * h > MOST_INK * 3 { return .None }
+    b.inked += w * h
+    .Some(Ink { w, h, d: Vec.filled(w * h, 0) })
+}
+
+/// Point by point, each guessed from those before it: some of the two rows above and of its own (6.2). `turn`: which of them; `far`: where the movable ones really lie; `same`: a row may say that it
+/// is the one above once more.
+priv fn points(mut c: Coder, d: [u8], mut k: Known, mut p: Ink, turn: u64, far: [i64; 8], same: bool) {
+    // for each of the four patterns: how many points of the row two above, how far to the right they go, the same for the row above, how many of its own row
+    let sizes: [[i64; 5]; 4] = [[5, 2, 7, 3, 4], [4, 2, 6, 3, 3], [3, 1, 5, 2, 2], [0, -9, 6, 2, 4]]
+    let s = sizes[turn]
+    let guess: [u64; 4] = [0x9b25, 0x0795, 0x00e5, 0x0195]
+    // where the movable points stand in the pattern, and where they lie when nobody moved them
+    let homes: [[i64; 2]; 4] = [[3, -1], [-3, -1], [2, -2], [-2, -2]]
+    let places: [i64; 4] = [4, 10, 11, 15]
+    let moved: [bool; 4] = [false; 4]
+    let some = false
+    let many: u64 = if turn == 0 { 4 } else { 1 }
+    if turn != 0 { homes[0] = [if turn == 1 { 3 } else { 2 }, -1]; places[0] = s[4] }
+    for i in 0..many { if far[i * 2] != homes[i][0] || far[i * 2 + 1] != homes[i][1] { moved[i] = true; some = true } }
+    let mask2 = (1u64 << s[0].to_u64()) - 1
+    let mask1 = (1u64 << s[2].to_u64()) - 1
+    let mask0 = (1u64 << s[4].to_u64()) - 1
+    let shift1 = s[4].to_u64()
+    let shift2 = (s[4] + s[2]).to_u64()
+    let again = false
+    for y in 0..p.h {
+        let v = y.to_i64()
+        if same {
+            if c.bit(d, mut k.points, guess[turn]) == 1 { again = !again }
+            if again { if y > 0 { for x in 0..p.w { p.d[y * p.w + x] = p.d[(y - 1) * p.w + x] } }; continue }
+        }
+        let two: u64 = 0
+        let one: u64 = 0
+        let own: u64 = 0
+        for x in 0..s[1] { two = two * 2 + p.at(x, v - 2).to_u64() }
+        for x in 0..s[3] { one = one * 2 + p.at(x, v - 1).to_u64() }
+        for x in 0..p.w {
+            let h = x.to_i64()
+            if s[0] > 0 { two = (two * 2 + p.at(h + s[1], v - 2).to_u64()) & mask2 }
+            one = (one * 2 + p.at(h + s[3], v - 1).to_u64()) & mask1
+            let i = (two << shift2) | (one << shift1) | own
+            if some {
+                for m in 0..many {
+                    if moved[m] {
+                        let bit = 1u64 << places[m].to_u64()
+                        i = (i | bit) - bit + p.at(h + far[m * 2], v + far[m * 2 + 1]).to_u64() * bit
+                    }
+                }
+            }
+            let b = c.bit(d, mut k.points, i)
+            if b == 1 { p.d[y * p.w + x] = 1 }
+            own = (own * 2 + b.to_u64()) & mask0
+        }
+    }
+}
+
+/// A shape that is another one, a little changed: each point guessed from its neighbours and from those of the old shape, which lies `dx`, `dy` further (6.3).
+priv fn refined(mut c: Coder, d: [u8], mut k: Known, mut p: Ink, old: Ink, dx: i64, dy: i64, plain: bool, far: [i64; 4]) {
+    // neighbours in this shape, and in the old one: right and down of the point itself
+    let own: [[i64; 2]; 4] = if plain { [[-1, -1], [0, -1], [1, -1], [-1, 0]] } else { [[0, -1], [1, -1], [-1, 0], [far[0], far[1]]] }
+    let its: [[i64; 2]; 9] = if plain { [[0, -1], [-1, 0], [0, 0], [1, 0], [0, 1], [1, 1], [0, 0], [0, 0], [0, 0]] }
+        else { [[0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1], [far[2], far[3]]] }
+    let many: u64 = if plain { 6 } else { 9 }
+    for y in 0..p.h {
+        let v = y.to_i64()
+        for x in 0..p.w {
+            let h = x.to_i64()
+            let i: u64 = 0
+            for q in 0..4 { i = i * 2 + p.at(h + own[q][0], v + own[q][1]).to_u64() }
+            for q in 0..many { i = i * 2 + old.at(h - dx + its[q][0], v - dy + its[q][1]).to_u64() }
+            if c.bit(d, mut k.fine, i) == 1 { p.d[y * p.w + x] = 1 }
+        }
+    }
+}
+
+/// Puts one shape onto another: or, and, not the same, the same, instead of.
+priv fn put_on(mut p: Ink, s: Ink, x: i64, y: i64, how: u32) {
+    for r in 0..s.h {
+        let to = y + r.to_i64()
+        if to < 0 || to >= p.h.to_i64() { continue }
+        for i in 0..s.w {
+            let at = x + i.to_i64()
+            if at < 0 || at >= p.w.to_i64() { continue }
+            let k = to.to_u64() * p.w + at.to_u64()
+            let (a, b) = (p.d[k], s.d[r * s.w + i])
+            p.d[k] = if how == 0 { a | b } else if how == 1 { a & b } else if how == 2 { a ^ b } else if how == 3 { (a ^ b) ^ 1 } else { b }
+        }
+    }
+}
+
+// --- shapes and text made of them ---
+
+/// How text is laid out: a strip is `strip` points high, `corner` of a shape is the one that is told (0 lower left, 1 upper left, 2 lower right, 3 upper right), `space` comes between two of them.
+priv struct Setting { many: u64, strip: i64, corner: u32, across: bool, how: u32, space: i64, refines: bool, plain: bool, far: [i64; 4], bits: u64 }
+
+/// Text of `t.many` shapes on `p` (6.4). `names`: the shapes it may use.
+priv fn text_on(mut c: Coder, d: [u8], mut k: Known, mut b: Book, mut p: Ink, names: Vec<u32>, t: Setting) -> bool {
+    let .Some(first) = number_of(mut c, d, mut k, DT) else { return false }
+    let row = 0 - first
+    let start: i64 = 0
+    let i: u64 = 0
+    while i < t.many {
+        let .Some(down) = number_of(mut c, d, mut k, DT) else { return false }
+        let .Some(right) = number_of(mut c, d, mut k, FS) else { return false }
+        row += down
+        start += right
+        let x = start
+        loop {
+            let inside: i64 = 0
+            if t.strip > 1 { let .Some(v) = number_of(mut c, d, mut k, IT) else { return false }; inside = v }
+            let y = t.strip * row + inside
+            let n = name_of(mut c, d, mut k, t.bits)
+            if n >= names.len() { return false }
+            let which = names[n].to_u64()
+            let own: Option<Ink> = .None
+            if t.refines && (number_of(mut c, d, mut k, RI) ?? 0) == 1 {
+                let .Some(rw) = number_of(mut c, d, mut k, RDW) else { return false }
+                let .Some(rh) = number_of(mut c, d, mut k, RDH) else { return false }
+                let .Some(rx) = number_of(mut c, d, mut k, RDX) else { return false }
+                let .Some(ry) = number_of(mut c, d, mut k, RDY) else { return false }
+                let w = b.shapes[which].w.to_i64() + rw
+                let h = b.shapes[which].h.to_i64() + rh
+                if w < 0 || h < 0 { return false }
+                let .Some(q) = blank_ink(mut b, w.to_u64(), h.to_u64()) else { return false }
+                refined(mut c, d, mut k, mut q, b.shapes[which], half_down(rw) + rx, half_down(rh) + ry, t.plain, t.far)
+                own = .Some(q)
+            }
+            let (w, h) = match own { .Some(q) => (q.w.to_i64(), q.h.to_i64()), .None => (b.shapes[which].w.to_i64(), b.shapes[which].h.to_i64()) }
+            let after: i64 = 0
+            if !t.across { if t.corner > 1 { x += w - 1 } else { after = w - 1 } }
+            else if t.corner & 1 == 0 { x += h - 1 } else { after = h - 1 }
+            let (left, top) = if !t.across { (x - (if t.corner > 1 { w - 1 } else { 0 }), y - (if t.corner & 1 == 1 { 0 } else { h - 1 })) }
+                else { (y - (if t.corner > 1 { w - 1 } else { 0 }), x - (if t.corner & 1 == 1 { 0 } else { h - 1 })) }
+            match own { .Some(q) => put_on(mut p, q, left, top, t.how), .None => put_on(mut p, b.shapes[which], left, top, t.how) }
+            i += 1
+            let .Some(on) = number_of(mut c, d, mut k, DS) else { break }
+            if i >= t.many + 1 { return false }
+            x += after + on + t.space
+        }
+    }
+    true
+}
+
+priv fn half_down(v: i64) -> i64 { if v >= 0 { v / 2 } else { 0 - (1 - v) / 2 } }
+
+/// How many bits tell one of `n` things apart.
+priv fn bits_for(n: u64) -> u64 {
+    let b: u64 = 0
+    while (1u64 << b) < n { b += 1 }
+    b
+}
+
+priv fn two_bytes(d: [u8], at: u64) -> u32 { byte_at(d, at, d.len()) * 256 + byte_at(d, at + 1, d.len()) }
+priv fn four_bytes(d: [u8], at: u64) -> u32 { (two_bytes(d, at) << 16) | two_bytes(d, at + 2) }
+priv fn signed(v: u32) -> i64 { if v > 127 { v.to_i64() - 256 } else { v.to_i64() } }
+
+/// A dictionary of shapes (6.5): new ones, sorted by their height, and which of all it gives out.
+priv fn shapes_of(mut b: Book, d: [u8], from: u64, end: u64, given: Vec<u32>) -> Option<Vec<u32>> {
+    let flags = two_bytes(d, from)
+    let at = from + 2
+    if flags & 1 == 1 { return .None }
+    let refines = flags & 2 != 0
+    let turn = ((flags >> 10) & 3).to_u64()
+    let plain = (flags >> 12) & 1 == 1
+    let far: [i64; 8] = [0; 8]
+    for i in 0..(if turn == 0 { 8u64 } else { 2u64 }) { far[i] = signed(byte_at(d, at, end)); at += 1 }
+    let fine: [i64; 4] = [0; 4]
+    if refines && !plain { for i in 0..4 { fine[i] = signed(byte_at(d, at, end)); at += 1 } }
+    let out = four_bytes(d, at).to_u64()
+    let new = four_bytes(d, at + 4).to_u64()
+    at += 8
+    if new > 100_000 || out > 200_000 { return .None }
+    let c = Coder.new(d, at, end)
+    let k = Known.new()
+    let names = given.clone()
+    let bits = bits_for(given.len() + new)
+    let high: i64 = 0
+    while names.len() < given.len() + new {
+        let .Some(taller) = number_of(mut c, d, mut k, DH) else { return .None }
+        high += taller
+        let wide: i64 = 0
+        loop {
+            let .Some(wider) = number_of(mut c, d, mut k, DW) else { break }
+            wide += wider
+            if wide < 0 || high < 0 || names.len() >= given.len() + new { return .None }
+            let .Some(p) = blank_ink(mut b, wide.to_u64(), high.to_u64()) else { return .None }
+            if !refines { points(mut c, d, mut k, mut p, turn, far, false) }
+            else {
+                let .Some(many) = number_of(mut c, d, mut k, AI) else { return .None }
+                if many == 1 {
+                    let n = name_of(mut c, d, mut k, bits)
+                    let .Some(rx) = number_of(mut c, d, mut k, RDX) else { return .None }
+                    let .Some(ry) = number_of(mut c, d, mut k, RDY) else { return .None }
+                    if n >= names.len() { return .None }
+                    refined(mut c, d, mut k, mut p, b.shapes[names[n].to_u64()], rx, ry, plain, fine)
+                } else {
+                    let t = Setting { many: std.num.max(many, 0).to_u64(), strip: 1, corner: 1, across: false, how: 0, space: 0, refines: true, plain, far: fine, bits }
+                    if !text_on(mut c, d, mut k, mut b, mut p, names, t) { return .None }
+                }
+            }
+            names.push(b.shapes.len().to_u32())
+            b.shapes.push(p)
+        }
+    }
+    let told: Vec<u32> = []
+    let i: u64 = 0
+    let gives = false
+    while i < names.len() {
+        let .Some(run) = number_of(mut c, d, mut k, EX) else { return .None }
+        if run < 0 || i + run.to_u64() > names.len() { return .None }
+        if gives { for n in i..i + run.to_u64() { told.push(names[n]) } }
+        i += run.to_u64()
+        gives = !gives
+        if run == 0 && told.len() > names.len() { return .None }
+    }
+    .Some(told)
+}
+
+// --- the parts of a file ---
+
+/// Reads every part of `d` into the book. A part of a kind that is not here, or that is damaged, leaves its place white.
+priv fn parts_of(mut b: Book, d: [u8]) {
+    let at: u64 = 0
+    while at + 11 <= d.len() {
+        let number = four_bytes(d, at)
+        let flags = d[at + 4]
+        let kind = flags & 63
+        let count = (d[at + 5] >> 5).to_u64()
+        at += 6
+        if count == 7 {
+            count = (four_bytes(d, at - 1) & 0x1fff_ffff).to_u64()
+            at += 3 + (count + 8) / 8
+        }
+        if count > 10_000 { return }
+        let given: Vec<u32> = []
+        for _ in 0..count {
+            let n = if number <= 256 { byte_at(d, at, d.len()) } else if number <= 65_536 { two_bytes(d, at) } else { four_bytes(d, at) }
+            at += if number <= 256 { 1 } else if number <= 65_536 { 2 } else { 4 }
+            if b.given.get_view(n) is .Some(l) { for s in l { given.push(s) } }
+        }
+        at += if flags & 64 != 0 { 4 } else { 1 }
+        let size = four_bytes(d, at).to_u64()
+        at += 4
+        let end = if size == 0xffff_ffff { d.len() } else { std.num.min(d.len(), at + size) }
+        if at >= end { continue }
+        if kind == 48 {
+            let (w, h) = (four_bytes(d, at).to_u64(), four_bytes(d, at + 4).to_u64())
+            // a page may not know its height; whoever paints it knows
+            if h == 0xffff_ffff { h = b.page.h }
+            if blank_ink(mut b, w, h) is .Some(p) { b.page = p; if (byte_at(d, at + 16, end) >> 2) & 1 == 1 { for i in 0..b.page.d.len() { b.page.d[i] = 1 } } }
+        } else if kind == 0 {
+            if shapes_of(mut b, d, at, end, given) is .Some(l) { b.given.insert(number, l) }
+        } else if kind == 38 || kind == 39 || kind == 6 || kind == 7 { part_of_page(mut b, d, at, end, kind, given) }
+        else if kind == 51 { return }
+        at = end
+    }
+}
+
+/// A part of the page: points, or text made of shapes.
+priv fn part_of_page(mut b: Book, d: [u8], from: u64, end: u64, kind: u8, given: Vec<u32>) {
+    let (w, h) = (four_bytes(d, from).to_u64(), four_bytes(d, from + 4).to_u64())
+    let (x, y) = (four_bytes(d, from + 8).to_i64(), four_bytes(d, from + 12).to_i64())
+    let how = byte_at(d, from + 16, end) & 7
+    if b.page.d.is_empty() { b.page.d = Vec.filled(b.page.w * b.page.h, 0) }
+    let .Some(p) = blank_ink(mut b, w, h) else { return }
+    let at = from + 17
+    let k = Known.new()
+    if kind >= 38 {
+        let flags = byte_at(d, at, end)
+        at += 1
+        if flags & 1 == 1 {
+            // the way of the fax machines
+            let rows = rows_of_fax(d[at..end], -1, w, h, false)
+            for r in 0..rows.len() {
+                let i: u64 = 0
+                while i < rows[r].len() {
+                    let to = if i + 1 < rows[r].len() { rows[r][i + 1].to_u64() } else { w }
+                    for q in rows[r][i].to_u64()..to { p.d[r * w + q] = 1 }
+                    i += 2
+                }
+            }
+        } else {
+            let turn = ((flags >> 1) & 3).to_u64()
+            let far: [i64; 8] = [0; 8]
+            for i in 0..(if turn == 0 { 8u64 } else { 2u64 }) { far[i] = signed(byte_at(d, at, end)); at += 1 }
+            let c = Coder.new(d, at, end)
+            points(mut c, d, mut k, mut p, turn, far, flags & 8 != 0)
+        }
+    } else {
+        let flags = two_bytes(d, at)
+        at += 2
+        if flags & 1 == 1 { return }
+        let refines = flags & 2 != 0
+        let plain = (flags >> 15) & 1 == 1
+        let space = ((flags >> 10) & 31).to_i64()
+        if space > 15 { space -= 32 }
+        if (flags >> 9) & 1 == 1 { for i in 0..p.d.len() { p.d[i] = 1 } }
+        let far: [i64; 4] = [0; 4]
+        if refines && !plain { for i in 0..4 { far[i] = signed(byte_at(d, at, end)); at += 1 } }
+        let many = four_bytes(d, at).to_u64()
+        at += 4
+        let c = Coder.new(d, at, end)
+        let t = Setting {
+            many, strip: (1u32 << ((flags >> 2) & 3)).to_i64(), corner: (flags >> 4) & 3, across: flags & 64 != 0, how: (flags >> 7) & 3, space, refines, plain, far, bits: bits_for(given.len()),
+        }
+        // what was read before a fault stays: a few letters are better than none
+        let _ = text_on(mut c, d, mut k, mut b, mut p, given, t)
+    }
+    let page = std.mem.replace(mut b.page, Ink { w: 0, h: 0, d: [] })
+    put_on(mut page, p, x, y, how)
+    b.page = page
+}
+
+/// A scan of this kind as a picture; none when it is another kind, or nothing of it can be read.
+priv fn jbig_of(d: bpypdf.Doc, s: bpypdf.Stream) -> Option<image.Image> {
+    let got = try { d.decode(s, d.max_stream)? } catch { _ => return .None }
+    if got.codec != "JBIG2Decode" { return .None }
+    let w = std.num.clamp(d.get_int(s.dict, "Width") ?? 0, 0, 60_000).to_u64()
+    let h = std.num.clamp(d.get_int(s.dict, "Height") ?? 0, 0, 60_000).to_u64()
+    if w == 0 || h == 0 || w * h > MOST_INK { return .None }
+    let b = Book { shapes: [], given: Map.new(), page: Ink { w, h, d: [] }, inked: 0 }
+    if setting(d, s, "JBIG2Globals") is .Stream(g) { let all = try { d.decode(g, d.max_stream)?.bytes } catch { _ => [] }; parts_of(mut b, all) }
+    parts_of(mut b, got.bytes)
+    if b.page.d.is_empty() { return .None }
+    let turned = d.get(s.dict, "Decode") is .Array(xs) && xs.len() >= 2 && (bpypdf.as_num(d.resolve(xs[0])) ?? 0.0) > (bpypdf.as_num(d.resolve(xs[1])) ?? 1.0)
+    let f = coarser(w, h)
+    let wide = (w + f - 1) / f
+    let ink: Vec<u32> = Vec.filled(wide * ((h + f - 1) / f), 0)
+    for y in 0..std.num.min(h, b.page.h) {
+        for x in 0..std.num.min(w, b.page.w) { ink[y / f * wide + x / f] += b.page.d[y * b.page.w + x].to_u32() }
+    }
+    .Some(grey(ink, wide, f, turned))
+}
+
+test "the arithmetic coder reads the sequence that its standard gives (T.88, H.2)" {
+    let d: Vec<u8> = [0x84, 0xC7, 0x3B, 0xFC, 0xE1, 0xA1, 0x43, 0x04, 0x02, 0x20, 0x00, 0x00, 0x41, 0x0D, 0xBB, 0x86, 0xF4, 0x31, 0x7F, 0xFF, 0x88, 0xFF, 0x37, 0x47, 0x1A, 0xDB, 0x6A, 0xDF, 0xFF, 0xAC]
+    let says: Vec<u8> = [0x00, 0x02, 0x00, 0x51, 0x00, 0x00, 0x00, 0xC0, 0x03, 0x52, 0x87, 0x2A, 0xAA, 0xAA, 0xAA, 0xAA, 0x82, 0xC0, 0x20, 0x00, 0xFC, 0xD7, 0x9E, 0xF6, 0xBF, 0x7F, 0xED, 0x90, 0x4F, 0x46, 0xA3, 0xBF]
+    let c = Coder.new(d, 0, d.len())
+    let known: Vec<u8> = [0]
+    for b in says {
+        let v: u32 = 0
+        for _ in 0..8 { v = v * 2 + c.bit(d, mut known, 0) }
+        assert v == b.to_u32()
+    }
+}

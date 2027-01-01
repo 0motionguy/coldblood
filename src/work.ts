@@ -13,7 +13,18 @@ import { read, type Result } from "./read.ts";
 type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
-    const r = await read(web(a.url), { ...reach(o, here), pdf: pdfAside });
+    const url = web(a.url),
+      key = `${here.private} ${url}`,
+      before = a.from > 0 ? pages.get(key) : undefined, // (the next part is one of the same text, and a scan is not read twice)
+      r =
+        before ??
+        (await read(url, {
+          ...reach(o, here),
+          pdf: pdfAside,
+          lookMs: here.soonMs,
+          onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
+        }));
+    if (!before && here.goesOn) keep(key, r, a.from + a.max_chars);
     return `${headOf(r)}\n\n${cut(a.links ? r.markdown : unlinked(r.markdown), a.from, a.max_chars, "ask again")}`;
   },
   crawl_site: crawled,
@@ -22,6 +33,16 @@ export const WORK: Record<string, Work> = {
     drillText(await drill(web(a.url), { signal: o.signal, private: here.private, live: a.live === true }), 60),
   find_contacts: (a, o, here) => contacts(web(a.url), reach(o, here)),
 };
+/** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
+const pages = new Map<string, Result>(),
+  MOST_PAGES = 4;
+function keep(key: string, r: Result, told: number): void {
+  pages.delete(key);
+  if (r.markdown.length <= told) return;
+  pages.set(key, r);
+  if (pages.size > MOST_PAGES) pages.delete(pages.keys().next().value!);
+  setTimeout(() => pages.get(key) === r && pages.delete(key), KEPT_MS).unref();
+}
 const reach = (o: Around, here: Here) => ({ signal: o.signal, private: here.private, browser: here.browser ? "auto" : "never" }) as const;
 
 /** An agent gets the public web and no file of this computer. */

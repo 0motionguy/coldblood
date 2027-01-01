@@ -183,12 +183,12 @@ It counts nothing and sends nothing home; [PRIVACY.md](PRIVACY.md) says what lea
 
 ## Do not take our word for it
 
-There are eight engines, each a file of its own: one reads pages, two read PDFs (where the first does not understand a page in full, or takes its words apart, the second one's page is told), one reads Office files and books, one knows websites (what they are built with, who stands behind them, their `robots.txt` and sitemaps), one finds the doors in their programs, one judges what is content, and one speaks with your agent. `coldblood proof` takes them out of the package you installed and prints what they ask their host for. The answer is an empty list; that is a property of a WebAssembly file, not a promise. A counter built into each file ends it after a fixed amount of work, and its memory has a ceiling, so a page made to hang a reader does not hang this one.
+There are nine engines, each a file of its own: one reads pages, two read PDFs (where the first does not understand a page in full, or takes its words apart, the second one's page is told), one reads scans and pictures, one reads Office files and books, one knows websites (what they are built with, who stands behind them, their `robots.txt` and sitemaps), one finds the doors in their programs, one judges what is content, and one speaks with your agent. `coldblood proof` takes them out of the package you installed and prints what they ask their host for. The answer is an empty list; that is a property of a WebAssembly file, not a promise. A counter built into each file ends it after a fixed amount of work, and its memory has a ceiling, so a page made to hang a reader does not hang this one.
 
 They are built from the sources in `engine/`, and a check on GitHub builds them anew with every change and holds them against the ones in the package:
 
 ```sh
-for name in page paper pdf office site places judge mcp; do docker build -f engine/$name/Dockerfile -o wasm engine; done
+for name in page paper pdf eyes office site places judge mcp; do docker build -f engine/$name/Dockerfile -o wasm engine; done
 ```
 
 ## Whose work is in it

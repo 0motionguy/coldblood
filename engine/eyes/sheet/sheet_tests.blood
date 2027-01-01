@@ -1,0 +1,72 @@
+namespace sheet
+
+/// "1001 01.." as bytes.
+priv fn bits(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let n: u64 = 0
+    let v: u32 = 0
+    let d: [u8] = s
+    for c in d {
+        if c == ' ' { continue }
+        v = v * 2 + (c - '0').to_u32()
+        n += 1
+        if n % 8 == 0 { out.push(v.to_u8()); v = 0 }
+    }
+    while n % 8 != 0 { v = v * 2; n += 1; if n % 8 == 0 { out.push(v.to_u8()) } }
+    out
+}
+
+priv fn same(a: Vec<u32>, b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+test "a fax: a white row, a black run, the same again, white again (T.6)" {
+    // V0 | pair of 2 white and 3 black, V0 | V0 V0 V0 | pass, V0
+    let rows = rows_of_fax(bits("1 001 0111 10 1 1 1 1 0001 1"), -1, 8, 4, false)
+    assert rows.len() == 4
+    assert same(rows[0], [8]) && same(rows[1], [2, 5, 8]) && same(rows[2], [2, 5, 8]) && same(rows[3], [8])
+}
+
+test "a fax whose rows end with a mark of their own (T.4)" {
+    // mark, 2 white, 3 black, 3 white | mark, 8 white
+    let rows = rows_of_fax(bits("000000000001 0111 10 1000 000000000001 10011"), 0, 8, 2, false)
+    assert rows.len() == 2 && same(rows[0], [2, 5, 8]) && same(rows[1], [8])
+}
+
+priv fn item(s: str, x0: f64, x1: f64, y: f64) -> Item {
+    let letters: u64 = 0
+    let digits: u64 = 0
+    let d: [u8] = s
+    for c in d { if c >= '0' && c <= '9' { digits += 1 } else if c > '9' { letters += 1 } }
+    Item { x0, x1, y, h: 10.0, s: s.clone(), letters, digits }
+}
+
+priv fn told(items: Vec<Item>) -> str {
+    let all: Vec<u32> = [i.to_u32() for i in 0..items.len()]
+    let out = ""
+    for r in sorted(items, rows_of(items, all)) { for i in r { out.push(items[i.to_u64()].s); out.push(" ") }; out.push("/ ") }
+    out
+}
+
+test "two columns of a price list are read one after the other, each item with its price" {
+    let v: Vec<Item> = []
+    for k in 0..5 {
+        let y = 700.0 - k.to_f64() * 20.0
+        v.push(item("Ice core$k", 50.0, 110.0, y)); v.push(item("6.5$k", 200.0, 225.0, y)); v.push(item("Sea map$k", 300.0, 360.0, y + 1.0)); v.push(item("14.5$k", 470.0, 500.0, y + 1.0))
+    }
+    let s = told(v)
+    assert s.starts_with("Ice core0 6.50 / Ice core1 6.51 / Ice core2") && s.ends_with("Sea map4 14.54 / ")
+}
+
+test "prices on the left stay with what stands beside them, and a table stays a table" {
+    let v: Vec<Item> = []
+    for k in 0..5 { let y = 700.0 - k.to_f64() * 20.0; v.push(item("1$k.50", 50.0, 80.0, y)); v.push(item("Chart$k", 120.0, 190.0, y)) }
+    assert told(v).starts_with("10.50 Chart0 / 11.50 Chart1 / ")
+}
+
+test "figures that were taken for letters, only where nothing but figures can stand" {
+    assert mended("£ll.50", false) == "£11.50" && mended("$$l5+", false) == "$$15+" && mended("l2,5O€", false) == "12,50€"
+    assert mended("E4.95", true) == "£4.95" && mended("E4.95", false) == "E4.95" && mended("East", true) == "East" && mended("$$limit", false) == "$$limit" && mended("ill", false) == "ill" && mended("€", false) == "€"
+}

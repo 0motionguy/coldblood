@@ -53,7 +53,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "read_page",
     title: "Read a web page or document",
-    description: `Read a web page, a PDF or an Office file (Word, Excel, PowerPoint, OpenDocument, EPUB, CSV) by its URL as clean Markdown: text, tables, code and numbers stay, menus, ads and cookie notices go. For fetching, scraping, quoting or summing up one page.${here.browser ? " Pages made by scripts are opened in the browser on this computer." : ""} For a long text, ask again with \`from\`.`,
+    description: `Read a web page, a PDF (a scanned one too), an Office file (Word, Excel, PowerPoint, OpenDocument, EPUB, CSV) or the print on a picture by its URL as clean Markdown: text, tables, code and numbers stay, menus, ads and cookie notices go. For fetching, scraping, quoting or summing up one page.${here.browser ? " Pages made by scripts are opened in the browser on this computer." : ""} For a long text, ask again with \`from\`.`,
     fields: {
       url: str("The address of the page or document"),
       from: { type: "integer", description: "Start at this letter of the text", default: 0, minimum: 0 },

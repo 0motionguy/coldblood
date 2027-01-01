@@ -1,0 +1,322 @@
+/// Where in a picture are lines of text? The first network says of every place how likely it lies in one; here the places become lines, each with four corners.
+namespace eyes
+
+/// A line of text in the picture: its corners, the top left one first, then clockwise as it is read.
+@derive(Copy)
+pub struct Box { pub x: [f64; 4], pub y: [f64; 4] }
+
+/// The longer side of what the network looks at; twice that where the print is small.
+priv const LOOK: f64 = 1280.0
+priv const LOOK_CLOSELY: f64 = 2400.0
+/// Lines lower than this, as the network sees them, are small print.
+priv const SMALL: f64 = 13.0
+priv const MOST_PLACES: f64 = 6.0e6
+/// Places looked at in one go where the print is small.
+priv const AT_ONCE: f64 = 1.2e6
+/// Lines of one picture; a page with more was made to be slow, or is a map.
+priv const MOST_LINES: u64 = 3000
+
+/// How sure the network must be of a place, and of a whole line.
+priv const SURE: f32 = 0.3
+priv const SURE_OF_LINE: f64 = 0.4
+/// The network marks the middle of a line only: it grows by this much of its area over its outline.
+priv const GROW: f64 = 1.6
+
+pub fn boxes_of(net: Net, mut fields: Vec<Field>, pic: image.Image) -> Vec<Box> fails { image.Error } {
+    let long = std.num.max(pic.w, pic.h).to_f64()
+    let scale = std.f64.min(1.0, LOOK / long)
+    let (found, seen) = look(net, mut fields, pic, scale)?
+    if found.len() < 10 || long <= LOOK * 1.25 { return found }
+    let low: Vec<f64> = []
+    for b in found {
+        let v = std.f64.min(length(b, 0, 1), length(b, 0, 3)) * seen
+        if v >= 3.0 { low.push(v) }
+    }
+    if low.len() < 10 { return found }
+    let usual = middle(move low)
+    let closer = std.f64.min(1.0, LOOK_CLOSELY / long)
+    if usual >= SMALL || closer <= scale * 1.15 { return found }
+    let out: Vec<Box> = []
+    let tall = std.f64.max(64.0, AT_ONCE / (pic.w.to_f64() * closer * closer)).to_u32()
+    let top: u32 = 0
+    while top < pic.h {
+        let end = if pic.h - top <= tall + tall / 4 { pic.h } else { between(found, top + tall / 2, top + tall) }
+        let row = pic.w.to_u64() * 4
+        let part = image.Image { w: pic.w, h: end - top, pixels: pic.pixels[top.to_u64() * row..end.to_u64() * row].to_vec() }
+        let (some, _) = look(net, mut fields, part, closer)?
+        for b in some {
+            let q = b
+            for i in 0..4 { q.y[i] = b.y[i] + top.to_f64() }
+            out.push(q)
+        }
+        top = end
+    }
+    out
+}
+
+/// The lowest row from `from` to `to` that passes through no line; `to` when there is none.
+priv fn between(lines: Vec<Box>, from: u32, to: u32) -> u32 {
+    let y = to
+    while y > from {
+        let free = true
+        for b in lines { if y.to_f64() >= least(b.y) - 1.0 && y.to_f64() <= most(b.y) + 1.0 { free = false; break } }
+        if free { return y }
+        y -= 1
+    }
+    to
+}
+
+/// The one in the middle, when they are sorted; 0 when there is none.
+pub fn middle(move v: Vec<f64>) -> f64 {
+    if v.is_empty() { return 0.0 }
+    let o = v.view_of_mut()
+    std.slice.sort_f64(mut o)
+    v[v.len() / 2]
+}
+
+/// The distance between two corners.
+pub fn length(b: Box, i: u64, j: u64) -> f64 {
+    let dx = b.x[i] - b.x[j]
+    let dy = b.y[i] - b.y[j]
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// A side of the picture for the network: a multiple of 32.
+priv fn side(n: u32, scale: f64) -> u32 { std.f64.max(1.0, std.f64.round_ties_even(n.to_f64() * scale / 32.0)).to_u32() * 32 }
+
+/// The lines at one scale, and how many rows of the network's field one row of the picture became.
+priv fn look(net: Net, mut fields: Vec<Field>, pic: image.Image, wish: f64) -> (Vec<Box>, f64) fails { image.Error } {
+    let area = pic.w.to_f64() * pic.h.to_f64()
+    let scale = if area * wish * wish > MOST_PLACES { (MOST_PLACES / area).sqrt() } else { wish }
+    let (w, h) = (side(pic.w, scale), side(pic.h, scale))
+    let small = image.resample(pic, w, h, .Bilinear)?
+    let n = w.to_u64() * h.to_u64()
+    if fields.is_empty() { fields.push(Field { h: 0, w: 0, c: 0, d: [] }) }
+    let d = std.mem.take(mut fields[0].d)
+    if d.len() < n * 3 { d = Vec.filled(n * 3, 0.0) }
+    let o = d.view_of_mut()
+    colours(small.pixels, n, mut o)
+    fields[0] = Field { h: h.to_u64(), w: w.to_u64(), c: 3, d }
+    net.run(mut fields)
+    let out = lines(fields[net.out].d, w.to_u64(), h.to_u64())
+    let sx = pic.w.to_f64() / w.to_f64()
+    let sy = pic.h.to_f64() / h.to_f64()
+    let kept: Vec<Box> = []
+    for b in out {
+        let q = b
+        for i in 0..4 {
+            q.x[i] = std.f64.clamp(b.x[i] * sx, 0.0, pic.w.to_f64() - 1.0)
+            q.y[i] = std.f64.clamp(b.y[i] * sy, 0.0, pic.h.to_f64() - 1.0)
+        }
+        if length(q, 0, 1) > 3.0 && length(q, 0, 3) > 3.0 { kept.push(q) }
+    }
+    (kept, h.to_f64() / pic.h.to_f64())
+}
+
+/// Red, green, blue as bytes become blue, green, red from -1 to 1. White stands behind what can be seen through.
+priv fn colours(p: [u8], n: u64, mut out: [f32]) {
+    for i in 0..n {
+        let a = p[i * 4 + 3].to_f32() * 0.003921569
+        for k in 0..3 {
+            let v = p[i * 4 + 2 - k].to_f32()
+            out[i * 3 + k] = (v * a + 255.0 * (1.0 - a)) * 0.007843138 - 1.0
+        }
+    }
+}
+
+// --- from places to lines ---
+
+/// Places of one row from `a` to `b`, both of them in.
+@derive(Copy)
+priv struct Run { y: u64, a: u64, b: u64 }
+
+/// The oldest run that this one hangs together with; the way there gets shorter.
+priv fn root(mut up: Vec<u32>, i: u64) -> u64 {
+    let k = i
+    while up[k].to_u64() != k {
+        up[k] = up[up[k].to_u64()]
+        k = up[k].to_u64()
+    }
+    k
+}
+
+/// The lines in the field `p` of `w` times `h` numbers from 0 to 1.
+priv fn lines(p: [f32], w: u64, h: u64) -> Vec<Box> {
+    let runs: Vec<Run> = []
+    let up: Vec<u32> = []
+    let before: u64 = 0 // the first run of the row above
+    for y in 0..h {
+        let start = runs.len()
+        let x: u64 = 0
+        let k = before
+        while x < w {
+            if !marked(p, w, x, y) { x += 1; continue }
+            let a = x
+            while x < w && marked(p, w, x, y) { x += 1 }
+            let me = runs.len()
+            runs.push(Run { y, a, b: x - 1 })
+            up.push(me.to_u32())
+            while k < start && runs[k].b + 1 < a { k += 1 }
+            let q = k
+            while q < start && runs[q].a <= x {
+                let one = root(mut up, q)
+                let two = root(mut up, me)
+                if one < two { up[two] = one.to_u32() } else { up[one] = two.to_u32() }
+                q += 1
+            }
+        }
+        before = start
+    }
+    // the runs of every piece behind each other, as they were found
+    let many: Vec<u32> = Vec.filled(runs.len() + 1, 0)
+    for i in 0..runs.len() { let r = root(mut up, i); many[r + 1] += 1 }
+    for i in 0..runs.len() { many[i + 1] += many[i] }
+    let place = many.clone()
+    let order: Vec<u32> = Vec.filled(runs.len(), 0)
+    for i in 0..runs.len() {
+        let r = root(mut up, i)
+        order[place[r].to_u64()] = i.to_u32()
+        place[r] += 1
+    }
+    let out: Vec<Box> = []
+    for r in 0..runs.len() {
+        let (a, b) = (many[r].to_u64(), many[r + 1].to_u64())
+        if b <= a { continue }
+        if line_of(p, w, h, runs, order[a..b]) is .Some(q) { out.push(q) }
+        if out.len() >= MOST_LINES { break }
+    }
+    out
+}
+
+/// A place counts when it or one of its neighbours to the left and above is likely enough.
+@inline
+priv fn marked(p: [f32], w: u64, x: u64, y: u64) -> bool {
+    if p[y * w + x] > SURE || (x > 0 && p[y * w + x - 1] > SURE) { return true }
+    y > 0 && (p[(y - 1) * w + x] > SURE || (x > 0 && p[(y - 1) * w + x - 1] > SURE))
+}
+
+/// The smallest rectangle, in whatever direction, around the places of one piece; none when it is too thin or the network was not sure of it.
+priv fn line_of(p: [f32], w: u64, h: u64, runs: Vec<Run>, which: [u32]) -> Option<Box> {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let i: u64 = 0
+    while i < which.len() {
+        let y = runs[which[i].to_u64()].y
+        let a = runs[which[i].to_u64()].a
+        let b = runs[which[i].to_u64()].b
+        i += 1
+        while i < which.len() && runs[which[i].to_u64()].y == y { b = runs[which[i].to_u64()].b; i += 1 }
+        xs.push(a.to_f64()); ys.push(y.to_f64())
+        if b > a { xs.push(b.to_f64()); ys.push(y.to_f64()) }
+    }
+    let (hx, hy) = hull(xs, ys)
+    // flat first, then along every side of the hull
+    let best = around(hx, hy, 1.0, 0.0)
+    for k in 0..hx.len() {
+        let n = (k + 1) % hx.len()
+        let dx = hx[n] - hx[k]
+        let dy = hy[n] - hy[k]
+        let len = (dx * dx + dy * dy).sqrt()
+        if len < 0.5 { continue }
+        let r = around(hx, hy, dx / len, dy / len)
+        if r.w * r.h < best.w * best.h - 1.0e-9 { best = r }
+    }
+    if std.f64.min(best.w, best.h) < 3.0 || sureness(p, w, h, best) < SURE_OF_LINE { return .None }
+    let d = best.w * best.h * GROW / (2.0 * (best.w + best.h))
+    .Some(corners(Rect { w: best.w + 2.0 * d, h: best.h + 2.0 * d, ..best }))
+}
+
+/// A rectangle around (x, y), `w` long in the direction (ux, uy) and `h` across.
+@derive(Copy)
+priv struct Rect { x: f64, y: f64, w: f64, h: f64, ux: f64, uy: f64 }
+
+priv fn around(xs: Vec<f64>, ys: Vec<f64>, ux: f64, uy: f64) -> Rect {
+    let a0: f64 = 1.0e18
+    let a1: f64 = -1.0e18
+    let b0: f64 = 1.0e18
+    let b1: f64 = -1.0e18
+    for i in 0..xs.len() {
+        let a = xs[i] * ux + ys[i] * uy
+        let b = ys[i] * ux - xs[i] * uy
+        a0 = std.f64.min(a0, a); a1 = std.f64.max(a1, a)
+        b0 = std.f64.min(b0, b); b1 = std.f64.max(b1, b)
+    }
+    let a = (a0 + a1) / 2.0
+    let b = (b0 + b1) / 2.0
+    Rect { x: a * ux - b * uy, y: a * uy + b * ux, w: a1 - a0, h: b1 - b0, ux, uy }
+}
+
+/// The outline without its dents. The points come sorted by row and place.
+priv fn hull(xs: Vec<f64>, ys: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
+    let n = xs.len()
+    let hx: Vec<f64> = []
+    let hy: Vec<f64> = []
+    for turn in 0..2 {
+        let floor = hx.len()
+        for j in 0..n {
+            let i = if turn == 0 { j } else { n - 1 - j }
+            while hx.len() >= floor + 2 {
+                let k = hx.len()
+                let cross = (hx[k - 1] - hx[k - 2]) * (ys[i] - hy[k - 2]) - (hy[k - 1] - hy[k - 2]) * (xs[i] - hx[k - 2])
+                if cross > 0.0 { break }
+                let _ = hx.try_pop()
+                let _ = hy.try_pop()
+            }
+            hx.push(xs[i]); hy.push(ys[i])
+        }
+        // the last point of one way is the first of the other
+        let _ = hx.try_pop()
+        let _ = hy.try_pop()
+    }
+    if hx.is_empty() { return (xs.clone(), ys.clone()) }
+    (hx, hy)
+}
+
+/// The mean of the numbers inside of a rectangle.
+priv fn sureness(p: [f32], w: u64, h: u64, r: Rect) -> f64 {
+    let q = corners(r)
+    let x0 = std.f64.max(0.0, std.f64.floor(least(q.x))).to_u64()
+    let y0 = std.f64.max(0.0, std.f64.floor(least(q.y))).to_u64()
+    let x1 = std.num.min(std.f64.max(0.0, std.f64.ceil(most(q.x))).to_u64(), w - 1)
+    let y1 = std.num.min(std.f64.max(0.0, std.f64.ceil(most(q.y))).to_u64(), h - 1)
+    let sum: f64 = 0.0
+    let n: f64 = 0.0
+    for y in y0..y1 + 1 {
+        for x in x0..x1 + 1 {
+            let dx = x.to_f64() - r.x
+            let dy = y.to_f64() - r.y
+            if (dx * r.ux + dy * r.uy).abs() <= r.w / 2.0 + 0.5 && (dy * r.ux - dx * r.uy).abs() <= r.h / 2.0 + 0.5 {
+                sum = sum + p[y * w + x].to_f64()
+                n = n + 1.0
+            }
+        }
+    }
+    if n == 0.0 { 0.0 } else { sum / n }
+}
+
+priv fn least(v: [f64; 4]) -> f64 { std.f64.min(std.f64.min(v[0], v[1]), std.f64.min(v[2], v[3])) }
+priv fn most(v: [f64; 4]) -> f64 { std.f64.max(std.f64.max(v[0], v[1]), std.f64.max(v[2], v[3])) }
+
+/// The corners of a rectangle, sorted as a reader sees them: of the two left ones the upper one is the first.
+priv fn corners(r: Rect) -> Box {
+    let x: [f64; 4] = [0.0; 4]
+    let y: [f64; 4] = [0.0; 4]
+    for i in 0..4 {
+        let a = if i == 0 || i == 3 { -r.w / 2.0 } else { r.w / 2.0 }
+        let b = if i < 2 { -r.h / 2.0 } else { r.h / 2.0 }
+        x[i] = r.x + a * r.ux - b * r.uy
+        y[i] = r.y + a * r.uy + b * r.ux
+    }
+    for i in 0..3 {
+        for j in 0..3 - i {
+            if x[j + 1] < x[j] {
+                let (tx, ty) = (x[j], y[j])
+                x[j] = x[j + 1]; y[j] = y[j + 1]
+                x[j + 1] = tx; y[j + 1] = ty
+            }
+        }
+    }
+    let (tl, bl) = if y[0] <= y[1] { (0u64, 1u64) } else { (1u64, 0u64) }
+    let (tr, br) = if y[2] <= y[3] { (2u64, 3u64) } else { (3u64, 2u64) }
+    Box { x: [x[tl], x[tr], x[br], x[bl]], y: [y[tl], y[tr], y[br], y[bl]] }
+}
