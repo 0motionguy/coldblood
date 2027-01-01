@@ -21,6 +21,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   ${NAME} do <address> "<task>"        uses a website for you: presses, types, searches, goes from page to page, and brings back what you asked for as data
   ${NAME} connect [agent ...]          enter it into the AI agents on this computer, all or these; shows first what it would do (disconnect takes it out again)
   ${NAME} mcp                          the same for an AI agent (MCP over stdin and stdout)
+  ${NAME} data <source> <job> <subject>  optional public data as JSON. See data --help
   ${NAME} proof                        what the engines in this package could reach: nothing
 
   --json                 everything that is known about a page, as JSON
@@ -56,6 +57,10 @@ const {
       allowPositionals: true,
       options: {
         json: { type: "boolean" },
+        sources: { type: "string", multiple: true },
+        saved: { type: "string" },
+        paid: { type: "boolean" },
+        "max-cost": { type: "string" },
         embed: { type: "boolean" },
         "no-links": { type: "boolean" },
         foot: { type: "boolean" },
@@ -134,13 +139,20 @@ function onEnd(clear: () => Promise<void>): void {
 
 async function main(): Promise<void> {
   if (v.version) return console.log(VERSION);
+  if (v.sources && first !== "mcp") bad("--sources belongs to mcp");
+  if (first === "data") {
+    const { dataCommand } = await import("./data-command.ts");
+    return dataCommand(rest, v);
+  }
+  if (v.paid || v["max-cost"] !== undefined || v.saved !== undefined) bad("--paid, --max-cost and --saved belong to data");
   if (v.help || !first) return console.log(HELP);
   if (v.embed && ["mcp", "connect", "disconnect", "proof", "autopsy", "drill", "do", "contacts", "crawl"].includes(first))
     bad("--embed takes an X or Reddit post URL");
   if (first === "mcp") {
     const [{ serve, stop }] = await Promise.all([import("./mcp.ts"), import("./engines.ts")]);
     onEnd(stop);
-    return serve({ browser: !v["no-browser"], private: v.private === true });
+    const sources = v.sources && (await import("./sources.ts")).sourceNames(v.sources.flatMap((s) => s.split(",")));
+    return serve({ browser: !v["no-browser"], private: v.private === true, sources });
   }
   if (first === "connect" || first === "disconnect")
     return (await import("./connect.ts")).connect(first === "connect", v.yes === true, rest);
