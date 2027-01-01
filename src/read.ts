@@ -35,6 +35,8 @@ export type ReadOptions = {
   signal?: AbortSignal;
   /** A page of a PDF that is a picture takes a second or two, one full of small print more. Told before the first of them and after each: how many are read, and of how many. */
   onLook?: (done: number, of: number) => void;
+  /** Of a PDF also what is written in the pictures among its text, a table that somebody put in as a picture for one, and every scan anew, for the letters that lie under it may be bad. A second or more for each. */
+  look?: boolean;
   /** How long such pages are looked at, when that is longer than what is left of `timeoutMs`. (A file on this computer gets two minutes when no time is given at all.) */
   lookMs?: number;
 };
@@ -182,9 +184,10 @@ async function pdf(
     ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
     ...(got.read < got.pages ? [`only ${got.read} of ${got.pages} pages were read`] : []),
     ...(got.seen
-      ? [
-          `${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it, ${MAY_BE_WRONG}`,
-        ]
+      ? [`${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it${took(got)}, ${MAY_BE_WRONG}`]
+      : []),
+    ...(got.pictures
+      ? [`${got.pictures} ${got.pictures === 1 ? "picture among its text was" : "pictures among its text were"} read as well${took(got)}, ${MAY_BE_WRONG}`]
       : []),
     ...(got.unseen
       ? [
@@ -197,6 +200,7 @@ async function pdf(
 }
 /** The letters of a PDF are read on this thread, its pictures on others. */
 const pdfHere = (file: Uint8Array, ms: number, o: Looking) => pdfAside(file, ms, o, true);
+const took = ({ lookedMs = 0 }: Pdf) => `, in ${(lookedMs / 1000).toFixed(1)} s`;
 const MAY_BE_WRONG = "so a letter or a figure here and there may be wrong";
 async function picture(
   body: Uint8Array,

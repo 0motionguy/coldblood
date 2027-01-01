@@ -52,7 +52,7 @@ pub fn of_document(d: bpypdf.Doc, mut fonts: bpypdf.FontCache, most: u64) -> Vec
             _ => page(sheets[i].words, use, body)
         }
         let (a, b) = trimmed(text)
-        if tells_little(text) && shows_sheet(d, d.pages[i]) { out.push_byte(SHOWS) }
+        if shows_sheet(d, d.pages[i]) { out.push_byte(SHOWS) }
         push_all(mut out, text, a, b)
         out.push_byte(0)
     }

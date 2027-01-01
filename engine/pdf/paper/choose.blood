@@ -7,13 +7,15 @@ namespace paper
 priv const MISSING: u8 = 1
 /// Before a page that holds no letter: it is a picture, or empty.
 priv const BARE: u8 = 2
-/// Before one that tells little and holds a large picture: a court or a library stamps a line of letters on a sheet that it has scanned.
+/// Before one that holds a large picture, and tells little: a court or a library stamps a line of letters on a sheet that it has scanned. Or before each that holds one, when somebody wants to look
+/// at all of them: under many a scan lie the letters that a program has read in it.
 priv const SHOWS: u8 = 3
 /// Fewer letters than this are little.
 priv const LITTLE: u64 = 250
 
-/// The pages of both, a zero byte behind each, become one document in the same form. What a font without a map of its letters leaves behind, signs that no reader sees, is gone from it.
-pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
+/// The pages of both, a zero byte behind each, become one document in the same form. What a font without a map of its letters leaves behind, signs that no reader sees, is gone from it. `every`:
+/// whoever holds a large picture is marked, and not only who tells little beside it.
+pub fn chosen(theirs: [u8], mine: [u8], every: bool) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(std.num.max(theirs.len(), mine.len()) + 1024)
     let a: u64 = 0
     let b: u64 = 0
@@ -29,7 +31,7 @@ pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
         }
         match told {
             .Some(page) => {
-                if inked(page) == 0 { out.push_byte(BARE) } else if shows && tells_little(page) { out.push_byte(SHOWS) }
+                if inked(page) == 0 { out.push_byte(BARE) } else if shows && (every || tells_little(page)) { out.push_byte(SHOWS) }
                 push_seen(mut out, page)
             }
             .None => out.push_byte(MISSING)
@@ -78,6 +80,8 @@ priv fn inked(page: [u8]) -> u64 {
             let end = behind_tag(page, i)
             if end > 0 { i = end; continue }
         }
+        // the line that stands for a picture (engine/paper/pictures.blood)
+        if c == 0xEE && i + 2 < page.len() && page[i + 1] == 0x80 && page[i + 2] == 0x80 { i = std.bytes.find_byte(page, i, page.len(), '\n'); continue }
         if c < 0x80 {
             if letter(c) || digit(c) { n += 1 }
             i += 1
@@ -370,7 +374,60 @@ priv fn tears(page: [u8], other: [u8]) -> bool {
     false
 }
 
-priv fn told_by(a: str, b: str) -> str { let all = chosen("$a\u{0}", "$b\u{0}"); all.to_str() ?? "" }
+// --- what was read again ---
+
+/// Under many a scan lie the letters that a program has read in it, good ones or bad ones. `seen` is what was read off the same sheet now: is it the better of the two? It has to hold most of the
+/// letters, and to have fewer words that are none: torn in two ("typi cally", where the other has "typically"), or with a capital or a figure in their middle ("indeX", "l98l").
+pub fn is_better(seen: [u8], layer: [u8]) -> bool {
+    if inked(seen) * 10 < inked(layer) * 7 { return false }
+    let a = words_in(seen)
+    let b = words_in(layer)
+    if a.all.len() < 20 || b.all.len() < 20 { return false }
+    // (in parts of a thousand, for the two have not the same number of words)
+    broken(seen, b) * 1000 / a.all.len() + 5 < broken(layer, a) * 1000 / b.all.len()
+}
+
+/// How many words of `page` are none.
+priv fn broken(page: [u8], other: Words) -> u64 {
+    let n: u64 = 0
+    let before = ""
+    let i: u64 = 0
+    while i < page.len() {
+        let gap = blank(page, i)
+        if gap > 0 { i += gap; continue }
+        let end = i
+        while end < page.len() && blank(page, end) == 0 { end += 1 }
+        let (a, b) = (i, end)
+        i = end
+        while a < b && is_around(page[a]) { a += 1 }
+        while b > a && is_around(page[b - 1]) { b -= 1 }
+        let w = base_text(page[a..b])
+        if is_odd(w) { n += 1 }
+        if before != "" && (other.many.get(before) ?? 0) == 0 && (other.many.get("$before$w") ?? 0) > 0 { n += 1 }
+        before = w
+    }
+    n
+}
+
+/// A small letter before a capital or a figure, or a figure before a small letter. ("McKay" and "pH" are counted as well, on both sides alike.)
+priv fn is_odd(d: [u8]) -> bool {
+    for k in 1..d.len() {
+        let a = d[k - 1]
+        let b = d[k]
+        if a >= 'a' && a <= 'z' && ((b >= 'A' && b <= 'Z') || digit(b)) { return true }
+        if digit(a) && b >= 'a' && b <= 'z' { return true }
+    }
+    false
+}
+
+priv fn told_by(a: str, b: str) -> str { let all = chosen("$a\u{0}", "$b\u{0}", false); all.to_str() ?? "" }
+
+test "what was read again is taken when the letters under the scan were bad, and else not" {
+    let good = "Unfortunately, conventional speculative execution typically provides a limited performance improvement because only a small number of instructions can be speculatively executed in such a system by then."
+    let bad = "Unfortunately, conventional Speculative execution typi cally provides a limited performance improve ment because only a Small number of instructionS can be speculatively executed in Such a sySteM by then."
+    assert is_better(good, bad) && !is_better(bad, good) && !is_better(good, good)
+    assert !is_better("a few words only", bad)
+}
 
 test "a page that lost most of its letters, or whose prices stand in a row, is told by the other" {
     let words = std.text.repeat("All the words of an ordinary page about the ice. ", 6)
@@ -387,10 +444,12 @@ test "a price list is told by the other, and so is a word in two pieces" {
 }
 
 test "what nobody read, what holds no letter, and signs that no reader sees" {
-    let all = chosen("\u{1}\u{0}\u{1}\u{0}\n one\u{7}\u{9b}\u{0}", "\u{1}\u{0}two \n\u{0}one\u{0}---\u{0}")
+    let all = chosen("\u{1}\u{0}\u{1}\u{0}\n one\u{7}\u{9b}\u{0}", "\u{1}\u{0}two \n\u{0}one\u{0}---\u{0}", false)
     assert (all.to_str() ?? "") == "\u{1}\u{0}two\u{0}one\u{0}\u{2}---\u{0}"
     let long = std.text.repeat("letters ", 40)
-    let some = chosen("Page 3 of 12\u{0}$long\u{0}\u{0}", "\u{3}Page 3\u{0}\u{3}$long\u{0}\u{3}\u{0}")
+    let some = chosen("Page 3 of 12\u{0}$long\u{0}\u{0}", "\u{3}Page 3\u{0}\u{3}$long\u{0}\u{3}\u{0}", false)
+    let every = chosen("$long\u{0}\u{E000}1 2 300 400\u{0}", "\u{3}$long\u{0}\u{0}", true)
+    assert every.to_str()?.starts_with("\u{3}letters ") && every.to_str()?.ends_with("\u{0}\u{2}\u{E000}1 2 300 400\u{0}")
     assert some.to_str()?.starts_with("\u{3}Page 3 of 12\u{0}letters ") && some.to_str()?.ends_with("letters\u{0}\u{2}\u{0}")
 }
 

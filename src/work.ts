@@ -17,7 +17,7 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${url}`,
+      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${url}`,
       before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
     let page: Saved;
     if (before) page = before;
@@ -26,9 +26,10 @@ export const WORK: Record<string, Work> = {
         ...reach(o, here),
         sharp: a.sharp,
         foot: a.foot,
+        look: a.look,
         pdf: pdfAside,
         lookMs: here.soonMs,
-        onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
+        onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pictures are read, letter by letter`),
       });
       page = { head: headOf(r), markdown: r.markdown };
     }

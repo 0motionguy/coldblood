@@ -12,10 +12,33 @@ priv struct Item { x0: f64, x1: f64, y: f64, h: f64, s: str, letters: u64, digit
 /// A page or a picture whose lines are found, and how many of its points are one of the page. `bound`: it is a page of a document, and may have a running head and a number.
 pub struct Laid { pub found: eyes.Found, pub k: f64, pub bound: bool }
 
+/// A picture on a page, by its edges in points from the upper left corner; the whole page when `right` is 0.
+@derive(Copy)
+pub struct Part { pub left: u32, pub top: u32, pub right: u32, pub bottom: u32 }
+/// How finely a page is painted of which only a part is to be read: the print in a picture is often small.
+priv const FINE_PART: f64 = 4.0
+
+/// What lies in a part of a page that has `k` points for one of its own.
+priv fn part_of(pic: image.Image, part: Part, k: f64) -> Option<image.Image> {
+    let (a, b) = (edge_of(part.left, k, pic.w), edge_of(part.right, k, pic.w))
+    let (c, e) = (edge_of(part.top, k, pic.h), edge_of(part.bottom, k, pic.h))
+    if b < a + 8 || e < c + 8 { return .None }
+    let pixels: Vec<u8> = Vec.with_capacity((b - a) * (e - c) * 4)
+    let row = pic.w.to_u64() * 4
+    for y in c..e { pixels.push_bytes(pic.pixels[y * row + a * 4..y * row + b * 4]) }
+    .Some(image.Image { w: (b - a).to_u32(), h: (e - c).to_u32(), pixels })
+}
+
+priv fn edge_of(x: u32, k: f64, most: u32) -> u64 { std.num.min((x.to_f64() * k).to_u64(), most.to_u64()) }
+
 /// A page of a PDF with its lines found; none when there is nothing on it. One that holds some letters already (`stamped`) is worth the time only when it is a sheet of paper that somebody scanned.
-pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32, stamped: bool) -> Option<Laid> fails { bpypdf.Error } {
-    let (s, k) = sheet_of(d, num)?
+pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32, stamped: bool, part: Part) -> Option<Laid> fails { bpypdf.Error } {
+    let (s, k) = sheet_of(d, num, if part.right > 0 { FINE_PART } else { FINE })?
     let Sheet { w, h, p, shown, .. } = move s
+    if part.right > 0 {
+        let .Some(pic) = part_of(image.Image { w, h, pixels: p }, part, k) else { return .None }
+        return if painted(pic.pixels) { laid(e, mut fields, move pic, k, false) } else { .None }
+    }
     if !painted(p) || (stamped && (shown < w.to_f64() * h.to_f64() * 0.5 || !is_paper(p))) { return .None }
     laid(e, mut fields, image.Image { w, h, pixels: p }, k, true)
 }
