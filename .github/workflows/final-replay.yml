@@ -1,0 +1,100 @@
+name: crawler comparison
+on:
+  push: { branches: [try-crawl-final-078a] }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Build once and use the same saved site
+        run: |
+          npm ci --ignore-scripts && npm run build
+          git worktree add --detach old 76206a124945349373915f5abb41a6e3d047ef96
+          (cd old && npm ci --ignore-scripts && npm run build)
+          mkdir fresh
+          cp -a dist wasm package.json fresh/
+          cp -a bench/race-crawl race
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Check slowdown cases before and after
+        run: |
+          cp test/coldblood.test.ts old/test/coldblood.test.ts
+          if (cd old && node --test --test-name-pattern "only a majority" test/coldblood.test.ts > ../before.txt); then exit 1; fi
+          grep -E '11 !== 16|11 != 16' before.txt
+          node --test --test-name-pattern "only a majority|the pace" test/coldblood.test.ts
+          node --input-type=module <<'EOF'
+          import "./old/dist/index.js";
+          import "./dist/index.js";
+          import {pace as previous} from "./old/dist/crawl.js";
+          import {pace as current} from "./dist/crawl.js";
+          for (const pace of [previous,current]) {
+            const p=pace(4);
+            for(let i=0;i<12;i++)p.heard(50);
+            p.much();
+            const start=p.room;
+            for(let i=0;i<24;i++)p.heard(900);
+            console.log("CHECKS", start,p.room);
+            if (start!==2 || p.room !== (pace===previous ? 4 : 2)) throw Error("wrong limit");
+          }
+          EOF
+      - name: Replay inside a closed network
+        run: |
+          set -eu
+          image=node:22-trixie-slim
+          docker pull "$image"
+          docker network create --internal trial
+          cat > race/check.mjs <<'EOF'
+          import {createHash} from 'node:crypto';
+          import {readdirSync,readFileSync} from 'node:fs';
+          const hash=createHash("sha256"), files=readdirSync('/tmp/out');
+          for(const s of files.map(f=>readFileSync('/tmp/out/'+f,'utf8')).sort())hash.update(s);
+          console.log(hash.digest("hex"));
+          EOF
+          cat > metrics.mjs <<'EOF'
+          import {readFileSync} from "node:fs";
+          const [report,hash]=readFileSync("output","utf8").trim().split("\n"), r=JSON.parse(report);
+          const area=r.log.reduce((n,p)=>n+p[0]-p[4],0), flight=area/r.log.at(-1)[0];
+          const drops=r.log.filter(p=>!p[3]).length;
+          console.log("RACE",process.argv[2],r.took_ms,r.processor_s,r.memory_mb,r.files,r.right.join("/"),r.obeys_robots,hash,flight.toFixed(1),r.at_once_seen,drops,r.said.match(/HIST .*/)?.[0]);
+          if(r.code||!r.obeys_robots||r.files<530||!hash||r.at_once_seen>16)throw Error(r.said);
+          EOF
+          modes=(old fresh)
+          for p in fixed headers uneven; do
+            delay=/race/$p.json
+            rounds=5
+            if [ "$p" = fixed ]; then delay=50; rounds=9; fi
+            if [ "$p" = uneven ]; then rounds=3; fi
+            docker run -d --rm --name docs --network trial --network-alias docs.race.test --cpuset-cpus 0 -v "$(realpath docs/*):/docs:ro" -v "$PWD/race:/race:ro" "$image" node /race/site.mjs /docs "$delay"
+            trap 'docker stop docs' EXIT
+            for i in $(seq 120); do docker logs docs 2>&1 | grep pages && break || sleep .25; done
+            for i in $(seq 1 "$rounds"); do
+              for j in 0 1; do
+                k=${modes[$(((i+j)%2))]}
+                docker run --rm --network trial --cpuset-cpus 1-3 --memory 2g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=600m,mode=1777 -v "$PWD/race:/race:ro" -v "$PWD/$k/dist:/coldblood/dist:ro" -v "$PWD/$k/wasm:/coldblood/wasm:ro" -v "$PWD/$k/package.json:/coldblood/package.json:ro" "$image" sh -c 'node /race/one.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge && node /race/check.mjs' > output
+                node metrics.mjs "$p-$k" | tee -a results
+                head -n 1 output >> "$p.rows"
+              done
+            done
+            test "$(grep -F "RACE $p-" results | cut -d' ' -f9 | sort -u | wc -l)" -eq 1
+            docker stop docs
+            trap - EXIT
+          done
+          test $(wc -l < results) -eq 34
+          docker build -t race -f - bench/race-crawl <<'EOF'
+          FROM node:22-trixie-slim
+          COPY . /race
+          EOF
+          for p in 50 /race/headers.json /race/uneven.json; do
+            out=$(basename "$p")
+            REPLY_MS="$p" bash bench/race-crawl/race.sh "$(realpath docs/*)" 1 "$out.raw" coldblood
+            node bench/race-crawl/count.mjs "$out.raw" "$(realpath docs/*)" "$out.report"
+            node -e 'const fs=require("node:fs"),r=JSON.parse(fs.readFileSync(process.argv[1]+".report")), d=process.argv[1]==="50"?50:JSON.parse(fs.readFileSync("race/"+process.argv[1]));require("node:assert/strict").deepEqual(r.answer_ms,d);for(const a of [r.crawlers[0].as_it_comes,r.crawlers[0].at_16])if(!a.obeys_robots||a.pages<560||a.ended_with!==0)throw Error("results");' "$out"
+          done
+          cat 50.raw headers.json.raw > mixed
+          if node bench/race-crawl/count.mjs mixed "$(realpath docs/*)" mixed.report; then exit 1; fi
