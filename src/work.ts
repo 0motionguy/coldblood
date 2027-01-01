@@ -4,7 +4,7 @@ import { autopsy } from "./autopsy.ts";
 import { closeChrome, render, type Heard } from "./chrome.ts";
 import { contacts } from "./contacts.ts";
 import { drill, drillText } from "./drill.ts";
-import { crawl, type Crawl } from "./crawl.ts";
+import { walk, type Crawl } from "./crawl.ts";
 import { hands, part, type Hands, type View } from "./drive.ts";
 import { pdfAside } from "./crew.ts";
 import type { Args, Around, Here } from "./mcp.ts";
@@ -127,7 +127,7 @@ function begun(a: Args, o: Around, here: Here): Run {
     turn: Promise.resolve(),
     asking: 0,
   };
-  crawl(web(a.url), {
+  walk(web(a.url), {
     ...reach(o, here),
     max: a.max_pages,
     depth: a.depth,

@@ -204,7 +204,8 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     // (written beside the crawl: one after the other, they held up what the site had answered meanwhile)
     const files: Promise<void>[] = [];
     let broke: Error | undefined;
-    const c = await crawl(rest[0] ?? bad("which website?"), {
+    const run = v.out ? (await import("./crawl.ts")).walk : crawl;
+    const c = await run(rest[0] ?? bad("which website?"), {
       ...options,
       max: number(v.max),
       depth: number(v.depth),
@@ -226,12 +227,13 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     });
     await Promise.all(files);
     if (broke) throw broke;
-    if (!v.out)
+    const total = "pages" in c ? c.pages.length : c.count;
+    if ("pages" in c)
       console.log(v.json ? json(c) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
     console.error(
-      `${c.pages.length} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
+      `${total} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
     );
-    if (!c.pages.length) process.exitCode = 1;
+    if (!total) process.exitCode = 1;
     return;
   }
   for (const [i, target] of [what, ...rest].entries()) {
