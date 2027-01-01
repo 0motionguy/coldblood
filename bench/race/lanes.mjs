@@ -20,6 +20,9 @@ const SHOWN = [
   ["langchain", "LangChain", "Html2Text", "langchain"],
   ["beautifulsoup", "Beautiful Soup", "", "python"],
 ];
+// those written in Blood: how many of them come in before the first that is not
+const BLOOD = /^(?:coldblood|bloodstream|firecrawl-blood|bleedability)$/,
+  quick = [...of.values()].filter((r) => r.name !== "coldblood-sharp" && r.name !== "jina").sort((a, b) => a.seconds - b.seconds);
 const lanes = SHOWN.filter(([id]) => of.has(id)).map(([id, name, tool, icon, call]) => ({ id, name, tool, icon, call, r: of.get(id) })),
   [ours, ...others] = lanes;
 others.sort((a, b) => b.r.right - a.r.right || a.r.seconds - b.r.seconds);
@@ -48,6 +51,7 @@ writeFileSync(
     })),
     ran: new Set([...of.keys()].map((n) => n.replace(/-sharp$/, ""))).size, // (ours stands in the table twice, with and without --sharp)
     // who is quicker: over the 511 pages than the lane that is shown, and on the twelve than we are as we come (within 3 per cent is level)
+    blooded: quick.findIndex((r) => !BLOOD.test(r.name)),
     quicker: named((r) => r.seconds < ours.r.seconds),
     faster: named((r) => r.second > plain.second * 1.03),
     level: named((r) => Math.abs(r.second / plain.second - 1) <= 0.03),

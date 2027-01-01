@@ -257,7 +257,7 @@ function gives(h, x) {
   one.setEnd(words, at + 1);
   const gap = one.getBoundingClientRect(),
     k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width / 2 - h.getBoundingClientRect().left),
-    next = k > 0.84 && k < 1.06 ? k : 1;
+    next = k > 0.84 && k < 1.1 ? k : 1;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
   h.style.fontSize = next === 1 ? "" : `calc(var(--text-head) * ${next.toFixed(3)})`;
@@ -1172,8 +1172,9 @@ const book = (r) =>
     data.rows.forEach(({ right, sum }, p) => {
       const n = right.length - sum.at(-1);
       if (!n) return;
-      r.wells[p].replaceChildren(made("small", { textContent: kind.small(n) }));
-      r.wells[p].firstChild.style.left = n === right.length ? "calc(100% + 4px)" : `${(n / r.places) * 100}%`;
+      const all = n === right.length;
+      r.wells[p].replaceChildren(made("small", { textContent: kind.small(n), className: all ? "all" : "" }));
+      r.wells[p].firstChild.style.left = all ? "calc(100% + 4px)" : `${(n / r.places) * 100}%`;
     }); // (at the end of the red, once all are home)
   })).then(() => {
     if (race !== r || pagesOfRace === r.data) return; // (somebody has chosen another one meanwhile)

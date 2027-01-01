@@ -212,7 +212,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .clock b { font: 900 clamp(3.25rem, 9.5svh, 5.5rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; }
 .clock b { grid-column: 2; }
 .clock span { grid-row: 1; width: 23ch; font-size: var(--text-small); line-height: 1.4; text-align: end; } /* (two lines at the most, and always as wide: the headline beside it must not move) */
-.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(0.375rem, 0.95svh, 1rem); margin-top: var(--space-1); }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(0.375rem, 0.7svh, 1rem); margin-top: var(--space-1); }
 .field li { display: grid; grid-template-columns: 10rem 10.75rem minmax(0, 1fr) 4rem 3.75rem; align-items: center; column-gap: var(--space-2); }
 .field strong { display: flex; align-items: center; gap: 0.625rem; white-space: nowrap; }
 .field strong svg { width: 1.125rem; height: 1.125rem; flex: none; }
@@ -227,7 +227,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .field time.on { color: var(--color-thaw); } /* (still running) */
 .field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
 .field[data-race="site"] i { aspect-ratio: 144 / 4; } /* (576) */
-.field[data-race="stack"] i { aspect-ratio: 88 / 10; } /* (880: four lanes, as much room as the twelve have) */
+.field[data-race="stack"] i { aspect-ratio: 98 / 9; } /* (880: four lanes, as much room as the twelve have) */
 /* the three races lie on one another, and so do their words: whichever is chosen, nothing on the screen moves */
 @media (min-width: 60.01rem) {
   .rows { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -242,6 +242,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 #races span { white-space: pre; }
 #races { margin-bottom: 0.125rem; } /* (the heads of the columns stand at the end of the same line) */
 .field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; z-index: 1; } /* (the thread passes behind it) */
+.field small.all { inset-block: -1px; translate: calc(-100% - 3px) 0; display: grid; align-content: center; padding-block: 0; } /* (a lane that is red from end to end) */
 .field.home small { opacity: 1; transition-duration: 320ms; }
 .field.home.traced small { opacity: 0; transition-duration: 120ms; } /* (under a hand the cells themselves are looked at) */
 /* the race is over: one page through all readers, a thread from cell to cell, and at its end which page it is */
@@ -261,6 +262,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .races ul { display: flex; flex-wrap: wrap; gap: var(--space-1) clamp(var(--space-3), 5vw, var(--space-5)); }
 .races li a { grid-template-columns: auto auto minmax(0, 1fr); } /* (two lines each: the rivals stand beside each other) */
 .races li span { grid-column: 2 / -1; }
+.races small + small { margin-inline-start: 0.5rem; }
 .races a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; column-gap: 0.75rem; font-size: var(--text-small); line-height: 1.4; }
 .races b { grid-row: 1 / 3; font: 900 2.25rem / 1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .races a span { text-decoration: underline; text-decoration-color: var(--color-line); text-underline-offset: 0.3em; }
@@ -465,9 +467,20 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .op:has([role="columnheader"]) { min-height: 1.5rem; }
   .came pre { padding-block: 0.375rem; }
 }
-@media (max-height: 50rem) and (min-width: 62.01rem) { .field { gap: 0.125rem; } #races button { min-height: 1.875rem; } }
+@media (max-height: 50rem) and (min-width: 62.01rem) {
+  .field { gap: 0.125rem; }
+  #races button { min-height: 1.875rem; }
+  #race .after { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+}
+@media (max-height: 46rem) and (min-width: 62.01rem) { /* (the lowest windows: the way to the other races is one line) */
+  .races :is(small, .all span) { display: none; }
+  .races b { font-size: 1.5rem; }
+  .races .all svg { width: 1.5rem; height: 1.5rem; }
+  .which { margin-bottom: -0.375rem; }
+  #race .wide { gap: 0.5rem; }
+}
 @media (max-height: 44rem) and (min-width: 62.01rem) {
-  #race .wide, #cold .low { gap: 0.625rem; }
+  #cold .low { gap: 0.625rem; }
 }
 /* a phone held sideways: the first screen has to hold what the high one holds */
 @media (max-height: 30rem) and (min-width: 40.01rem) {
