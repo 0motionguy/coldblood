@@ -97,25 +97,41 @@ test("a page made by its scripts is read in the browser, and the profile is gone
   assert.equal(s.starts(), 1);
 });
 
+test("a stalled start is replaced once and the next page shares the working browser", { timeout: 30_000 }, async () => {
+  const s = server("stalled");
+  try {
+    assert.match(await s.ask("/a"), /Words that a script has written/);
+    assert.match(await s.ask("/b"), /Words that a script has written/);
+    assert.equal(s.starts(), 2);
+    assert.equal(s.left().length, 1);
+  } finally {
+    s.p.stdin.end();
+    assert.equal(await s.ended, 0, s.said());
+    assert.deepEqual(s.left(), []);
+  }
+});
+
 test(
   "a browser that never answers, and one that does not start: the page is told as it came, and says why, and it is not tried with every page",
   { timeout: 30_000 },
   async () => {
     for (const how of ["silent", "broken"]) {
-      const s = server(how),
-        t = performance.now(),
-        first = await s.ask("/a");
-      assert.match(
-        first,
-        /made by its scripts, and the browser could not show them: the browser on this computer does not start for this program/,
-        how,
-      );
-      assert.deepEqual(s.left(), [], `${how}: nothing is kept of it`);
-      await s.ask("/b");
-      assert.ok(performance.now() - t < 8_000 && s.starts() === 1, `${how}: ${s.starts()} starts`);
-      s.p.stdin.end();
-      assert.equal(await s.ended, 0, s.said());
-      assert.deepEqual(s.left(), [], how);
+      const s = server(how);
+      try {
+        for (const path of ["/a", "/b"]) {
+          assert.match(
+            await s.ask(path),
+            /made by its scripts, and the browser could not show them: the browser on this computer does not start for this program/,
+            how,
+          );
+          assert.equal(s.starts(), how === "silent" ? 2 : 1, how);
+          assert.deepEqual(s.left(), [], `${how}: nothing is kept of it`);
+        }
+      } finally {
+        s.p.stdin.end();
+        assert.equal(await s.ended, 0, s.said());
+        assert.deepEqual(s.left(), [], how);
+      }
     }
   },
 );
