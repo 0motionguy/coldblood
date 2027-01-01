@@ -7,6 +7,19 @@ permissions: { contents: read }
 concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 3be56d3706ae778c460cc5582b4b7fae965d174c, path: baseline, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24 }
+      - run: node --no-liftoff bench/page-build.mjs
+
   # The tests need no internet: every page they read stands on the same machine
   test:
     strategy:
