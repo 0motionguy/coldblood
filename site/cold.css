@@ -241,7 +241,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .after { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-5); }
 /* the other races: our number, what it is, and the one most people know beside it */
 .races { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: clamp(var(--space-2), 2.4vw, var(--space-4)); padding-top: 0.75rem; box-shadow: inset 0 1px var(--color-line); }
-.races ul { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2); } /* (three lines each: the two with two rivals have what they are in one) */
+.races ul { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) minmax(0, 1fr); gap: clamp(var(--space-2), calc(10vw - 7rem), var(--space-4)); } /* (three lines each: the two with two rivals have what they are in one) */
 .races a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; column-gap: 0.75rem; font-size: var(--text-small); line-height: 1.4; }
 .races b { grid-row: 1 / 3; font: 900 2.25rem / 1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .races a span { text-decoration: underline; text-decoration-color: var(--color-line); text-underline-offset: 0.3em; }
