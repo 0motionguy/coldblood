@@ -1,0 +1,25 @@
+name: Public reading comparison
+on:
+  push:
+    branches: [try-public-reads-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: after, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: before, ref: 8e1fd6515fa0b069fad5b8db0290c048ad463b09, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24 }
+      - run: |
+          cd after
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run build
+          npm pack --silent --ignore-scripts
+          tar -xzf coldblood-*.tgz
+      - run: node after/bench/public-read-check.mjs
+      - run: cd after && npm test
