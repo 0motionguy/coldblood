@@ -46,20 +46,20 @@ priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
     let gap = (next - end) / body
     // A tightly set group of lines must identify itself as publication details.
     let stack = near[n - 1].start > edge + body * 0.55
-    let numbered = false
+    let numbers: u64 = 0
     let imprint = false
     for k in 0..n {
         let l: view ProjectedLine = lines[near[k].index]
         let t = trim_both(l.text)
-        if t.is_empty() || t.len() > 320 { return }
+        if t.is_empty() || t.len() > 320 || t.contains("$") || t.contains("€") || t.contains("£") { return }
         let page_number = t.len() <= 5 && is_digits(t)
-        if page_number { numbered = true }
+        if page_number { numbers += 1 }
         if stack {
             if edge > height * 0.075 || gap < 1.25 || t.len() > 150 || caption_label(t) || (!page_number && l.dominant_font_size > body * 1.04) { return }
             if publication_line(t) { imprint = true }
         }
     }
-    if stack && !imprint { return }
+    if numbers > 1 || (stack && !imprint) { return }
     for k in 0..n {
         let i = near[k].index
         if stack { out.insert(i); continue }
@@ -67,22 +67,25 @@ priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
         let t = trim_both(l.text)
         let mark = MarginRow {
             top, edge: edge / height, gap, size: l.dominant_font_size / body
-            bold: l.all_bold, italic: l.all_italic, pieces: n, numbered: numbered || has_folio(t, gap, top)
+            bold: l.all_bold, italic: l.all_italic, pieces: n, numbered: numbers == 1 || has_folio(t, gap, top, l.bbox, page.page_width)
         }
         if running_row(mark, t) { out.insert(i) }
     }
 }
 
 /// A title and its number may come in one piece. Keep years, chapters and prices as in the text pass.
-priv fn has_folio(t: str, gap: f32, top: bool) -> bool {
-    if t.len() < 9 || t.len() > 140 || gap < 0.8 { return false }
+priv fn has_folio(t: str, gap: f32, top: bool, box: Rect, width: f32) -> bool {
+    if t.len() < 9 || t.len() > 140 || gap < 0.8 || width <= 0.0 { return false }
+    let left = box.x <= width * 0.35
+    let right = box.x + box.width >= width * 0.65
     let first = first_char(t)
-    if first == 'i' || first == 'x' || first == 'v' {
+    if left && (first == 'i' || first == 'x' || first == 'v') {
         let w = words_of(t)
         if w.len() >= 3 && is_small_roman(w[0]) && is_uppercase(first_char(w[1])) { return true }
     }
     let before = is_ascii_digit(first)
-    if !before && (!is_ascii_digit(last_char(t)) || gap >= 4.0) { return false }
+    if before && !left { return false }
+    if !before && (!right || !is_ascii_digit(last_char(t)) || gap >= 4.0) { return false }
     let .Some((kind, num)) = edge_kind(t, top, false) else { return false }
     if kind == .Page { return true }
     let .Some(value) = num else { return false }
@@ -91,12 +94,15 @@ priv fn has_folio(t: str, gap: f32, top: bool) -> bool {
 }
 
 test "a number may be part of a running title, or belong to the words before it" {
-    assert has_folio("164 Adam North", 1.5, true)
-    assert has_folio("xxiv The handbook of water", 1.5, true)
-    assert has_folio("The study of ice 39", 1.5, true)
-    assert !has_folio("Chapter 21", 1.5, true)
-    assert !has_folio("Total price 50", 1.5, false)
-    assert !has_folio("Winter of 1993", 1.5, true)
+    let left = Rect { x: 60.0, width: 210.0 }
+    let right = Rect { x: 330.0, width: 210.0 }
+    assert has_folio("164 Adam North", 1.5, true, left, 600.0)
+    assert has_folio("xxiv The handbook of water", 1.5, true, left, 600.0)
+    assert has_folio("The study of ice 39", 1.5, true, right, 600.0)
+    assert !has_folio("The study of ice 39", 1.5, true, left, 600.0)
+    assert !has_folio("Chapter 21", 1.5, true, right, 600.0)
+    assert !has_folio("Total price 50", 1.5, false, right, 600.0)
+    assert !has_folio("Winter of 1993", 1.5, true, right, 600.0)
 }
 
 priv const SHEET_WORDS: [str; 14] = ["page", "pg", "p", "seite", "página", "pagina", "pág", "pag", "стр", "blad", "sida", "side", "strona", "str"]

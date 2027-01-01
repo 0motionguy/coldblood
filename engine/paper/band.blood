@@ -14,12 +14,13 @@ struct MarginRow {
 }
 
 fn publication_line(t: str) -> bool {
-    t.contains("©") || t.contains("Copyright") || t.contains("ISSN") || t.contains("Vol.") || t.contains("Volume ") ||
-        t.contains(", v. ") || t.contains("et al.") || t.starts_with("www.") || t.starts_with("https://") || t.starts_with("http://")
+    t.contains("©") || t.starts_with("Copyright ") || t.contains("ISSN") || t.contains("Vol.") ||
+        (t.contains("Volume ") && t.contains(",")) || t.contains(", v. ") || t.ends_with("et al.") ||
+        t.contains("et al.:") || t.starts_with("www.") || t.starts_with("https://") || t.starts_with("http://")
 }
 
 fn caption_label(t: str) -> bool {
-    for label in ["Figure ", "Fig. ", "Table ", "FIGURE ", "FIG. ", "TABLE "] {
+    for label in ["Figure ", "Fig. ", "Fig ", "Table ", "FIGURE ", "FIG. ", "FIG ", "TABLE "] {
         if t.starts_with(label) { return true }
     }
     false
@@ -38,7 +39,7 @@ fn running_row(row: MarginRow, text: str) -> bool {
         if c >= '0' && c <= '9' { digits += 1 }
     }
     let page = digits > 0 && digits <= 5 && digits == text.len()
-    if !page && upper + lower == 0 { return false }
+    if !page && upper + lower < 2 { return false }
     let caps = upper >= 4 && lower == 0
     let imprint = publication_line(text)
     if caption_label(text) { return false }
@@ -80,4 +81,6 @@ test "a running head needs space and a margin, a large heading and a busy table 
     row.edge = 0.03
     assert !running_row(row, "Summer observations")
     assert !running_row(row, "FIPS 197")
+    assert !running_row(row, "Volume of water")
+    assert !running_row(row, "The method of Jones et al. (1997)")
 }
