@@ -21,26 +21,33 @@ db.exec(`
   );
 `);
 const lookup = db.prepare("SELECT * FROM jobs WHERE id = ?");
-const add = db.prepare("INSERT INTO jobs(id, digest, input) VALUES (?, ?, ?)");
+const add = db.prepare("INSERT INTO jobs(id, digest, input, attempts) VALUES (?, ?, ?, 1)");
 const size = db.prepare("SELECT count(*) AS n FROM jobs");
 const begin = db.prepare("UPDATE jobs SET attempts = attempts + 1 WHERE id = ?");
 const save = db.prepare("UPDATE jobs SET input = NULL, answer = ? WHERE id = ?");
 const ack = db.prepare("DELETE FROM jobs WHERE id = ? AND answer IS NOT NULL");
 
-function finish({ id, input, answer, attempts }) {
-  if (answer !== null) return answer;
-  if (attempts < 2) {
-    begin.run(id);
-    try {
-      const { html, url, status, sharp, foot } = JSON.parse(input);
-      answer = JSON.stringify({ id, ...seen(html, url, status, { sharp, foot }) });
-      if (Buffer.byteLength(answer) > maxLine) answer = JSON.stringify({ id, error: "answer too large" });
-    } catch {
-      answer = JSON.stringify({ id, error: "could not read page" });
-    }
-  } else answer = JSON.stringify({ id, error: "interrupted twice" });
+function record(id, answer) {
   save.run(answer, id);
   return answer;
+}
+
+function read(id, { html, url, status, sharp, foot }) {
+  let answer;
+  try {
+    answer = JSON.stringify({ id, ...seen(html, url, status, { sharp, foot }) });
+    if (Buffer.byteLength(answer) > maxLine) answer = JSON.stringify({ id, error: "answer too large" });
+  } catch {
+    answer = JSON.stringify({ id, error: "could not read page" });
+  }
+  return record(id, answer);
+}
+
+function finish({ id, input, answer, attempts }) {
+  if (answer !== null) return answer;
+  if (attempts >= 2) return record(id, JSON.stringify({ id, error: "interrupted twice" }));
+  begin.run(id);
+  return read(id, JSON.parse(input));
 }
 
 function handle(request) {
@@ -58,12 +65,13 @@ function handle(request) {
   if (!base || !["http:", "https:"].includes(base.protocol) || base.username || base.password) return error("invalid base URL");
   if (typeof html !== "string" || typeof sharp !== "boolean" || typeof foot !== "boolean" ||
       !Number.isInteger(status) || status < 100 || status > 599) return error("invalid page");
-  const input = JSON.stringify({ url, html, status, sharp, foot });
+  const page = { url, html, status, sharp, foot };
+  const input = JSON.stringify(page);
   const digest = createHash("sha256").update(input).digest("hex");
   if (old) return old.digest === digest ? finish(old) : error("id already used");
   if (size.get().n >= 32) return error("full");
   add.run(id, digest, input);
-  return finish(lookup.get(id));
+  return read(id, page);
 }
 
 function reply(line) {
