@@ -147,7 +147,9 @@ test("an agent that sees only the names of the tools is told what they are for, 
     (await ask("initialize", { protocolVersion: "2025-11-25" })).result.instructions,
   ];
   assert.equal(a, b);
-  for (const word of ["web page", "PDF", "website", "built with", "search"]) assert.ok(a.includes(word), word);
+  for (const word of ["web page", "PDF", "website", "built with", "search", "use_page"]) assert.ok(a.includes(word), word);
+  const away = (await ask("initialize", { protocolVersion: "2025-11-25" }, { here: { browser: false } })).result.instructions;
+  assert.ok(!away.includes("use_page"), "where there is no browser nobody hears of it");
   assert.ok(a.length < 1000, `${a.length} letters`);
 });
 
