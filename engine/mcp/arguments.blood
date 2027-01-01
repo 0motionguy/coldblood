@@ -116,3 +116,29 @@ fn number_word(word: str) -> Option<f64> {
     if t.is_empty() { return .None }
     (try std.json.decode<f64>(t)).ok()
 }
+
+test "arguments as models write them, and what is said when they cannot be meant" {
+    let fields = fields_of(std.json.Value.parse("{\"properties\":{\"url\":{\"type\":\"string\"},\"most\":{\"type\":\"integer\",\"default\":10,\"minimum\":1,\"maximum\":200},\"from\":{\"type\":\"integer\",\"minimum\":0},\"links\":{\"type\":\"boolean\",\"default\":true},\"only\":{\"type\":\"array\"}}}") ?? .Null)
+    for (given, wanted) in [
+        ("{}", "{\"most\":10,\"links\":true}|"),
+        ("{\"url\":\"a\",\"most\":\" 20 \",\"links\":\"false\"}", "{\"url\":\"a\",\"most\":20,\"links\":false}|"),
+        ("{\"most\":999,\"from\":-5}", "{\"most\":200,\"from\":0,\"links\":true}|`most` goes up to 200"),
+        ("{\"most\":0}", "{\"most\":1,\"links\":true}|"),
+        ("{\"most\":null,\"only\":\"/a\"}", "{\"most\":10,\"links\":true,\"only\":[\"/a\"]}|"),
+        ("{\"only\":\"[\\\"/a\\\",\\\"/b\\\"]\"}", "{\"most\":10,\"links\":true,\"only\":[\"/a\",\"/b\"]}|"),
+        ("{\"only\":[\"\",\"/a\"]}", "{\"most\":10,\"links\":true,\"only\":[\"/a\"]}|"),
+        ("{\"most\":\"many\"}", "`most` has to be a whole number|"),
+        ("{\"most\":\"\"}", "`most` has to be a whole number|"),
+        ("{\"links\":1}", "`links` has to be true or false|"),
+        ("{\"url\":[\"a\"]}", "`url` has to be a text|"),
+        ("{\"only\":[1]}", "`only` has to be a list of texts, for example [\"/docs\"]|"),
+        ("{\"size\":1}", "read knows no `size`. It takes: url, most, from, links, only|"),
+    ] {
+        let notes: Vec<str> = []
+        let said = match try checked("read", fields, std.json.Value.parse(given) ?? .Null, mut notes) {
+            .Ok(a) => a
+            .Err(e) => e.why.clone()
+        }
+        assert "$said|${std.text.join(notes, "; ")}" == wanted
+    }
+}

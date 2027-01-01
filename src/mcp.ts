@@ -119,7 +119,7 @@ const toolsOf = (here: Here): Tool[] => [
 type McpEngine = Common & {
   door_new(spec: number, bytes: number): bigint;
   door_take(door: bigint, buffer: number, room: number, bytes: number): number;
-  door_give(door: bigint, buffer: number, room: number, bytes: number, no: bigint, wrong: number): number;
+  door_give(door: bigint, buffer: number, room: number, bytes: number, text: number, no: bigint, wrong: number): number;
   door_tell(door: bigint, buffer: number, room: number, bytes: number, no: bigint, done: number, of: number): number;
   door_more(door: bigint, buffer: number, room: number): number;
 };
@@ -163,17 +163,15 @@ function openDoor(here: Here) {
       const lines = dec.decode(new Uint8Array(e.memory.buffer, at, n)).split("\n");
       return lines.slice(0, -1);
     } catch (cause) {
-      begin(); // (the broken one is thrown away)
+      begin(); // (the broken one is thrown away, and with it what it knew of the calls that run)
       throw cause;
     }
   };
   begin();
   return {
     take: (line: string) => ask(line, (n) => e.door_take(door, at, room, n)),
-    give: (no: number, { text, data, wrong }: Said) => {
-      const said = text.replaceAll("\0", ""); // (a zero byte is what stands between a text and its data, and a page may hold one)
-      return ask(data === undefined ? said : `${said}\0${data}`, (n) => e.door_give(door, at, room, n, BigInt(no), +!!wrong));
-    },
+    give: (no: number, { text, data = "", wrong }: Said) =>
+      ask(text + data, (n) => e.door_give(door, at, room, n, data ? enc.encode(text).length : n, BigInt(no), +!!wrong)),
     tell: (no: number, done: number, of: number, what: string) => ask(what, (n) => e.door_tell(door, at, room, n, BigInt(no), done, of)),
   };
 }
@@ -221,57 +219,73 @@ export async function answer(m: Request, o: Around = {}): Promise<object | undef
 /** The agent is gone, or this program is told to end: nothing goes on by itself, and no browser stays behind. */
 export const stop = async (): Promise<void> => (await brought)?.end();
 export function serve(own: Partial<Here> = {}): Promise<void> {
+  /** Somebody who waits for an answer: the message that asked for it, and how it is told. */
+  type Waits = { asked: string; say: (line: string) => void };
   const here = { ...OWN, ...own },
     door = openDoor(here),
-    open = new Map<number, AbortController>(),
+    open = new Map<number, Waits & { off: AbortController }>(),
     busy = new Set<Promise<void>>(),
-    put = (line: string) => void process.stdout.write(`${line}\n`),
-    broke = (e: unknown) => put(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: String((e as Error)?.message ?? e) } }));
-  const act = (lines: string[], say: (line: string) => void): void => {
-    for (const l of lines) {
-      if (l[0] === "<") say(l.slice(1));
-      else if (l[0] === "-") open.get(Number(l.slice(1)))?.abort();
-      else begin(JSON.parse(l.slice(1)), say);
+    put = (line: string) => void process.stdout.write(`${line}\n`);
+  const fault = ({ asked, say }: Waits, message: string): void => {
+    let id: unknown;
+    try {
+      id = JSON.parse(asked).id;
+    } catch {
+      /* it has none that could be read */
+    }
+    say(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message } }));
+  };
+  /** Does it, and when the engine breaks over it tells everybody who waits: the new one knows none of the calls that run. */
+  const safely = (go: () => void, who?: Waits): void => {
+    try {
+      go();
+    } catch {
+      const all = [...open.values()];
+      open.clear();
+      if (who) fault(who, "this message is too large, or takes too much work to read");
+      for (const one of all) {
+        one.off.abort();
+        fault(one, "another message took too much work, and the server began anew: please ask again");
+      }
     }
   };
-  const begin = (wanted: Wanted, say: (line: string) => void): void => {
-    const off = new AbortController(),
-      { no } = wanted,
-      tell = (done: number, of: number, what: string) => act(door.tell(no, done, of, what), put);
-    open.set(no, off);
-    const run = doing(wanted, { here, signal: off.signal, tell }, here)
-      .then((said) => act(door.give(no, said), say))
-      .catch(broke)
-      .finally(() => {
-        open.delete(no);
-        busy.delete(run);
-      });
+  const act = (lines: string[], who: Waits): void => {
+    for (const l of lines) {
+      if (l[0] === "<") who.say(l.slice(1));
+      else if (l[0] === "-") open.get(Number(l.slice(1)))?.off.abort();
+      else begin(JSON.parse(l.slice(1)), who);
+    }
+  };
+  const begin = (wanted: Wanted, who: Waits): void => {
+    const { no } = wanted,
+      own = { ...who, off: new AbortController() },
+      still = () => open.get(no) === own,
+      tell = (done: number, of: number, what: string) =>
+        void (still() && safely(() => act(door.tell(no, done, of, what), { ...who, say: put })));
+    open.set(no, own);
+    const run = doing(wanted, { here, signal: own.off.signal, tell }, here).then((said) => {
+      if (still()) safely(() => act(door.give(no, said), who));
+      if (still()) open.delete(no);
+      busy.delete(run);
+    });
     busy.add(run);
   };
+  const ask = (who: Waits) => safely(() => act(door.take(who.asked), who), who);
   const take = (line: string): void => {
     if (!line.trim()) return;
-    try {
-      heard(line);
-    } catch (e) {
-      broke(e);
-    }
-  };
-  const heard = (line: string): void => {
     // (the standard of March 2025 lets an agent put several into one line, and wants their answers in one)
-    if (!line.trimStart().startsWith("[") || line.length > 1_000_000) return act(door.take(line), put);
     let all: unknown;
-    try {
-      all = JSON.parse(line);
-    } catch {
-      /* the engine says what is wrong with it */
-    }
-    if (!Array.isArray(all) || !all.length) return act(door.take(line), put);
+    if (line.trimStart().startsWith("[") && line.length <= 1_000_000)
+      try {
+        all = JSON.parse(line);
+      } catch {
+        /* the engine says what is wrong with it */
+      }
+    if (!Array.isArray(all) || !all.length) return ask({ asked: line, say: put });
     const said: string[] = [],
       wants = all.filter((m) => m?.id !== undefined && m?.id !== null).length;
-    for (const m of all)
-      act(door.take(JSON.stringify(m)), (one) => {
-        if (said.push(one) === wants) put(`[${said.join(",")}]`);
-      });
+    const say = (one: string) => void (said.push(one) === wants && put(`[${said.join(",")}]`));
+    for (const m of all) ask({ asked: JSON.stringify(m), say });
   };
   // the agent is gone: what it still waits for is finished, what goes on by itself is not; and where nobody can hear it any more, nothing is
   return new Promise((done) => {
@@ -280,7 +294,7 @@ export function serve(own: Partial<Here> = {}): Promise<void> {
     const end = async (now: boolean) => {
       if (over && !now) return;
       over = true;
-      if (now) for (const off of open.values()) off.abort();
+      if (now) for (const { off } of open.values()) off.abort();
       else await Promise.allSettled([...busy]);
       await stop();
       done();

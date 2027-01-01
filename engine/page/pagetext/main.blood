@@ -30,6 +30,22 @@ pub fn page_select(mut page: [u8], bytes: u32, question: [u8]) -> u32 {
     give(answer, mut page)
 }
 
+/// A look at the raw page (extract.looks): "1", the site turned a reader away; "2", its scripts have to run before there is anything to read; "3", both; "0", neither. `letters`: how
+/// much there was to read.
+@export("page_look")
+pub fn page_look(mut page: [u8], bytes: u32, letters: u32) -> u32 {
+    if page.len() == 0 { return 1 }
+    page[0] = (48 + extract.looks(page[..bytes], letters.to_u64())).to_u8()
+    1
+}
+
+/// Its title, a zero byte, and roughly what a person sees of it (extract.shown).
+@export("page_shown")
+pub fn page_shown(mut page: [u8], bytes: u32) -> u32 {
+    let answer = extract.shown(page[..bytes])
+    give(answer.view_range(0, answer.len()), mut page)
+}
+
 /// A page that its host has in UTF-16, as every JavaScript program has its texts: `letters` of two bytes each stand in `page` from `from` on, and become UTF-8 from its beginning on.
 /// Tells how many bytes. There has to be room for three bytes a letter, with the text at the end: then nothing is written over that is still to be read.
 @export("page_utf8")

@@ -1,0 +1,963 @@
+/// What one program says: the addresses it asks for data, the lines it keeps open, what it makes of the browser, the libraries it carries, the names of its questions, the pages of the site
+/// that it knows, and where the site's other programs lie. Each place that the walk found is read here. Nothing that looks like a key is told, and every finding says where it stands.
+namespace places
+
+/// The lists of an answer, each the inside of one in JSON.
+struct Found {
+    /// What the file is called.
+    file: str
+    doors: std.bytes.Bytes
+    talks: std.bytes.Bytes
+    lines: std.bytes.Bytes
+    runs: std.bytes.Bytes
+    libraries: std.bytes.Bytes
+    operations: std.bytes.Bytes
+    functions: std.bytes.Bytes
+    routes: std.bytes.Bytes
+    files: std.bytes.Bytes
+    /// What was told already, a letter for its kind in front.
+    told: Set<str>
+    /// Whether the program carries the whole client of another service along, once somebody has looked, and how many addresses were left out as that service's.
+    client: Option<bool> = .None
+    kept: u64 = 0
+}
+
+/// More of a kind than this are not told of one program.
+const MOST: u64 = 20_000
+
+/// {"doors":[[method,address,where],...],"client":[its name,how many addresses are its own] or [],"talks":["https://host..."],"lines":[[name,address,where],...],"runs":[[name,where],...],
+/// "libraries":[[name,version,where],...],"operations":[...],"functions":[...],"routes":[...],"files":[...]}. `file`: what the program is called.
+pub fn tell(file: str, all: [u8]) -> std.bytes.Bytes {
+    // (a place has 27 bits)
+    let d = all[..std.num.min(all.len(), 134217727)]
+    let by: Vec<Vec<u64>> = []
+    for _ in 0..KINDS { by.push([]) }
+    for x in walk(d) { by[(x >> 27).to_u64()].push((x & 134217727).to_u64()) }
+    let f = Found {
+        file: file.clone()
+        doors: std.bytes.Bytes.new(), talks: std.bytes.Bytes.new(), lines: std.bytes.Bytes.new(), runs: std.bytes.Bytes.new(), libraries: std.bytes.Bytes.new()
+        operations: std.bytes.Bytes.new(), functions: std.bytes.Bytes.new(), routes: std.bytes.Bytes.new(), files: std.bytes.Bytes.new()
+        told: Set.new()
+    }
+    f.fetched(d, by[FETCH.to_u64()])
+    f.pieced(d, by[TEMPLATE.to_u64()])
+    f.called(d, by[CALL.to_u64()])
+    f.written(d, by[TEXT.to_u64()])
+    f.made(d, by[MADE.to_u64()])
+    f.kept_open(d, by[HOST.to_u64()], by[WORD.to_u64()])
+    f.used(d, by[NAVIGATOR.to_u64()], by[OPEN.to_u64()], by[WASM.to_u64()], by[CONTEXT.to_u64()])
+    f.carried(d, by[VERSION.to_u64()], by[NAMED.to_u64()], by[SENTRY.to_u64()], by[BANNER.to_u64()])
+    f.questions(d, by[QUESTION.to_u64()], by[OPERATION.to_u64()], by[SERVER.to_u64()])
+    f.pages(d, by[PATH.to_u64()])
+    f.others(d, by[PARTS.to_u64()], by[FILE.to_u64()])
+
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("{\"doors\":[")
+    out.push_bytes(f.doors)
+    out.push_str("],\"client\":[")
+    if f.kept > 0 { out.push_str("\"$CLIENT\",${f.kept}") }
+    for (name, list) in [("talks", f.talks.view_of()), ("lines", f.lines.view_of()), ("runs", f.runs.view_of()), ("libraries", f.libraries.view_of()), ("operations", f.operations.view_of()), ("functions", f.functions.view_of()), ("routes", f.routes.view_of()), ("files", f.files.view_of())] {
+        out.push_str("],\"$name\":[")
+        out.push_bytes(list)
+    }
+    out.push_str("]}")
+    out
+}
+
+/// Adds a row of texts to a list.
+priv fn row(mut list: std.bytes.Bytes, cells: Vec<str>) {
+    list.push_str(if list.is_empty() { "[" } else { ",[" })
+    for i in 0..cells.len() {
+        if i > 0 { list.push_byte(',') }
+        std.json.push_str(mut list, cells[i])
+    }
+    list.push_byte(']')
+}
+priv fn item(mut list: std.bytes.Bytes, text: str) {
+    if !list.is_empty() { list.push_byte(',') }
+    std.json.push_str(mut list, text)
+}
+
+/// Whether this was not told yet; from now on it is.
+priv fn Found.once(mut f: Found, kind: str, text: str) -> bool { f.told.len() < MOST && f.told.insert("$kind $text") }
+
+/// The words around a place, for a person: no key among them, no letter cut in two.
+priv fn near(file: str, d: [u8], at: u64) -> str {
+    let before = safe(d[if at > 80 { at - 80 } else { 0 }..at])
+    let behind = safe(d[at..std.num.min(d.len(), at + 140)])
+    let words = std.bytes.Bytes.with_capacity(96)
+    let n = before.len()
+    words.push_bytes(before.view_range(if n > 14 { n - 14 } else { 0 }, n))
+    words.push_bytes(behind.view_range(0, std.num.min(behind.len(), 76)))
+    "$file: ${short(meant(words), 88)}"
+}
+
+/// On one line, and cut when it is longer than so many letters.
+priv fn short(text: str, most: u64) -> str {
+    let d: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let gap = false
+    let i: u64 = 0
+    while i < d.len() {
+        let n = wide_blank(d, i)
+        if n > 0 {
+            gap = out.len() > 0
+            i += n
+            continue
+        }
+        if gap { out.push_byte(' ') }
+        gap = false
+        out.push_byte(d[i])
+        i += 1
+    }
+    let b: [u8] = out.view_of()
+    if units(b) <= most { return std.text.from_utf8_lossy(b) }
+    "${std.text.from_utf8_lossy(b[..first(b, most - 1)])}…"
+}
+
+/// How many bytes the blank at `i` has, in any script; 0 when there is none.
+priv fn wide_blank(d: [u8], i: u64) -> u64 {
+    let c = d[i]
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 0xC2 || c > 0xEF { return 0 }
+    if here(d, i, b"\xC2\xA0") { return 2 }
+    for b in [b"\xE1\x9A\x80", b"\xE2\x80\xA8", b"\xE2\x80\xA9", b"\xE2\x80\xAF", b"\xE2\x81\x9F", b"\xE3\x80\x80", b"\xEF\xBB\xBF"] { if here(d, i, b) { return 3 } }
+    if here(d, i, b"\xE2\x80") && i + 2 < d.len() && d[i + 2] >= 0x80 && d[i + 2] <= 0x8A { 3 } else { 0 }
+}
+
+/// How many bytes the first letters have, as many as JavaScript counts to `most`.
+fn first(d: [u8], most: u64) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        let size: u64 = if d[i] >= 0xF0 { 4 } else if d[i] >= 0xE0 { 3 } else if d[i] >= 0xC0 { 2 } else { 1 }
+        n += if size == 4 { 2 } else { 1 }
+        if n > most { break }
+        i += size
+    }
+    std.num.min(i, d.len())
+}
+
+priv fn holds(d: [u8], word: [u8]) -> bool { std.bytes.find(d, 0, d.len(), word) < d.len() }
+
+// --- data doors: by the call, or by an address that only a program would write ---
+
+/// The name of that client. Its hundreds of addresses are that service's doors and not this site's. (vercel.com, 31 December 2026: 456 of 584 were Datadog's.)
+const CLIENT: str = "Datadog API client"
+
+priv fn Found.is_clients(mut f: Found, d: [u8], told: [u8]) -> bool {
+    let i: u64 = if here(told, 0, b"/api/v") { 6 } else if here(told, 0, b"/v") { 2 } else { return false }
+    if i + 1 >= told.len() || (told[i] != '1' && told[i] != '2') || told[i + 1] != '/' { return false }
+    if f.client is .Some(known) { return known }
+    let has = holds(d, b"appKeyAuth") && holds(d, b"equestContext(")
+    f.client = .Some(has)
+    has
+}
+
+/// The address `said` as it is told, when it is a door of this site: because somebody asks for it (`sure`), or because only a program would write it so. It stands from `at` to `end`.
+priv fn Found.address(mut f: Found, d: [u8], said: [u8], at: u64, end: u64, sure: bool) -> Option<str> {
+    if is_paper(said) { return .None }
+    let told = plain(said)?
+    let t: [u8] = told
+    let ending = t[lead(t)..]
+    if !sure && (!is_api(ending) || is_docs(ending)) { return .None }
+    if f.is_clients(d, t) {
+        f.kept += 1
+        return .None
+    }
+    if said[0] != '/' || (said.len() > 1 && said[1] == '/') { return .Some(told) }
+    let .Some(name) = front(d, at, end) else { return .Some(told) }
+    .Some("{$name}$told")
+}
+
+/// What the program joins on in front of an address: the name in `base + "/api/x"`, an empty one for `new URL("/api/x", base)`. None when the address stands for itself.
+priv fn front(d: [u8], at: u64, end: u64) -> Option<str> {
+    let from = if at > AROUND { at - AROUND } else { 0 }
+    let i = at
+    if i > from && blank(d[i - 1]) { i -= 1 }
+    if i > from && d[i - 1] == '+' {
+        i -= 1
+        if i > from && blank(d[i - 1]) { i -= 1 }
+        if i > from && d[i - 1] == ')' {
+            let k = i - 1
+            while k > from && d[k - 1] != '(' && d[k - 1] != ')' { k -= 1 }
+            if k == from || d[k - 1] == ')' || i - 1 - k > 40 { return .None }
+            i = k - 1
+        }
+        let start = i
+        while start > from && of_name(d[start - 1]) { start -= 1 }
+        if start == i { return .None }
+        return .Some(if i - start > 2 { std.text.from_utf8_lossy(d[start..i]) } else { "" })
+    }
+    if !quote(d[at]) || !ends(d, at, b"new URL(") || (at > 8 && named(d[at - 9])) { return .None }
+    let k = past_one(d, end)
+    if k >= d.len() || d[k] != ',' { return .None }
+    k = past_one(d, k + 1)
+    // (the page's own address is no other beginning)
+    let dot = k
+    while dot < d.len() && dot < k + 10 && named(d[dot]) { dot += 1 }
+    if here(d, k, b"location") || (dot > k && here(d, dot, b".location")) { .None } else { .Some("") }
+}
+
+priv fn Found.door(mut f: Found, method: str, address: str, d: [u8], at: u64) {
+    if f.once("door", "$method $address") { row(mut f.doors, [method.clone(), address.clone(), near(f.file, d, at)]) }
+}
+
+/// `fetch("/x")`, `fetch(base + "/x", {method:"POST"})`.
+priv fn Found.fetched(mut f: Found, d: [u8], places: Vec<u64>) {
+    let past: u64 = 0
+    for at in places {
+        if at < past { continue }
+        let k = past_blanks(d, at + 6)
+        let q = k
+        if q < d.len() && !quote(d[q]) {
+            let e = k
+            while e < d.len() && (of_name(d[e]) || d[e] == '.') { e += 1 }
+            if e == k || e - k > 40 { continue }
+            e = past_one(d, e)
+            if e >= d.len() || d[e] != '+' { continue }
+            q = past_one(d, e + 1)
+        }
+        if q >= d.len() || !quote(d[q]) { continue }
+        past = q
+        let .Some(a) = joined(d, q) else { continue }
+        let from = if q == k { at } else { q }
+        if f.address(d, meant(a.said), from, a.end, true) is .Some(door) { f.door(method_behind(d, a.end, true), door, d, from) }
+    }
+}
+
+/// `${base}/x`.
+priv fn Found.pieced(mut f: Found, d: [u8], places: Vec<u64>) {
+    for at in places {
+        let .Some(a) = joined(d, at) else { continue }
+        let .Some(door) = f.address(d, meant(a.said), at, a.end, false) else { continue }
+        let how = method_behind(d, a.end, false)
+        if how.is_empty() { how = method_of_name(d, at, a.end) }
+        f.door(how, door, d, at)
+    }
+}
+
+/// The words by which somebody is asked, and what they mean.
+const CALLS: [str; 7] = ["get", "post", "put", "patch", "delete", "getJSON", "sendBeacon"]
+const MEAN: [str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "GET", "POST"]
+
+/// `r.post("/x")`; `at` is the bracket. What is only got may be anything, so that address has to look like a door.
+priv fn Found.called(mut f: Found, d: [u8], places: Vec<u64>) {
+    for at in places {
+        let q = at + 1
+        while q < d.len() && q < at + 13 && blank(d[q]) { q += 1 }
+        for i in 0..CALLS.len() {
+            let n = CALLS[i].len()
+            if !ends(d, at, CALLS[i]) || at < n + 1 || d[at - n - 1] != '.' { continue }
+            let from = at - n - 1
+            if joined(d, q) is .Some(a) {
+                if f.address(d, meant(a.said), from, a.end, i > 0) is .Some(door) { f.door(MEAN[i], door, d, from) }
+            }
+            break
+        }
+    }
+}
+
+/// Every other text that begins like an address.
+priv fn Found.written(mut f: Found, d: [u8], places: Vec<u64>) {
+    for at in places {
+        let .Some(a) = joined(d, at) else { continue }
+        let said = meant(a.said)
+        if said.starts_with("wss:") {
+            f.line("WebSocket", said, d, at)
+            continue
+        }
+        if names_host(said) {
+            let b: [u8] = said
+            let begins = std.text.from_utf8_lossy(b[..first(b, 120)])
+            if f.once("talk", begins) { item(mut f.talks, begins) }
+        }
+        let opened = opened_by(d, at)
+        let .Some(door) = f.address(d, said, at, a.end, opened.is_some()) else { continue }
+        let how = if opened is .Some(m) { m } else { method_beside(d, at, a.end) ?? "" }
+        if how.is_empty() { how = method_behind(d, a.end, false) }
+        if how.is_empty() { how = method_of_name(d, at, a.end) }
+        f.door(how, door, d, at)
+    }
+}
+
+/// `https://a.`, `//a.`: the address says on which host it lies.
+priv fn names_host(d: [u8]) -> bool {
+    let i: u64 = if here(d, 0, b"https://") { 8 } else if here(d, 0, b"http://") { 7 } else if here(d, 0, b"//") { 2 } else { return false }
+    let e = i
+    while e < d.len() && (named(d[e]) || d[e] == '-') { e += 1 }
+    e > i && e < d.len() && d[e] == '.'
+}
+
+// --- lines that stay open ---
+
+/// Services that keep lines open, by their host.
+const HOSTS: [str; 19] = [
+    "pusher.com", "pusherapp.com", "realtime.ably.io", "realtime.ably.net", "ably-realtime.com", "socket.io", "firebaseio.com", "firebasedatabase.app", "firestore.googleapis.com", "liveblocks.io", "partykit.dev",
+    "partykit.io", "convex.cloud", "livekit.cloud", "pubnub.com", "pndsn.com", "getstream.io", "stream-io-api.com", "sendbird.com",
+]
+const HOSTED: [str; 19] = [
+    "Pusher", "Pusher", "Ably", "Ably", "Ably", "Socket.IO", "Firebase Realtime Database", "Firebase Realtime Database", "Cloud Firestore", "Liveblocks", "PartyKit",
+    "PartyKit", "Convex", "LiveKit", "PubNub", "PubNub", "Stream", "Stream", "Sendbird",
+]
+/// And by words of their programs.
+const WORDS: [str; 13] = ["HubConnectionBuilder", "/signalr", "phx_join", "ActionCable", "actioncable", "realtime/v1", "partysocket", "livekit", "graphql-transport-ws", "y-websocket", "y-protocols", "nexus-websocket", "centrifuge"]
+const MEANT: [str; 13] = ["SignalR", "SignalR", "Phoenix Channels", "Action Cable", "Action Cable", "Supabase Realtime", "PartyKit", "LiveKit", "GraphQL subscriptions", "Yjs", "Yjs", "Intercom", "Centrifugo"]
+
+/// A line with its address, as far as somebody can read it. A developer's own machine is none.
+priv fn Found.line(mut f: Found, name: str, said: str, d: [u8], at: u64) {
+    let address = if said.is_empty() { "" } else { line_address(said) }
+    for own in ["wss://localhost", "wss://127.", "wss://0.0.0.0"] { if address.starts_with(own) { return } }
+    if f.once("line", "$name $address") { row(mut f.lines, [name.clone(), address.clone(), near(f.file, d, at)]) }
+}
+
+/// `{}//host/x`, `ws://host/x` and `{base}/x` all begin with wss:// when they are told.
+priv fn line_address(said: [u8]) -> str {
+    let i: u64 = 0
+    if said[0] == '{' { i = std.bytes.find_byte(said, 1, said.len(), '}') + 1 } else if here(said, 0, b"wss") { i = 3 } else if here(said, 0, b"ws") { i = 2 }
+    let k = if i > 0 && i < said.len() && said[i] == ':' { i + 1 } else { i }
+    let out = std.bytes.Bytes.with_capacity(said.len() + 12)
+    if i > 0 && here(said, k, b"//") && k + 2 < said.len() && (named(said[k + 2]) || said[k + 2] == '{') {
+        out.push_str("wss:")
+        out.push_bytes(said[k..])
+    } else if said[0] == '{' && i < said.len() && said[i] == '/' {
+        out.push_str("wss://{host}")
+        out.push_bytes(said[i..])
+    } else { out.push_bytes(said) }
+    plain(out) ?? ""
+}
+
+/// `new WebSocket("/ws")`, `new window.Worker(u)`.
+priv fn Found.made(mut f: Found, d: [u8], places: Vec<u64>) {
+    let past: u64 = 0
+    for at in places {
+        if at < past { continue }
+        let start = at + 4
+        let e = name_end(d, start)
+        if d[e] == '.' {
+            start = e + 1
+            e = name_end(d, start)
+        }
+        let name = d[start..e]
+        let q = past_blanks(d, e + 1)
+        if name.eq(b"Worker") || name.eq(b"SharedWorker") { f.run("web workers", d, at) }
+        else if name.eq(b"RTCPeerConnection") { f.run("WebRTC", d, at) }
+        else if name.eq(b"BroadcastChannel") { f.run("BroadcastChannel", d, at) }
+        else if name.eq(b"Pusher") { f.line("Pusher", "", d, at) }
+        else if e - start <= 29 {
+            let said = if joined(d, q) is .Some(a) { meant(a.said) } else { "" }
+            f.line(if name.eq(b"EventSource") { "Event stream" } else if name.eq(b"WebTransport") { "WebTransport" } else { "WebSocket" }, said, d, at)
+        } else { continue }
+        past = q
+    }
+}
+
+priv fn Found.kept_open(mut f: Found, d: [u8], hosts: Vec<u64>, words: Vec<u64>) {
+    for at in hosts {
+        let e = at + 1
+        while e < d.len() && is_low(d[e]) { e += 1 }
+        let from = if at > 24 { at - 24 } else { 0 }
+        let i = at
+        while i > from && is_low(d[i - 1]) { i -= 1 }
+        let k = i
+        if k > from && d[k - 1] == '.' {
+            k -= 1
+            while k > from && is_low(d[k - 1]) { k -= 1 }
+        }
+        let name = ""
+        for n in 0..HOSTS.len() { if d[i..e].eq(HOSTS[n]) { name = HOSTED[n].clone() } }
+        if name.is_empty() { for n in 0..HOSTS.len() { if d[k..e].eq(HOSTS[n]) { name = HOSTED[n].clone() } } }
+        if !name.is_empty() { f.line(name, "", d, i) }
+    }
+    if words.is_empty() || !holds(d, b"WebSocket") { return }
+    for at in words { for n in 0..WORDS.len() { if here(d, at, WORDS[n]) { f.line(MEANT[n], "", d, at) } } }
+}
+/// What the name of a host is made of.
+priv fn is_low(c: u8) -> bool { (c >= 'a' && c <= 'z') || digit(c) || c == '-' }
+
+// --- what a program makes of the browser ---
+
+priv fn Found.run(mut f: Found, name: str, d: [u8], at: u64) {
+    if f.once("run", name) { row(mut f.runs, [name.clone(), near(f.file, d, at)]) }
+}
+
+priv fn Found.used(mut f: Found, d: [u8], navigators: Vec<u64>, opens: Vec<u64>, wasms: Vec<u64>, contexts: Vec<u64>) {
+    for at in navigators {
+        if here(d, at + 10, b"gpu.requestAdapter(") { f.run("WebGPU", d, at) }
+        else if here(d, at + 10, b"serviceWorker.register(") { f.run("service worker", d, at) }
+        else if (here(d, at + 10, b"credentials.get(") || here(d, at + 10, b"credentials.create(")) && holds(d[at..std.num.min(d.len(), at + 200)], b"publicKey") { f.run("passkeys", d, at) }
+    }
+    for at in opens {
+        let n: u64 = if ends(d, at, b"indexedDB") { 9 } else { 6 }
+        if edge(d, at - n) { f.run(if n == 9 { "IndexedDB" } else { "Cache API" }, d, at - n) }
+    }
+    for at in wasms {
+        let e = if here(d, at + 12, b"instantiate") { at + 23 } else { at + 19 }
+        if here(d, e, b"Streaming") { e += 9 }
+        if e < d.len() && d[e] == '(' { f.run("WebAssembly", d, at) }
+    }
+    for at in contexts {
+        let get = ends(d, at, b"get")
+        let q = past_one(d, at + 8)
+        let drawn = here(d, at, b"Context(") && q < d.len() && quote(d[q]) && (here(d, q + 1, b"webgl") || here(d, q + 1, b"experimental-webgl"))
+        let k = if here(d, at + 7, b"?.") { at + 9 } else if here(d, at + 7, b".") { at + 8 } else { d.len() }
+        if drawn || here(d, k, b"registerTool(") || here(d, k, b"provideContext(") { f.run(if get { "WebGL" } else { "WebMCP tools" }, d, at - (if get { 3u64 } else { 5 })) }
+    }
+}
+
+// --- libraries that write their own version ---
+
+priv fn Found.carry(mut f: Found, name: str, version: [u8], d: [u8], at: u64) {
+    let empty = true
+    for i in 0..version.len() { if version[i] != '0' && version[i] != '.' { empty = false } }
+    if empty || !f.once("library", std.text.ascii_lower_str(name)) { return }
+    row(mut f.libraries, [name.clone(), std.text.from_utf8_lossy(version), near(f.file, d, at)])
+}
+
+/// How many digits stand at `at`, `most` at the most.
+priv fn digits(d: [u8], at: u64, most: u64) -> u64 {
+    let n: u64 = 0
+    while n < most && at + n < d.len() && digit(d[at + n]) { n += 1 }
+    n
+}
+
+priv fn Found.carried(mut f: Found, d: [u8], versions: Vec<u64>, names: Vec<u64>, sentries: Vec<u64>, banners: Vec<u64>) {
+    for at in versions {
+        let from = past_one(d, at + 8) + 1
+        let to = version_end(d, from)
+        if to == 0 { continue }
+        let e = to + 1
+        let name = if at >= 13 && here(d, at - 13, b"window.next={") { "Next.js" }
+            else if here(d, e, b",rendererPackageName:\"react-dom\"") { "React" }
+            else if here(d, e, b",mode:\"global\"") || here(d, e, b",mode:\"pure\"") { "core-js" }
+            else if here(d, e, b",flushAndStopDeferringMutations") { "Alpine.js" }
+            else if (here(d, from, b"1.") || here(d, from, b"2.")) && holds(d[if at > 4_000 { at - 4_000 } else { 0 }..at], b"htmx") { "htmx" }
+            else { "" }
+        if !name.is_empty() { f.carry(name, d[from..to], d, at) }
+    }
+    for at in names {
+        let n: u64 = if here(d, at, b"jquery") { 6 } else if here(d, at, b"VERSION") { 7 } else { 8 }
+        let i = past_one(d, at + n)
+        if i >= d.len() || (d[i] != ':' && d[i] != '=') { continue }
+        i = past_one(d, i + 1)
+        if i + 1 >= d.len() || d[i] != '"' || !digit(d[i + 1]) { continue }
+        let from = i + 1
+        let to = from + 1
+        while to < d.len() && to < from + 10 && (digit(d[to]) || d[to] == '.') { to += 1 }
+        if to < from + 2 || to >= d.len() || d[to] != '"' { continue }
+        let said = d[from..to]
+        if n == 6 { f.carry("jQuery", said, d, at) }
+        else if n == 8 { if said.len() <= 3 && digits(said, 0, 3) == said.len() { f.carry("three.js", said, d, at) } }
+        else if (here(said, 0, b"4.17.") || here(said, 0, b"4.18.")) && said.len() > 5 && digits(said, 5, 9) == said.len() - 5 { f.carry("Lodash", said, d, at) }
+    }
+    for at in sentries {
+        // "sentry.javascript.nextjs", and behind it the first version in quotes
+        let from = at + 18
+        let i = from
+        while i < d.len() && i < from + 30 && (named(d[i]) || d[i] == '-') { i += 1 }
+        if i < from + 2 { continue }
+        let found = false
+        for q in i..std.num.min(d.len(), i + 121) {
+            if d[q] != '"' { continue }
+            let a = digits(d, q + 1, 3)
+            let b = q + 1 + a
+            if a == 0 || a > 2 || b >= d.len() || d[b] != '.' { continue }
+            let c = b + 1 + digits(d, b + 1, 400)
+            if c == b + 1 || c >= d.len() || d[c] != '.' { continue }
+            let e = c + 1 + digits(d, c + 1, 400)
+            if e == c + 1 || e >= d.len() || d[e] != '"' { continue }
+            f.carry("Sentry", d[q + 1..e], d, at)
+            found = true
+            break
+        }
+        if found { break }
+    }
+    let past: u64 = 0
+    for at in banners {
+        if at < past { continue }
+        let .Some(b) = banner_at(d, at) else { continue }
+        past = b.version.to
+        let name = d[b.name.from..b.name.to]
+        if !is_no_name(name) { f.carry(std.text.from_utf8_lossy(name[..called(name)]), d[b.version.from..b.version.to], d, at) }
+    }
+}
+
+/// `1.2.3-beta"`: where the version ends that begins at `at`, 0 when there is none.
+priv fn version_end(d: [u8], at: u64) -> u64 {
+    let i = at
+    for _ in 0..2 {
+        let n = digits(d, i, 3)
+        if n == 0 || i + n >= d.len() || d[i + n] != '.' { return 0 }
+        i += n + 1
+    }
+    let n = digits(d, i, 3)
+    if n == 0 { return 0 }
+    let e = i + n
+    while e < d.len() && e < i + n + 30 && (named(d[e]) || d[e] == '.' || d[e] == '-') { e += 1 }
+    if e < d.len() && d[e] == '"' { e } else { 0 }
+}
+
+/// The name and the version over a file: `/*! name v1.2.3`, `/** @license name 1.2`.
+@derive(Copy)
+priv struct Banner { name: Part, version: Part }
+
+priv fn star(c: u8) -> bool { blank(c) || c == '*' }
+/// What may stand between the name and the version.
+priv fn between(c: u8) -> bool { blank(c) || c == ',' || c == ':' || c == '-' }
+priv fn in_word(c: u8) -> bool { named(c) || c == '.' || c == '-' }
+priv fn is_latin(c: u8) -> bool { (c | 32) >= 'a' && (c | 32) <= 'z' }
+
+priv fn banner_at(d: [u8], at: u64) -> Option<Banner> {
+    let i = at + 2
+    if i >= d.len() { return .None }
+    if d[i] == '!' { i += 1 } else {
+        while i < d.len() && i < at + 14 && star(d[i]) { i += 1 }
+        if like(d, i, b"@license") { i += 8 } else if like(d, i, b"@preserve") { i += 9 } else { return .None }
+        if i >= d.len() || !blank(d[i]) { return .None }
+        i += 1
+    }
+    let from = i
+    while i < d.len() && i < from + 12 && star(d[i]) { i += 1 }
+    if i + 1 >= d.len() || !(is_latin(d[i]) || d[i] == '@') { return .None }
+    let e = i + 1
+    while e < d.len() && e < i + 31 && (in_word(d[e]) || d[e] == '/' || d[e] == '@') { e += 1 }
+    // (the longest name first; only before a dash may a word end where it could go on)
+    while e > i + 1 {
+        if words_then_version(d, i, e, 3) is .Some(b) { return .Some(b) }
+        e -= 1
+        while e > i + 1 && d[e] != '-' { e -= 1 }
+    }
+    .None
+}
+
+/// The name has reached `e`: up to `more` words that belong to it as well, then the version.
+priv fn words_then_version(d: [u8], from: u64, e: u64, more: u64) -> Option<Banner> {
+    if more > 0 && e + 2 < d.len() && d[e] == ' ' && is_latin(d[e + 1]) {
+        let k = e + 2
+        while k < d.len() && k < e + 22 && in_word(d[k]) { k += 1 }
+        while k > e + 2 {
+            if words_then_version(d, from, k, more - 1) is .Some(b) { return .Some(b) }
+            k -= 1
+            while k > e + 2 && d[k] != '-' { k -= 1 }
+        }
+    }
+    let n: u64 = 0
+    while n < 4 && e + n < d.len() && between(d[e + n]) { n += 1 }
+    while n > 0 {
+        if numbered(d, e + n) is .Some(v) { return .Some(Banner { name: Part { from, to: e }, version: v }) }
+        n -= 1
+    }
+    .None
+}
+
+/// `v1.2.3`, `version 1.2`, `1.2.3-beta1`; a date is none.
+priv fn numbered(d: [u8], at: u64) -> Option<Part> {
+    let starts: Vec<u64> = []
+    let marks: Vec<u64> = if at < d.len() && (d[at] | 32) == 'v' { [at + 1, at] } else { [at] }
+    for k in marks {
+        if like(d, k, b"ersion") {
+            let e = k + 6
+            if e < d.len() && d[e] == ':' { e += 1 }
+            starts.push(past_one(d, e))
+        }
+        starts.push(k)
+    }
+    for s in starts {
+        let a = digits(d, s, 3)
+        if a == 0 || s + a >= d.len() || d[s + a] != '.' { continue }
+        let two = s + a + 1
+        let b = digits(d, two, 3)
+        while b > 0 {
+            let e = two + b
+            if e < d.len() && d[e] == '.' {
+                let c = digits(d, e + 1, 3)
+                while c > 0 {
+                    if version_stops(d, e + 1 + c) is .Some(to) { return .Some(Part { from: s, to }) }
+                    c -= 1
+                }
+            }
+            if version_stops(d, e) is .Some(to) { return .Some(Part { from: s, to }) }
+            b -= 1
+        }
+    }
+    .None
+}
+
+/// Where a version ends whose numbers end at `e`: behind `-beta1` when that stands there, and not in the middle of a date.
+priv fn version_stops(d: [u8], e: u64) -> Option<u64> {
+    if e + 1 < d.len() && d[e] == '-' && is_latin(d[e + 1]) {
+        let k = e + 2
+        while k < d.len() && k < e + 17 && (named(d[k]) || d[k] == '.') { k += 1 }
+        while k > e + 1 {
+            if !date_follows(d, k) { return .Some(k) }
+            k -= 1
+        }
+    }
+    if date_follows(d, e) { .None } else { .Some(e) }
+}
+priv fn date_follows(d: [u8], at: u64) -> bool {
+    let run: u64 = 0
+    let i = at
+    while i < d.len() && i < at + 400 && (named(d[i]) || d[i] == '.') {
+        run = if digit(d[i]) { run + 1 } else { 0 }
+        if run == 4 { return true }
+        i += 1
+    }
+    false
+}
+
+/// What stands at the head of a file and is no library.
+priv fn is_no_name(d: [u8]) -> bool {
+    for w in ["copyright", "license", "licence", "version", "released", "date", "build", "generated", "since", "webpack", "eslint", "ecma", "unicode", "apache", "bsd", "css", "html", "http"] { if like(d, 0, w) { return true } }
+    for w in ["the", "a", "this", "for", "from", "mit"] { if like(d, 0, w) && (d.len() == w.len() || d[w.len()] == ' ') { return true } }
+    false
+}
+
+/// How far a name goes that says at its end what it is: "jQuery JavaScript Library", "Chart js".
+priv fn called(d: [u8]) -> u64 {
+    let n = d.len()
+    if n > 19 && like(d, n - 19, b" JavaScript Library") { return n - 19 }
+    for w in ["v", "version", "js", "library"] {
+        if n <= w.len() || !like(d, n - w.len(), w) || !blank(d[n - w.len() - 1]) { continue }
+        let e = n - w.len()
+        while e > 0 && blank(d[e - 1]) { e -= 1 }
+        return e
+    }
+    n
+}
+
+// --- questions, functions of the server, pages of the site ---
+
+/// A name with a large letter or an underscore in it: others are words of a sentence.
+priv fn Found.asks(mut f: Found, name: [u8]) {
+    let odd = false
+    for i in 0..name.len() { if (name[i] >= 'A' && name[i] <= 'Z') || name[i] == '_' { odd = true } }
+    let n = std.text.from_utf8_lossy(name)
+    if odd && f.once("asks", n) { item(mut f.operations, n) }
+}
+
+/// A word in quotes of three to sixty letters that begins behind the quote at `at`; its end, or 0.
+priv fn word_end(d: [u8], at: u64) -> u64 {
+    if at >= d.len() || d[at] != '"' { return 0 }
+    let e = at + 1
+    while e < d.len() && named(d[e]) { e += 1 }
+    if e >= at + 4 && e <= at + 61 && e < d.len() && d[e] == '"' { e } else { 0 }
+}
+
+priv fn Found.questions(mut f: Found, d: [u8], questions: Vec<u64>, operations: Vec<u64>, servers: Vec<u64>) {
+    let past: u64 = 0
+    for at in questions {
+        if at < past { continue }
+        let i = std.bytes.find_byte(d, at, d.len(), ' ') + 1
+        let e = i
+        while e < d.len() && named(d[e]) { e += 1 }
+        if e < i + 3 || e > i + 61 || digit(d[i]) { continue }
+        let k = e
+        while k < d.len() && k < e + 3 && blank(d[k]) { k += 1 }
+        if k >= d.len() { continue }
+        if d[k] == '(' {
+            let b = k + 1
+            while b < d.len() && b < k + 4 && blank(d[b]) { b += 1 }
+            if b >= d.len() || d[b] != '$' { continue }
+            k = b
+        } else if d[k] != '{' && d[k] != '@' { continue }
+        past = k + 1
+        f.asks(d[i..e])
+    }
+    for at in operations {
+        let i = at + 9
+        let name = here(d, i, b"Name")
+        let kind = here(d, i, b"Kind")
+        if name || kind { i += 4 }
+        if i >= d.len() || d[i] != ':' { continue }
+        let q = past_one(d, i + 1)
+        let e = word_end(d, q)
+        if e == 0 { continue }
+        if name { f.asks(d[q + 1..e]) }
+        else if kind {
+            // {name:"AppQuery",operationKind:"query"}
+            if at < 9 || d[at - 1] != ',' || d[at - 2] != '"' { continue }
+            let b = at - 2
+            while b > 0 && b > at - std.num.min(at, 74) && named(d[b - 1]) { b -= 1 }
+            if at - 2 - b >= 3 && at - 2 - b <= 60 && ends(d, b, b"name:\"") { f.asks(d[b..at - 2]) }
+        } else if here(d, e + 1, b",name:{kind:\"Name\",value:\"") {
+            let v = e + 27
+            let to = word_end(d, v - 1)
+            if to > 0 { f.asks(d[v..to]) }
+        }
+    }
+    for at in servers {
+        let i = at + 21
+        if i < d.len() && d[i] == ')' { i += 1 }
+        if i >= d.len() || d[i] != '(' { continue }
+        i = past_one(d, i + 1)
+        if i >= d.len() || d[i] != '"' { continue }
+        let e = i + 1
+        while e < d.len() && (digit(d[e]) || (d[e] >= 'a' && d[e] <= 'f')) { e += 1 }
+        if e < i + 41 || e > i + 43 || e >= d.len() || d[e] != '"' { continue }
+        let q = e + 1
+        while q < d.len() && q < e + 122 && d[q] != '(' && d[q] != ')' && d[q] != '"' { q += 1 }
+        if q >= d.len() || d[q] != '"' { continue }
+        let to = q + 1
+        while to < d.len() && named(d[to]) { to += 1 }
+        if to < q + 3 || to > q + 61 || !here(d, to, b"\")") { continue }
+        let n = std.text.from_utf8_lossy(d[q + 1..to])
+        if n != "default" && f.once("server", n) { item(mut f.functions, n) }
+    }
+}
+
+priv fn Found.pages(mut f: Found, d: [u8], paths: Vec<u64>) {
+    // the list that Next.js writes of its pages
+    if holds(d[..std.num.min(d.len(), 400)], b"__BUILD_MANIFEST") {
+        let at: u64 = 0
+        loop {
+            at = std.bytes.find(d, at, d.len(), b"sortedPages:[")
+            if at == d.len() { break }
+            at += 13
+            let list: Vec<Part> = []
+            let i = at
+            while i < d.len() && d[i] == '"' && list.len() < 3_000 {
+                let e = std.bytes.find_byte(d, i + 1, d.len(), '"')
+                if e == d.len() || e - i > 161 { break }
+                list.push(Part { from: i + 1, to: e })
+                i = if e + 1 < d.len() && d[e + 1] == ',' { e + 2 } else { e + 1 }
+            }
+            if list.is_empty() || i >= d.len() || d[i] != ']' { continue }
+            for p in list {
+                let page = meant(d[p.from..p.to])
+                if page.starts_with("/") && page != "/_app" && page != "/_error" && page != "/_document" && f.once("page", page) { item(mut f.routes, page) }
+            }
+            break
+        }
+    }
+    // one path alone may be anything
+    let found: Vec<Part> = []
+    for at in paths {
+        let i = past_one(d, at + 5) + 1
+        if i >= d.len() || d[i] != '/' { continue }
+        let e = i + 1
+        while e < d.len() && (named(d[e]) || d[e] == '-' || d[e] == '/' || d[e] == ':' || d[e] == '.' || d[e] == '*') { e += 1 }
+        if e >= i + 2 && e <= i + 81 && e < d.len() && d[e] == '"' { found.push(Part { from: i, to: e }) }
+    }
+    if found.len() < 3 { return }
+    for p in found {
+        let page = std.text.from_utf8_lossy(d[p.from..p.to])
+        if f.once("page", page) { item(mut f.routes, page) }
+    }
+}
+
+// --- where the other programs of the site lie ---
+
+priv fn Found.file(mut f: Found, name: str) { if f.once("file", name) { item(mut f.files, name) } }
+
+priv fn in_path(c: u8) -> bool { named(c) || c == '.' || c == '/' || c == '@' || c == '~' || c == '-' }
+
+priv fn Found.others(mut f: Found, d: [u8], parts: Vec<u64>, files: Vec<u64>) {
+    if d.len() < 400_000 { for at in parts { if makes_names(d, at + 3) { f.parts(d, at); break } } }
+    // each is read from the end of its name back to where it begins
+    for at in files {
+        let js = if here(d, at, b".mjs") { at + 2 } else { at + 1 }
+        let i = js + 2
+        while i < d.len() && d[i] == '\\' { i += 1 }
+        if i >= d.len() || !quote(d[i]) { continue }
+        let from = at
+        while from > 0 && at - from < 160 && d[from - 1] != d[i] { from -= 1 }
+        if at - from >= 159 { continue }
+        let name = d[from..js + 2]
+        if is_program(name) || (is_beside(name) && is_imported(d, if from > 0 { from - 1 } else { 0 })) { f.file(std.text.from_utf8_lossy(name)) }
+    }
+}
+
+const FOLDERS: [str; 8] = ["_next/static/", "static/", "assets/", "chunks/", "js/", "build/", "dist/", "_app/immutable/"]
+
+/// `static/chunks/a.js`, `/assets/a.js`, `../dist/a.js`: a folder that builders make.
+priv fn is_program(d: [u8]) -> bool {
+    let i: u64 = 0
+    if d.len() == 0 { return false }
+    for lead in ["/", "./", "../"] { if here(d, 0, lead) { i = lead.len() } }
+    for folder in FOLDERS {
+        if !here(d, i, folder) { continue }
+        let e = i + folder.len()
+        if e < d.len() && all_in_path(d[e..]) { return true }
+    }
+    false
+}
+priv fn all_in_path(d: [u8]) -> bool {
+    for i in 0..d.len() { if !in_path(d[i]) { return false } }
+    true
+}
+/// `./a.js`, `../a.js`.
+priv fn is_beside(d: [u8]) -> bool {
+    let i: u64 = if here(d, 0, b"./") { 2 } else if here(d, 0, b"../") { 3 } else { return false }
+    i < d.len() && all_in_path(d[i..])
+}
+
+/// Whether `import`, `import(` or `from` stands right before `at`.
+priv fn is_imported(d: [u8], at: u64) -> bool {
+    let i = if at > 0 && blank(d[at - 1]) { at - 1 } else { at }
+    if ends(d, i, b"from") { return edge(d, i - 4) }
+    if i > 0 && d[i - 1] == '(' { i -= 1 }
+    if i > 0 && blank(d[i - 1]) { i -= 1 }
+    ends(d, i, b"import") && edge(d, i - 6)
+}
+
+/// Behind `.u=`: `e=>`, `(e)=>`, `function(e){`.
+priv fn makes_names(d: [u8], at: u64) -> bool {
+    if here(d, at, b"function(") {
+        let e = at + 9
+        while e < d.len() && named(d[e]) { e += 1 }
+        if e > at + 9 && here(d, e, b"){") { return true }
+    }
+    let i = if at < d.len() && d[at] == '(' { at + 1 } else { at }
+    let e = i
+    while e < d.len() && named(d[e]) { e += 1 }
+    if e == i { return false }
+    if e < d.len() && d[e] == ')' { e += 1 }
+    here(d, e, b"=>")
+}
+
+/// Names of the parts that a webpack program loads later, as its runtime puts them together: `t.u=e=>"assets/"+({12:"name"}[e]||e)+"-"+{12:"hash"}[e]+".js"`, or one after the other.
+priv fn Found.parts(mut f: Found, d: [u8], at: u64) {
+    if two_tables(d, at) is .Some(t) {
+        let names: Map<str, str> = Map.new()
+        for p in pairs(d, t.names) { let _ = names.insert(p.0.clone(), p.1.clone()) }
+        let hashes: Map<str, str> = Map.new()
+        for p in pairs(d, t.hashes) { let _ = hashes.insert(p.0.clone(), p.1.clone()) }
+        let head = std.text.from_utf8_lossy(d[t.head.from..t.head.to])
+        if t.head.from == t.head.to || !named(d[t.head.from]) { head = "./$head" }
+        let middle = std.text.from_utf8_lossy(d[t.middle.from..t.middle.to])
+        let tail = std.text.from_utf8_lossy(d[t.tail.from..t.tail.to])
+        for (id, hash) in hashes.entries() {
+            let name = names.get(id) ?? id.clone()
+            f.file("$head$name$middle$hash$tail")
+        }
+        return
+    }
+    // if(28372===e)return e+"-5cc59b.js"
+    let end = std.num.min(d.len(), at + 60_000)
+    let i = at
+    loop {
+        i = std.bytes.find(d, i, end, b"===")
+        if i == end { break }
+        let from = i
+        while from > at && digit(d[from - 1]) { from -= 1 }
+        let id = d[from..i]
+        i += 3
+        if id.len() == 0 || id.len() > 7 || !edge(d, from) { continue }
+        let k = past_short(d, i)
+        if k == 0 || k >= d.len() || d[k] != ')' { continue }
+        k = past_one(d, k + 1)
+        if !here(d, k, b"return ") { continue }
+        k = past_short(d, k + 7)
+        if k == 0 || !here(d, k, b"+\"") { continue }
+        let e = k + 2
+        while e < end && in_word(d[e]) { e += 1 }
+        if e >= end || d[e] != '"' || !ends(d, e, b".js") { continue }
+        let n = e - k - 2
+        if n >= 8 && n <= 64 { f.file("./${std.text.from_utf8_lossy(id)}${std.text.from_utf8_lossy(d[k + 2..e])}") }
+    }
+}
+/// Behind a name of one to three letters, 0 when there is none.
+priv fn past_short(d: [u8], at: u64) -> u64 {
+    let e = at
+    while e < d.len() && named(d[e]) { e += 1 }
+    if e > at && e <= at + 3 { e } else { 0 }
+}
+
+@derive(Copy)
+priv struct Tables { head: Part, names: Part, middle: Part, hashes: Part, tail: Part }
+
+/// `"assets/"+({...}[e]||e)+"-"+{...}[e]+".js"`.
+priv fn two_tables(d: [u8], at: u64) -> Option<Tables> {
+    let q = std.bytes.find_byte(d, at, std.num.min(d.len(), at + 41), '"')
+    if q >= d.len() || d[q] != '"' { return .None }
+    let head = quoted_in(d, q, 60)?
+    let names = table_behind(d, head.to + 1)?
+    let i = names.to
+    if here(d, i, b"||") {
+        let e = i + 2
+        while e < d.len() && named(d[e]) { e += 1 }
+        if e > i + 2 { i = e }
+    }
+    i = past_closed(d, i)
+    if !here(d, i, b"+\"") { return .None }
+    let middle = quoted_in(d, i + 1, 20)?
+    let hashes = table_behind(d, middle.to + 1)?
+    i = past_closed(d, hashes.to)
+    if !here(d, i, b"+\"") { return .None }
+    let tail = quoted_in(d, i + 1, 24)?
+    if !ends(d, tail.to, b".js") { return .None }
+    .Some(Tables { head, names: Part { from: names.from, to: i }, middle, hashes, tail })
+}
+priv fn past_closed(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && d[i] == ')' { i += 1 }
+    i
+}
+/// What stands in the quotes at `q`.
+priv fn quoted_in(d: [u8], q: u64, most: u64) -> Option<Part> {
+    let e = q + 1
+    while e < d.len() && e <= q + most && (in_word(d[e]) || d[e] == '/') { e += 1 }
+    if e < d.len() && d[e] == '"' { .Some(Part { from: q + 1, to: e }) } else { .None }
+}
+/// `+({...})[e]`: from the brace of the table to behind the bracket in which somebody asks it.
+priv fn table_behind(d: [u8], at: u64) -> Option<Part> {
+    if at >= d.len() || d[at] != '+' { return .None }
+    let i = at + 1
+    while i < d.len() && d[i] == '(' { i += 1 }
+    if i >= d.len() || d[i] != '{' { return .None }
+    let e = i + 1
+    while e < d.len() && e < at + 200_000 && d[e] != '{' && d[e] != '}' { e += 1 }
+    if e >= d.len() || d[e] != '}' { return .None }
+    let k = past_closed(d, e + 1)
+    if k >= d.len() || d[k] != '[' { return .None }
+    let n = k + 1
+    while n < d.len() && named(d[n]) { n += 1 }
+    if n == k + 1 || n >= d.len() || d[n] != ']' { return .None }
+    .Some(Part { from: i, to: n + 1 })
+}
+/// `12:"name"` and `"a-b":"name"`, each with its key.
+priv fn pairs(d: [u8], table: Part) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let to = std.bytes.find_byte(d, table.from, table.to, '}')
+    let i = table.from
+    loop {
+        i = std.bytes.find(d, i, to, b":\"")
+        if i == to { break }
+        let e = std.bytes.find_byte(d, i + 2, to, '"')
+        if e == to { break }
+        let last = if i > table.from && d[i - 1] == '"' { i - 1 } else { i }
+        let from = last
+        while from > table.from && (named(d[from - 1]) || d[from - 1] == '-') { from -= 1 }
+        if from < last { out.push((std.text.from_utf8_lossy(d[from..last]), std.text.from_utf8_lossy(d[i + 2..e]))) }
+        i = e + 1
+    }
+    out
+}
+
+test "what one program says" {
+    let said = tell("a.js", "fetch(\"/x/a\",{method:\"PUT\"});b=\"https://api.example/v2/s?key=1\";/*! jQuery v3.7.1 | (c) */new Worker(u);import\"./y.js\"").to_str()?
+    assert said == "{\"doors\":[[\"PUT\",\"/x/a\",\"a.js: fetch(\\\"/x/a\\\",{method:\\\"PUT\\\"});b=\\\"https://api.example/v2/s?key=1\\\";/*! jQuery v\"],[\"\",\"https://api.example/v2/s?key\",\"a.js: hod:\\\"PUT\\\"});b=\\\"https://api.example/v2/s?key=1\\\";/*! jQuery v3.7.1 | (c) */new Worker(u);…\"]],\"client\":[],\"talks\":[\"https://api.example/v2/s?key=1\"],\"lines\":[],\"runs\":[[\"web workers\",\"a.js: 3.7.1 | (c) */new Worker(u);import\\\"./y.js\\\"\"]],\"libraries\":[[\"jQuery\",\"3.7.1\",\"a.js: e/v2/s?key=1\\\";/*! jQuery v3.7.1 | (c) */new Worker(u);import\\\"./y.js\\\"\"]],\"operations\":[],\"functions\":[],\"routes\":[],\"files\":[\"./y.js\"]}"
+}
+
+test "the name and the version over a file" {
+    for (head, said) in [
+        ("/*! jQuery v3.7.1 | x", "jQuery 3.7.1"), ("/*!\n * jQuery JavaScript Library v3.7.1\n", "jQuery 3.7.1"), ("/** @license DOMPurify 3.2.4 |", "DOMPurify 3.2.4"), ("/*! Chart js v4.4.0 */", "Chart 4.4.0"), ("/*! a-b-1.2.3 */", "a-b 1.2.3"),
+        ("/*! Foo Bar: Version 1.2-beta1 */", "Foo Bar 1.2-beta1"), ("/*! @x/y 10.20 */", "@x/y 10.20"), ("/*! licensed 1.2.3 */", "-"), ("/*! Foo 2.1.20260101 */", "-"), ("/* Foo 1.2 */", "-"), ("/*! Foo 1 */", "-"), ("/*!", "-"),
+    ] {
+        let told = "-"
+        if banner_at(head, 0) is .Some(b) {
+            let d: [u8] = head
+            let name = d[b.name.from..b.name.to]
+            if !is_no_name(name) { told = "${std.text.from_utf8_lossy(name[..called(name)])} ${std.text.from_utf8_lossy(d[b.version.from..b.version.to])}" }
+        }
+        assert told == said
+    }
+}
+
+test "the words around a place are short, on one line, and hold no half letters" {
+    assert near("a.js", "x\n\n  y", 1) == "a.js: x y"
+    let long = std.text.repeat("é", 100)
+    let said = near("a.js", "$long;$long", 200)
+    assert said.starts_with("a.js: ééééééé;é") && said.ends_with("é") && !said.contains("\u{FFFD}")
+}

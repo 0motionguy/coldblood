@@ -79,7 +79,7 @@ before(async () => {
       if (req.url === "/never") return;
       if (req.url === "/heavy")
         return page("Heavy cores", Array.from({ length: 24 }, (_, i) => `<a href="/heavy/${i + 1}">Core ${i + 1}</a>`).join(" "));
-      if (req.url!.startsWith("/heavy/")) return page(req.url!, `${req.url} ${`${LONG}</p><p>`.repeat(6_000)}`);
+      if (req.url!.startsWith("/heavy/")) return void setTimeout(() => page(req.url!, `${req.url} ${`${LONG}</p><p>`.repeat(6_000)}`), 120);
       if (req.url === "/faces") return page("Faces", `${LONG} ${"\u{1F600}".repeat(300)}`);
       if (req.url === "/zero")
         return void res.writeHead(200, { "content-type": "text/plain" }).end("The first half of the log.\0The second half of it.");
@@ -218,20 +218,15 @@ test("a slow site: the agent hears what is there before its patience ends, and t
 });
 
 test("a long PDF is read beside everything else: what is asked after it is answered before it, and it can be called off", async () => {
-  const start = performance.now(),
-    order: string[] = [],
-    pdf = use("read_page", { url: `${at}/long.pdf`, max_chars: 200 }).then((r) => (order.push("pdf"), r)),
-    page = use("read_page", { url: `${at}/core/1`, max_chars: 200 }).then(() => order.push("page"));
-  const [r] = await Promise.all([pdf, page]);
-  assert.ok(r.text.includes("(PDF, 400 pages)") && r.text.includes("Row 5 of the ice"), r.text);
-  assert.deepEqual(order, ["page", "pdf"]);
-  const whole = performance.now() - start,
+  const order: string[] = [],
     off = new AbortController(),
-    t = performance.now(),
-    gone = use("read_page", { url: `${at}/long.pdf` }, { signal: off.signal });
-  setTimeout(() => off.abort(), 100);
-  await gone;
-  assert.ok(performance.now() - t < whole, `called off after 100 ms it took ${performance.now() - t} ms, and ${whole} to its end`);
+    pdf = use("read_page", { url: `${at}/long.pdf`, max_chars: 200 }).then((r) => (order.push("pdf"), r)),
+    gone = use("read_page", { url: `${at}/long.pdf` }, { signal: off.signal }).then((r) => (order.push("called off"), r)),
+    page = use("read_page", { url: `${at}/core/1`, max_chars: 200 }).then(() => (order.push("page"), setTimeout(() => off.abort(), 50)));
+  const [r, none] = await Promise.all([pdf, gone, page]);
+  assert.ok(r.text.includes("(PDF, 400 pages)") && r.text.includes("Row 5 of the ice"), r.text);
+  assert.ok(none.wrong && /called off/.test(none.text), none.text.slice(0, 200));
+  assert.deepEqual(order, ["page", "called off", "pdf"]);
 });
 
 test("called off: the crawl asks the site for nothing more", async () => {
@@ -415,6 +410,36 @@ function program(...flags: string[]) {
     ended: new Promise<number | null>((r) => p.on("close", r)),
   };
 }
+
+test(
+  "a message that breaks the engine costs nobody an answer: who sent it is told, who waits is told, and what comes behind it is answered",
+  { timeout: 30_000 },
+  async (t) => {
+    const s = program("--private", "--no-browser");
+    t.after(() => void s.p.kill());
+    s.say({ id: "waits", method: "tools/call", params: { name: "read_page", arguments: { url: `${at}/never` } } });
+    s.p.stdin.write(
+      `{"jsonrpc":"2.0","id":"heavy","method":"tools/call","params":{"name":"read_page","arguments":{"url":[${"[],".repeat(3_000_000)}[]]}}}\n`,
+    );
+    s.say({ id: "behind", method: "tools/call", params: { name: "read_page", arguments: { url: `${at}/station` } } });
+    const [heavy, waits, behind] = await Promise.all(["heavy", "waits", "behind"].map((id) => s.until((m) => m.id === id)));
+    assert.match(heavy.error.message, /too large, or takes too much work/);
+    assert.match(waits.error.message, /please ask again/);
+    assert.ok(behind.result.content[0].text.includes("The ice core"), JSON.stringify(behind).slice(0, 200));
+    assert.equal(s.heard.length, 3);
+  },
+);
+
+test("a hundred calls at once are all answered", { timeout: 30_000 }, async (t) => {
+  const s = program("--private", "--no-browser");
+  t.after(() => void s.p.kill());
+  for (let id = 0; id < 100; id++) s.say({ id, method: "tools/call", params: { name: "read_page", arguments: { url: "file:///x" } } });
+  await s.until(() => s.heard.length === 100);
+  assert.ok(
+    s.heard.every((m) => /only http and https/.test(m.result?.content[0].text)),
+    JSON.stringify(s.heard.find((m) => !m.result)),
+  );
+});
 
 test(
   "over the pipes: progress while a crawl runs, silence after it was called off, and an end when the agent is gone",

@@ -37,3 +37,37 @@ priv fn reach_down(mut line: Vec<str>, mut above: Vec<FromAbove>) {
         above[at].rows -= 1
     }
 }
+
+/// The lines that are drawn above and below a table are the table's own. bloodparse tells them as "---" beside it.
+priv fn without_table_rules(md: str) -> str {
+    if !md.contains("---\n") || !md.contains("\n|") { return md.clone() }
+    let lines = md.split("\n")
+    let kept: Vec<str> = []
+    let behind_table = false
+    let dropped = false
+    for i in 0..lines.len() {
+        if is_blank(lines[i]) {
+            // (one blank line stays of the two around it)
+            if !dropped { kept.push("") }
+            continue
+        }
+        if lines[i] == "---" {
+            let next = i + 1
+            while next < lines.len() && is_blank(lines[next]) { next += 1 }
+            if behind_table || (next < lines.len() && lines[next].starts_with("|")) {
+                dropped = true
+                continue
+            }
+        }
+        dropped = false
+        behind_table = lines[i].starts_with("|")
+        kept.push(lines[i].clone())
+    }
+    std.text.join(kept, "\n")
+}
+
+test "a line drawn above or below a table goes, and one between two paragraphs stays" {
+    for (md, said) in [("a\n\n---\n\n| b |\n|---|\n| c |\n\n---\n\nd\n\n---\n\ne", "a\n\n| b |\n|---|\n| c |\n\nd\n\n---\n\ne"), ("---\n\n| b |\n|---|", "| b |\n|---|"), ("a\n\n---\n\nb", "a\n\n---\n\nb"), ("| b |\n|---|\n\n---\n", "| b |\n|---|\n")] {
+        assert without_table_rules(md) == said
+    }
+}

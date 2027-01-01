@@ -13,24 +13,24 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/paper.wasm.br`**, PDF to Markdown, written in Blood
 
-- [bloodparse](https://github.com/doug-andrade/bloodparse) 0.2.0 at commit `5737cc9`, Apache License 2.0, © its authors: its own reader of PDFs, its tables and its Markdown, unchanged; `engine/paper/lay.mjs` leaves out what needs PDFium, OCR or Office.
-  bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. Ours in it are the way in, what takes page numbers out of the text, and the form of its tables (`coldblood.blood`, `heads.blood`, `pipes.blood` in `engine/paper`).
-- [Blood](https://github.com/anomalyco/blood) 0.0.28, its standard library, MIT, © 2026 Anomaly.
+- [bloodparse](https://github.com/doug-andrade/bloodparse) behind 0.2.0, at commit `1cbd64e`, Apache License 2.0, © its authors: its own reader of PDFs, its tables and its Markdown, unchanged but for two lines that the newest Blood takes only in two steps (`engine/paper/newer.mjs`); `engine/paper/lay.mjs` leaves out what needs PDFium, OCR or Office.
+  bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. Ours in it are the way in, what takes page numbers out of the text, where italics begin and end, and the form of its tables (`coldblood.blood`, `heads.blood`, `slant.blood`, `pipes.blood` in `engine/paper`; the last two stand in for three of its functions).
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 
 **`wasm/pdf.wasm.br`**, the second reader of PDFs, written in Blood
 
 - [pdfsheaf](https://github.com/Hilani/pdfsheaf) at commit `78be2f0`, BSD 3-Clause, © 2026 Ahmad Hilani and the pdfsheaf contributors: its engine, with one repair of ours (`engine/pdf/fonts.mjs`), and what it is built from (`engine-THIRD_PARTY.md`, `bpypdf-LICENSE.txt`).
   Ours is what makes tables, headings and paragraphs out of the places of the words, and what puts the prices of a list beside its items (`engine/pdf/paper`).
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 - `engine/harden-wasm.mjs`, which puts the limits on work and memory into every file, is pdfsheaf's. Two things in it are ours, they make the limits cost less: a counter in a local, short copies in place. Its first lines say so.
 
 **`wasm/site.wasm.br`**, what a website is built with and who stands behind it, written in Blood
 
 - [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/site` and the list of signs (`src/signs.ts`) are ours.
 
-**`wasm/places.wasm.br`**, where words stand in a program, written in Blood
+**`wasm/places.wasm.br`**, what the programs of a website say of whom they talk to, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly. The source in `engine/places` is ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/places` is ours.
 
 **`wasm/judge.wasm.br`**, which blocks of a page are its content, written in Blood
 
@@ -45,7 +45,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/mcp.wasm.br`**, what agents say and are answered, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.28, MIT, © 2026 Anomaly: its core for the Model Context Protocol (`pkg/mcp` with `pkg/jsonrpc`), unchanged, and its standard library. The way in and what is made of a tool's arguments (`engine/mcp`) are ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, MIT, © 2026 Anomaly: its core for the Model Context Protocol (`pkg/mcp` with `pkg/jsonrpc`), unchanged, and its standard library. The way in and what is made of a tool's arguments (`engine/mcp`) are ours.
 
 **`bench/`**, the measurements (not in the npm package)
 

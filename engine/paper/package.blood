@@ -2,7 +2,7 @@
 /// and the finished file asks its host for nothing at all.
 Package {
     name: "bloodparse"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi { symbols: ["paper_read", "FPDF*", "FORM_*", "atan2f", "bloodparse_*", "resvg_*", "Tess*", "Ort*", "memcpy", "realloc", "free"] }
 }

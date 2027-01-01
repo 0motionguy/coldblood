@@ -17,8 +17,14 @@ type PageEngine = Common & {
   page_open(buffer: number, bufferBytes: number, pageBytes: number, asked: number): number;
   page_utf8(buffer: number, bufferBytes: number, from: number, letters: number): number;
   page_select(buffer: number, bufferBytes: number, pageBytes: number, question: number, questionBytes: number): number;
+  page_look(buffer: number, bufferBytes: number, pageBytes: number, letters: number): number;
+  page_shown(buffer: number, bufferBytes: number, pageBytes: number): number;
 };
-type PlacesEngine = Common & { places_find(program: number, programBytes: number, out: number, outBytes: number): number };
+type PlacesEngine = Common & {
+  places_tell(buffer: number, bufferBytes: number, bytes: number, name: number, nameBytes: number): number;
+  places_page(buffer: number, bufferBytes: number, bytes: number): number;
+  places_plain(buffer: number, bufferBytes: number, bytes: number): number;
+};
 export type PdfEngine = Common & {
   bpdf_begin(bytes: bigint): bigint;
   bpdf_feed(doc: bigint, at: number, bytes: number): bigint;
@@ -53,7 +59,6 @@ export function useEngines(
   o: { memoryMB?: number } = {},
 ): void {
   if (o.memoryMB) most = o.memoryMB * 1024 * 1024;
-  none = false;
   if (typeof from === "function") find = from;
   else for (const which of ENGINES) if (from[which]) modules.set(which, from[which]);
 }
@@ -211,6 +216,12 @@ export const pageTold = <P>(
 export const OPEN = { MAILS: 1, ALL: 7 } as const;
 export const opened = (html: string, what: number): string =>
   page((e, at, room, bytes) => e.page_open(at, room, bytes, what), html, "", WORK, text) || html;
+/** A look at the raw page, beside reading it: 1, the site turned a reader away; 2, its scripts have to run before there is anything to read (engine/page/extract/look.blood). */
+export const pageLook = (html: string | Uint8Array, letters: number): number =>
+  page<number>((e, at, room, bytes) => e.page_look(at, room, bytes, letters), html, "", LARGE_WORK);
+/** Its title, and roughly what a person sees of it. */
+export const pageShown = (html: string): string[] =>
+  page((e, at, room, bytes) => e.page_shown(at, room, bytes), html, "", LARGE_WORK, text).split("\0");
 export function pageSelect(html: string, question: unknown): Record<string, unknown> {
   const answers = page(SELECT, html, JSON.stringify(question)) as Record<string, unknown> | null;
   if (!answers) throw new TooMuchWork("this page is too large or too deeply nested to answer all of it");
@@ -218,6 +229,8 @@ export function pageSelect(html: string, question: unknown): Record<string, unkn
 }
 /** The third engine, which knows websites: who stands behind them, what their feet say, robots.txt and sitemaps. (autopsy.ts has one of its own, with the list of signs in it.) */
 export const site = speaker<SiteEngine>("site", () => 0);
+/** The one for the programs of a website: whom they talk to, and what they carry (engine/places). */
+export const places = speaker<PlacesEngine>("places", (bytes) => bytes * 2);
 
 /**
  * CSS selectors in, plain values out. "sel": the text of the first match, null without one. "sel @name": that attribute. "sel -a,b": the text without those
@@ -229,48 +242,3 @@ type Value<S> = S extends `${string}#` ? number : string | null;
 type Answer<A> = A extends readonly [string, infer Q] ? Answers<Q>[] : A extends readonly [infer S] ? Value<S>[] : Value<A>;
 export type Answers<Q> = { -readonly [K in keyof Q]: Answer<Q[K]> };
 export const select = <const Q extends Question>(html: string, question: Q): Answers<Q> => pageSelect(html, question) as Answers<Q>;
-
-let finder: PlacesEngine | undefined,
-  none = false,
-  held = 0,
-  room = 0;
-/** How often the engine of `placesIn` broke. The answer is right all the same, only slower: the patterns then walk by themselves. */
-export const broke = { places: 0 };
-/** Where the words of the deep look may stand in a program (engine/places): one number a place, what it is in the upper five bits, where in the lower 27. Nothing when there is no such engine here or it broke. */
-export function placesIn(program: Uint8Array): Uint32Array | undefined {
-  if (none || !program.length || program.length >= 1 << 27) return undefined;
-  if (!finder)
-    try {
-      finder = start<PlacesEngine>("places", most, WORK);
-      held = room = 0;
-    } catch {
-      none = true; // (a browser or an edge worker that was not given this one)
-      return undefined;
-    }
-  try {
-    const e = finder;
-    e.work_left.value = WORK + 100n * BigInt(program.length);
-    for (let many = 4_096 + (program.length >> 8); ; ) {
-      const need = many * 4 + program.length;
-      if (room < need) {
-        if (held) e.blood_free(held, room);
-        held = e.blood_alloc(need, 16) >>> 0;
-        room = need;
-        if (!held) throw new Error("out of memory");
-      }
-      new Uint8Array(e.memory.buffer, held + many * 4, program.length).set(program);
-      const n = e.places_find(held + many * 4, program.length, held, many * 4) >>> 0;
-      if (n > many) {
-        many = n;
-        continue;
-      }
-      const found = new Uint32Array(e.memory.buffer, held, n).slice();
-      if (e.memory.buffer.byteLength > KEEP_BYTES) finder = undefined;
-      return found;
-    }
-  } catch {
-    finder = undefined;
-    broke.places++;
-    return undefined;
-  }
-}

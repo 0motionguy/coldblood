@@ -24,6 +24,8 @@ pdf/pdf_save.blood
 -warn_of_tls
 -configured_table_model
 -write_html_table
+-is_weight_switch
+-weight_pieces
 +LoadedTesseract
 +padded
 +FileWriter

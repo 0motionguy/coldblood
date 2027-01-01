@@ -1,0 +1,403 @@
+/// Texts in the quotes of a program: what they say, what the program joins on to them, and how it asks for the address that one of them is.
+namespace places
+
+/// What a text says, and where it ends.
+struct Text { said: std.bytes.Bytes, end: u64 }
+
+/// A part of the program.
+@derive(Copy)
+struct Part { from: u64, to: u64 }
+
+/// A text without an end within so many letters is no address.
+const LONGEST: u64 = 400
+/// So far before an address, and so far behind it, somebody looks for what it is used for.
+const AROUND: u64 = 60
+const AFTER: u64 = 500
+
+fn quote(c: u8) -> bool { c == '"' || c == '\'' || c == '`' }
+fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+/// `[\w$]` of a pattern: what names are made of.
+fn of_name(c: u8) -> bool { named(c) || c == '$' }
+
+/// Behind the blank at `at`, when there is one.
+fn past_one(d: [u8], at: u64) -> u64 { if at < d.len() && blank(d[at]) { at + 1 } else { at } }
+/// Behind all blanks from `at` on.
+fn past_blanks(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && blank(d[i]) { i += 1 }
+    i
+}
+priv fn past_slashes(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && d[i] == '\\' { i += 1 }
+    i
+}
+/// Where the letters end that begin at `at` and are all of a name.
+fn past_name(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && of_name(d[i]) { i += 1 }
+    i
+}
+
+/// The text in quotes that begins here, `{name}` where the program puts something in. None when it is no address: a blank in it, or no end.
+priv fn quoted_text(d: [u8], at: u64) -> Option<Text> {
+    if at >= d.len() || !quote(d[at]) { return .None }
+    let mark = d[at]
+    // (a text within a text: "{\"url\":\"/api/x\"}")
+    let inner = at > 0 && d[at - 1] == '\\'
+    let out = std.bytes.Bytes.with_capacity(64)
+    let last = std.num.min(d.len(), at + LONGEST)
+    let i = at + 1
+    while i < last {
+        let c = d[i]
+        if c == mark { return .Some(Text { said: out, end: i + 1 }) }
+        let next: u8 = if i + 1 < d.len() { d[i + 1] } else { 0 }
+        if c == '\\' {
+            if inner && next == mark {
+                let n = out.len()
+                while n > 0 && out.byte(n - 1) == '\\' { n -= 1 }
+                out.truncate(n)
+                return .Some(Text { said: out, end: i + 2 })
+            }
+            if code_of(d, i) is .Some(code) {
+                let _ = out.push_scalar(if code >= 0xD800 && code < 0xE000 { 0xFFFD } else { code })
+                i += 6
+                continue
+            }
+            if i + 1 < d.len() { out.push_byte(next) }
+            i += 2
+            continue
+        }
+        if c == '$' && mark == '`' && next == '{' {
+            let deep: u64 = 1
+            let j = i + 2
+            while j < d.len() && j < i + 200 && deep > 0 {
+                if d[j] == '{' { deep += 1 } else if d[j] == '}' { deep -= 1 }
+                j += 1
+            }
+            if deep > 0 { return .None }
+            put_in(mut out, d, i + 2, j - 1)
+            i = j
+            continue
+        }
+        if blank(c) || c == '<' || c == '>' || c == '|' || c == '^' { return .None }
+        out.push_byte(c)
+        i += 1
+    }
+    .None
+}
+
+/// The letter that "\u002F" stands for.
+priv fn code_of(d: [u8], at: u64) -> Option<u32> {
+    if at + 6 > d.len() || (d[at + 1] | 32) != 'u' { return .None }
+    let code: u32 = 0
+    for k in at + 2..at + 6 {
+        let c = d[k] | 32
+        if digit(d[k]) { code = code * 16 + (d[k] - '0').to_u32() } else if c >= 'a' && c <= 'f' { code = code * 16 + (c - 'a').to_u32() + 10 } else { return .None }
+    }
+    .Some(code)
+}
+
+/// `{userId}` for what the program puts in there, by the name it ends with, `{}` when that says nothing.
+priv fn put_in(mut out: std.bytes.Bytes, d: [u8], from: u64, to: u64) {
+    let name = last_name(d, from, to)
+    out.push_byte('{')
+    out.push_bytes(d[name.from..name.to])
+    out.push_byte('}')
+}
+
+/// The name that stands at the end of a part, brackets of a call behind it or not. Shorter than three letters it is the work of a machine, and nobody reads anything out of it.
+priv fn last_name(d: [u8], from: u64, to: u64) -> Part {
+    let end = to
+    if end > from && d[end - 1] == ')' {
+        let k = end - 1
+        while k > from && d[k - 1] != '(' && d[k - 1] != ')' { k -= 1 }
+        if k == from || d[k - 1] == ')' { return Part { from: to, to } }
+        end = k - 1
+    }
+    let start = end
+    while start > from && of_name(d[start - 1]) { start -= 1 }
+    while start < end && digit(d[start]) { start += 1 }
+    if end - start > 2 { Part { from: start, to: end } } else { Part { from: to, to } }
+}
+
+/// An address with everything the program joins on to it: `"/users/" + id + "/posts"` is /users/{id}/posts.
+fn joined(d: [u8], at: u64) -> Option<Text> {
+    let text = quoted_text(d, at)?
+    // (between the brackets of concat a comma joins)
+    let inside = false
+    for _ in 0..12 {
+        if inside && text.end < d.len() && d[text.end] == ')' {
+            inside = false
+            text.end += 1
+            continue
+        }
+        let k = past_one(d, text.end)
+        if k >= d.len() { break }
+        if inside {
+            if d[k] != ',' { break }
+            k += 1
+        } else if d[k] == '+' {
+            k += 1
+        } else if here(d, k, b".concat(") {
+            inside = true
+            k += 8
+        } else { break }
+        k = past_one(d, k)
+        if quoted_text(d, k) is .Some(more) {
+            text.said.push_bytes(more.said)
+            text.end = more.end
+            continue
+        }
+        let to = past_value(d, k)
+        put_in(mut text.said, d, k, to)
+        text.end = to
+        if to == k { break }
+    }
+    .Some(text)
+}
+
+/// Behind `a.b.name` or `a.name(b.c)`.
+priv fn past_value(d: [u8], at: u64) -> u64 {
+    let i = past_name(d, at)
+    if i == at { return at }
+    for _ in 0..6 {
+        if i + 1 < d.len() && d[i] == '.' && of_name(d[i + 1]) { i = past_name(d, i + 1) } else { break }
+    }
+    if i < d.len() && d[i] == '(' {
+        let k = i + 1
+        while k < d.len() && k <= i + 60 && (of_name(d[k]) || d[k] == '.' || d[k] == ',') { k += 1 }
+        if k < d.len() && d[k] == ')' { return k + 1 }
+    }
+    i
+}
+
+/// How a program asks, by what stands behind the address: a word; when it says nothing of it "GET" with `known`, where somebody asks for sure; and nothing when that cannot be seen.
+fn method_behind(d: [u8], end: u64, known: bool) -> str {
+    let rest = d[..std.num.min(d.len(), end + AFTER)]
+    let quiet = if known { "GET" } else { "" }
+    let i = past_blanks(rest, end)
+    if i < rest.len() && rest[i] == ')' { return quiet }
+    if i >= rest.len() || rest[i] != ',' { return "" }
+    i = past_blanks(rest, i + 1)
+    if i >= rest.len() || rest[i] != '{' { return "" }
+    // (only what stands between its own braces, and not what stands in those within)
+    let deep: u64 = 1
+    let hidden = false
+    for k in i + 1..rest.len() {
+        let c = rest[k]
+        if c == '{' || c == '(' || c == '[' { deep += 1; continue }
+        if c == '}' || c == ')' || c == ']' {
+            deep -= 1
+            if deep == 0 { return if hidden { "" } else { quiet } }
+            continue
+        }
+        if deep > 1 || (c != 'm' && c != '.') || !begins_field(rest[k - 1]) { continue }
+        if here(rest, k, b"...") { hidden = true }
+        if !here(rest, k, b"method") { continue }
+        if k + 6 >= rest.len() || !named(rest[k + 6]) { hidden = true }
+        if method_said(rest, k + 6) is .Some(m) { return m }
+    }
+    ""
+}
+
+priv fn begins_field(c: u8) -> bool { c == '{' || c == ',' || blank(c) }
+
+/// `:"PUT"` behind the word, in large letters. Where something else stands there nobody can read it.
+priv fn method_said(d: [u8], at: u64) -> Option<str> {
+    if at >= d.len() || d[at] != ':' { return .None }
+    let k = past_blanks(d, at + 1)
+    if k >= d.len() || !quote(d[k]) { return .None }
+    let e = k + 1
+    while e < d.len() && named(d[e]) { e += 1 }
+    if e >= k + 4 && e <= k + 8 && e < d.len() && quote(d[e]) { .Some(large(d[k + 1..e])) } else { .None }
+}
+
+fn large(d: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    for i in 0..d.len() { out.push_byte(if d[i] >= 'a' && d[i] <= 'z' { d[i] - 32 } else { d[i] }) }
+    out.into_str_lossy()
+}
+
+const METHODS: [str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+/// One of the methods that begins at `at`, as large letters.
+priv fn method_at(d: [u8], at: u64) -> Option<str> {
+    for m in METHODS { if like(d, at, m) { return .Some(m.clone()) } }
+    .None
+}
+
+/// The method when the address first gets a name: `t="/api/x",n=await fetch(t,{method:"PUT"})`. Only in the same breath: behind it the name may mean something else.
+fn method_of_name(d: [u8], at: u64, end: u64) -> str {
+    let from = if at > AROUND { at - AROUND } else { 0 }
+    let i = at
+    if i > from && blank(d[i - 1]) { i -= 1 }
+    if i == from || d[i - 1] != '=' { return "" }
+    i -= 1
+    if i > from && blank(d[i - 1]) { i -= 1 }
+    let to = i
+    while i > from && of_name(d[i - 1]) { i -= 1 }
+    if i == to || to - i > 30 { return "" }
+    if i > from {
+        let c = d[i - 1]
+        if !(blank(c) || c == ',' || c == ';' || c == '(' || c == '{') { return "" }
+    }
+    let name = d[i..to]
+    let stop = std.num.min(d.len(), end + LONGEST)
+    let p = end
+    while p < stop {
+        if is_given(d, p, end, stop, name) { break }
+        p += 1
+    }
+    stop = p
+    p = end
+    while p < stop {
+        if d[p] == 'f' && here(d, p, b"fetch(") && (p == end || !named(d[p - 1])) {
+            let k = past_one(d, p + 6)
+            let e = past_name(d, k)
+            let g = past_one(d, e)
+            if e > k && e - k <= 30 && g < stop && (d[g] == ',' || d[g] == ')') {
+                if d[k..e].eq(name) { return method_behind(d, e, true) }
+                p = e
+                continue
+            }
+        }
+        p += 1
+    }
+    ""
+}
+
+/// Whether `name` gets another meaning at `p`: `name=`, and not `name==`.
+priv fn is_given(d: [u8], p: u64, from: u64, stop: u64, name: [u8]) -> bool {
+    if d[p] != name[0] || !here(d, p, name) || (p > from && (of_name(d[p - 1]) || d[p - 1] == '.')) { return false }
+    let k = past_one(d, p + name.len())
+    k < stop && d[k] == '=' && (k + 1 >= stop || d[k + 1] != '=')
+}
+
+/// The method beside an address: `{url:"/api/x",method:"POST"}`, also in a text within a text, and the other way round.
+fn method_beside(d: [u8], at: u64, end: u64) -> Option<str> {
+    if behind_it(d, end) is .Some(m) { return .Some(m) }
+    ahead_of_it(d, at)
+}
+
+/// A quote of a text within a text or of one that is none, when it stands there.
+priv fn past_quote(d: [u8], at: u64) -> u64 {
+    let i = past_slashes(d, at)
+    if i < d.len() && (d[i] == '"' || d[i] == '\'') { i + 1 } else { i }
+}
+/// The same where there has to be one; 0 when there is none.
+priv fn past_its_quote(d: [u8], at: u64) -> u64 {
+    let i = past_slashes(d, at)
+    if i < d.len() && (d[i] == '"' || d[i] == '\'') { i + 1 } else { 0 }
+}
+
+priv fn behind_it(all: [u8], end: u64) -> Option<str> {
+    let d = all[..std.num.min(all.len(), end + 40)]
+    let i = past_one(d, end)
+    if i >= d.len() || d[i] != ',' { return .None }
+    i = past_quote(d, past_one(d, i + 1))
+    if like(d, i, b"method") { i += 6 } else if like(d, i, b"type") { i += 4 } else { return .None }
+    i = past_quote(d, i)
+    if i >= d.len() || d[i] != ':' { return .None }
+    i = past_its_quote(d, past_one(d, i + 1))
+    if i == 0 { return .None }
+    let m = method_at(d, i)?
+    if past_its_quote(d, i + m.len()) == 0 { return .None }
+    .Some(m)
+}
+
+const KEYS: [str; 5] = ["url", "pathname", "path", "endpoint", "uri"]
+
+priv fn ahead_of_it(all: [u8], at: u64) -> Option<str> {
+    let d = all[..at]
+    let from = if at > AROUND { at - AROUND } else { 0 }
+    // (it ends with a colon)
+    let e = at
+    while e > from && d[e - 1] == '\\' { e -= 1 }
+    if e > from && blank(d[e - 1]) { e -= 1 }
+    if e == from || d[e - 1] != ':' { return .None }
+    for p in from..e {
+        if (d[p] | 32) != 'm' || !like(d, p, b"method") || (p > from && named(d[p - 1])) { continue }
+        let i = past_quote(d, p + 6)
+        if i >= d.len() || d[i] != ':' { continue }
+        i = past_its_quote(d, past_one(d, i + 1))
+        if i == 0 { continue }
+        let .Some(m) = method_at(d, i) else { continue }
+        i = past_its_quote(d, i + m.len())
+        if i == 0 || i >= d.len() || d[i] != ',' { continue }
+        i = past_quote(d, past_one(d, i + 1))
+        for k in KEYS {
+            if !like(d, i, k) { continue }
+            let c = past_quote(d, i + k.len())
+            if c + 1 == e && d[c] == ':' { return .Some(m) }
+        }
+    }
+    .None
+}
+
+/// `x.open("POST",` before an address.
+fn opened_by(d: [u8], at: u64) -> Option<str> {
+    let i = at
+    if i > 0 && blank(d[i - 1]) { i -= 1 }
+    if i < 10 || d[i - 1] != ',' || !quote(d[i - 2]) { return .None }
+    let e = i - 2
+    for m in METHODS {
+        let n = m.len()
+        if e < n + 8 || !like(d, e - n, m) || !quote(d[e - n - 1]) { continue }
+        let k = e - n - 1
+        if blank(d[k - 1]) { k -= 1 }
+        if k >= 6 && like(d, k - 6, b".open(") { return .Some(m.clone()) }
+    }
+    .None
+}
+
+/// Bytes as a text. A letter that was cut in two at either end is left out.
+fn meant(d: [u8]) -> str {
+    if std.bytes.is_ascii(d) { return std.text.from_utf8_lossy(d) }
+    let text = std.text.from_utf8_lossy(d)
+    let b: [u8] = text
+    let from: u64 = 0
+    let to = b.len()
+    while from + 3 <= to && here(b, from, b"\xEF\xBF\xBD") { from += 3 }
+    while to >= from + 3 && here(b, to - 3, b"\xEF\xBF\xBD") { to -= 3 }
+    std.text.from_utf8_lossy(b[from..to])
+}
+
+/// What a text in quotes says, for the tests; "-" when it is no address.
+priv fn reads(program: str) -> str {
+    let .Some(t) = joined(program, 0) else { return "-" }
+    meant(t.said)
+}
+
+test "a text in quotes: what the program puts in is a brace, a blank or no end is no address" {
+    for (program, text) in [
+        ("\"/api/a\"", "/api/a"), ("'/b'", "/b"), ("`/users/$${userId}/posts?page=$${e}`", "/users/{userId}/posts?page={}"), ("`$${r}//$${window.location.host}/ws`", "{}//{host}/ws"),
+        ("\"\\/api\\/x\"", "/api/x"), ("\"two words\"", "-"), ("\"/no-end", "-"), ("x", "-"), ("`/a/$${b.map((c)=>{return c})}/z`", "/a/{}/z"), ("\"/a\\u002Fb\\u00e9\"", "/a/bé"), ("\"/a\\", "-"), ("\"", "-"),
+    ] { assert reads(program) == text }
+}
+
+test "what the program joins on to an address belongs to it" {
+    for (program, text) in [
+        ("\"/users/\"+userId+\"/posts/\"+e.id+\"/x\"", "/users/{userId}/posts/{}/x"), ("\"/api/\".concat(e,\"/lines/\").concat(t.lineId)", "/api/{}/lines/{lineId}"), ("\"/api/\"+[a,b].join()", "/api/{}"),
+        ("\"/a\",\"/b\"", "/a"), ("\"/a\"+(b?1:2)", "/a{}"), ("\"/q?x=\"+encodeURIComponent(term)", "/q?x={encodeURIComponent}"), ("\"/a\" + 12 + '/b'", "/a{}/b"), ("\"/a\"+", "/a{}"),
+    ] { assert reads(program) == text }
+}
+
+test "how a program asks, by what stands around the address" {
+    for (rest, method) in [(")", "GET"), (" , { method : \"PUT\" }", ""), (",{method: \"put\"}", "PUT"), (",{headers:{method:\"PUT\"}}", "GET"), (",{method:e}", ""), (",{...t}", ""), (",t)", ""), (",{signal:s})", "GET"), (",{methods:1}", "GET"), ("", ""), (",{body:[1,{a:2}],method:'PATCH'", "PATCH")] {
+        assert method_behind(rest, 0, true) == method
+    }
+    assert method_behind(")", 0, false) == ""
+    for (program, method) in [("t=\"/a\",n=await fetch(t,{method:\"PUT\"})", "PUT"), ("t=\"/a\";t=b;fetch(t)", ""), ("t=\"/a\";if(t==1)fetch(t)", "GET"), ("x.t=\"/a\";fetch(t)", ""), ("t=\"/a\";fetch(tt)", ""), ("t = \"/a\";fetch( t , {method:'POST'})", "POST")] {
+        let at = std.bytes.find_byte(program, 0, program.len(), '"')
+        assert method_of_name(program, at, at + 4) == method
+    }
+    for (program, method) in [("{url:\"/a\",method:\"post\"}", "POST"), ("{\\\"url\\\":\\\"/a\\\",\\\"type\\\":\\\"PUT\\\"}", "PUT"), ("{method:\"GET\",path:\"/a\"}", "GET"), ("{method:\"GET\",pathname:\"/a\"}", "GET"), ("{method:\"GET\",next:\"/a\"}", "-"), ("{amethod:\"GET\",path:\"/a\"}", "-")] {
+        let at = std.bytes.find(program, 0, program.len(), b"/a") - 1
+        let .Some(a) = joined(program, at) else { continue }
+        assert (method_beside(program, at, a.end) ?? "-") == method
+    }
+    for (program, method) in [("x.open(\"POST\",\"/a\")", "POST"), ("x.open( 'get', \"/a\")", "GET"), ("x.opens(\"POST\",\"/a\")", "-"), ("y(\"POST\",\"/a\")", "-")] {
+        assert (opened_by(program, std.bytes.find(program, 0, program.len(), b"/a") - 1) ?? "-") == method
+    }
+}

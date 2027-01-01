@@ -106,10 +106,11 @@ const isPriceList = (page: string): boolean => {
     priced = lines.filter(isPriced).length;
   return priced >= 4 && priced >= lines.length * 0.15;
 };
-/** The words between the blanks of a page, and how often each of them stands there. */
+/** The words between the blanks of a page, and how often each of them stands there. (Italics may end in the middle of one: "*nif*-like".) */
 const wordsOf = (page: string): Map<string, number> => {
   const all = new Map<string, number>();
   for (const w of page
+    .replace(/(?<=[^\s|])[*_`~]+(?=[^\s|])/g, "")
     .replace(/<\/?[a-z]+(?: [^<>]*)?>|[*_`#~\\|]+/g, " ")
     .replace(/[–—]/g, "-")
     .split(/\s+/)) {

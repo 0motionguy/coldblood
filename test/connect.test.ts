@@ -208,13 +208,16 @@ test("each agent gets it where that agent looks for it and in the form it knows,
   }
   run("disconnect", "--yes");
   for (const [name, folder, file] of places)
-    assert.deepEqual(
-      Object.values(json(join(folder, file)))
-        .flatMap((x) => Object.values(x as object))
-        .filter((x) => Object.keys(x).length),
-      [],
-      name,
-    );
+    assert.deepEqual([existsSync(join(folder, file)), existsSync(join(folder, file) + COPY)], [false, false], name);
+});
+
+test("a file that came with the entry stays when something else was written into it, and no copy of it is made", () => {
+  mkdirSync(dirname(cursor()));
+  run("connect", "--yes");
+  put(cursor(), JSON.stringify({ ...json(cursor()), mine: 1 }, null, 2));
+  assert.match(run("connect", "--yes"), /Cursor +is there already/);
+  run("disconnect", "--yes");
+  assert.deepEqual([json(cursor()), existsSync(cursor() + COPY)], [{ mcpServers: {}, mine: 1 }, false]);
 });
 
 test("a folder that holds nothing but skills is no agent, and a file with comments is taken where an agent has one", () => {
@@ -276,6 +279,7 @@ test("an entry somebody made by hand is left alone and named; one that only star
   for (const text of [shown, said]) assert.match(text, /Cursor +.*has one of its own: it stays as it is/);
   assert.deepEqual(json(cursor()).mcpServers.coldblood, mine);
   assert.ok(json(desktop()).mcpServers.coldblood.args[0].endsWith("cli.js"));
+  assert.equal(existsSync(desktop() + COPY), false, "what was there was this program's own");
 });
 
 test("the agents with a command of their own: nothing is taken out before something new is in", () => {

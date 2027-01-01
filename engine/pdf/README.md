@@ -6,7 +6,8 @@ What opens the file, decrypts it and finds out which letter stands where is [pdf
 one repair of ours for older PDFs (`fonts.mjs`): papers that TeX set with bitmap fonts, and journals that only numbered the letters of their fonts, came out empty.
 
 Ours is the package `paper`: out of the places of a page's words come its rows and columns, what is set larger than the rest, and what stands alike at the head or foot of many pages
-or only says "Page 3 of 12" (`markdown.blood`); a price that stands alone goes to its item (`prices.blood`). `call.blood` is the one call for it, `bpdf_markdown`. No other word is lost
+or only says "Page 3 of 12" (`markdown.blood`); a price that stands alone goes to its item (`prices.blood`); two items of a price list under each other, each with its price, stay two lines,
+and the figures of one number that a file sets one by one are one number, "202 3" is 2023 (`words.blood`). `call.blood` is the one call for it, `bpdf_markdown`. No other word is lost
 or changed: what is not understood stays a line of its own.
 
 ```sh

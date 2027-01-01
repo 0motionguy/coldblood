@@ -31,25 +31,130 @@ priv struct Edge { line: u64, kind: EdgeKind, number: Option<u32> }
 
 /// Takes them out of `pages`, which follow each other. `single`: the document has no other page.
 pub fn leave_out_page_numbers(mut pages: Vec<ParsedPage>, single: bool) {
-    let lines: Vec<Vec<str>> = []
-    let edges: Vec<Vec<Edge>> = []
+    let texts: Vec<str> = []
     let numbers: Vec<u64> = []
     for p in pages {
-        let l = p.markdown.split("\n")
-        edges.push(edges_of(l))
-        lines.push(move l)
+        texts.push(p.markdown.clone())
         numbers.push(p.page_number)
     }
-    for i in 0..pages.len() {
-        let gone: Vec<u64> = []
-        for e in edges[i] {
-            if e.kind == .Page || single || counts_on(numbers, edges, i, e.number) { gone.push(e.line) }
-        }
-        if gone.is_empty() { continue }
-        let kept: Vec<str> = []
-        for k in 0..lines[i].len() { if !gone.contains(k) { kept.push(lines[i][k].clone()) } }
-        pages[i].markdown = std.text.join(kept, "\n")
+    leave_out_heads(mut texts, numbers, single)
+    for i in 0..pages.len() { pages[i].markdown = texts[i].clone() }
+}
+
+priv fn leave_out_heads(mut texts: Vec<str>, numbers: Vec<u64>, single: bool) {
+    let lines: Vec<Vec<str>> = []
+    let edges: Vec<Vec<Edge>> = []
+    for t in texts {
+        let l = t.split("\n")
+        edges.push(edges_of(l))
+        lines.push(move l)
     }
+    let gone: Vec<Vec<u64>> = []
+    for i in 0..texts.len() {
+        let here: Vec<u64> = []
+        for e in edges[i] {
+            if e.kind == .Page || single || counts_on(numbers, edges, i, e.number) { here.push(e.line) }
+        }
+        gone.push(move here)
+    }
+    for top in [true, false] { leave_out_alike(mut lines, mut gone, numbers, top) }
+    for i in 0..texts.len() {
+        let kept: Vec<str> = []
+        for k in 0..lines[i].len() { if !gone[i].contains(k) { kept.push(lines[i][k].clone()) } }
+        texts[i] = std.text.join(kept, "\n")
+    }
+}
+
+/// The first or the last line of a page, and its words.
+priv struct Outer { line: u64, words: Vec<str> }
+
+/// How many pages around it a running head is held against, and how many words it has at the most.
+const PAGES_AROUND: u64 = 4
+const MOST_HEAD_WORDS: u64 = 30
+
+/// A head like "2 TRUMP v. UNITED STATES Opinion of the Court": on a page near it stand the same words, and the one number that is another one counts on with the pages. Where such a head has
+/// run into the text below it, only its words go.
+priv fn leave_out_alike(mut lines: Vec<Vec<str>>, mut gone: Vec<Vec<u64>>, numbers: Vec<u64>, top: bool) {
+    let outer: Vec<Option<Outer>> = []
+    for l in lines { outer.push(outer_of(l, top)) }
+    let heads: Vec<u64> = []
+    for i in 0..lines.len() {
+        let .Some(own) = outer[i] else { continue }
+        if own.words.len() > MOST_HEAD_WORDS { continue }
+        for j in (if i > PAGES_AROUND { i - PAGES_AROUND } else { 0 })..std.num.min(i + PAGES_AROUND + 1, lines.len()) {
+            if j == i { continue }
+            let .Some(other) = outer[j] else { continue }
+            if own.words.len() != other.words.len() || !counts_alike(own.words, other.words, numbers[i], numbers[j]) { continue }
+            heads.push(i)
+            if !gone[i].contains(own.line) { gone[i].push(own.line) }
+            break
+        }
+    }
+    if !top { return }
+    for i in 0..lines.len() {
+        let .Some(own) = outer[i] else { continue }
+        if heads.contains(i) { continue }
+        for j in (if i > PAGES_AROUND { i - PAGES_AROUND } else { 0 })..std.num.min(i + PAGES_AROUND + 1, lines.len()) {
+            let .Some(other) = outer[j] else { continue }
+            if !heads.contains(j) || own.words.len() <= other.words.len() || !counts_alike(own.words, other.words, numbers[i], numbers[j]) { continue }
+            if behind_words(lines[i][own.line], own.words, other.words.len()) is .Some(rest) { lines[i][own.line] = rest }
+            break
+        }
+    }
+}
+
+/// The first line of a page, or its last one, when it stands by itself and is made of words. None of a page that has no other.
+priv fn outer_of(lines: Vec<str>, top: bool) -> Option<Outer> {
+    let at: Option<u64> = .None
+    let full: u64 = 0
+    for i in 0..lines.len() {
+        if is_blank(lines[i]) { continue }
+        full += 1
+        if !top || at.is_none() { at = .Some(i) }
+    }
+    let i = at?
+    if full < 2 || !is_apart(lines, i) || !is_of_words(trim_front(lines[i])) { return .None }
+    .Some(Outer { line: i, words: seen_words(lines[i]) })
+}
+
+/// Whether the first words of `a`, as many as `b` has, are those of `b` but for one number, and that is as far from the other one as the two pages are from each other. A number that the
+/// word before it owns, as in "Lesson 4", is none of a page.
+priv fn counts_alike(a: Vec<str>, b: Vec<str>, page_a: u64, page_b: u64) -> bool {
+    if b.len() < 4 { return false }
+    let at: Option<u64> = .None
+    for k in 0..b.len() {
+        if a[k] == b[k] { continue }
+        if at.is_some() { return false }
+        at = .Some(k)
+    }
+    let .Some(k) = at else { return false }
+    let .Some(x) = number_in(a[k]) else { return false }
+    let .Some(y) = number_in(b[k]) else { return false }
+    if x.to_u64() + page_b != y.to_u64() + page_a { return false }
+    if k == 0 { return true }
+    let before = lower_text(bare(a[k - 1]).to_owned())
+    !(OWNERS.any { o => o == before })
+}
+
+/// `line` without its first `n` words, when they stand there as they are read.
+priv fn behind_words(line: str, words: Vec<str>, n: u64) -> Option<str> {
+    let at: u64 = 0
+    for _ in 0..n {
+        while at < line.len() && line.byte(at) == ' ' { at += 1 }
+        while at < line.len() && line.byte(at) != ' ' { at += 1 }
+    }
+    let front = seen_words(line[..at])
+    if front.len() != n { return .None }
+    for k in 0..n { if front[k] != words[k] { return .None } }
+    .Some(trim_front(line[at..]).to_owned())
+}
+
+/// Whether a line stands by itself, with nothing right above or below it.
+priv fn is_apart(lines: Vec<str>, i: u64) -> bool { (i == 0 || is_blank(lines[i - 1])) && (i + 1 >= lines.len() || is_blank(lines[i + 1])) }
+
+/// Whether `t` is no row of a table, no point of a list, no code and no formula.
+priv fn is_of_words(t: str) -> bool {
+    !(t.is_empty() || t.starts_with("|") || t.starts_with("<t") || t.starts_with("</") || (t.starts_with("- ") && !t.ends_with(" -")) || t.starts_with("```") || t.starts_with("$$"))
 }
 
 /// Whether a page near page `i` has a number at its edge that is as far from `number` as the two pages are from each other.
@@ -73,7 +178,7 @@ priv fn edges_of(lines: Vec<str>) -> Vec<Edge> {
     for top in [true, false] {
         for k in 0u64..2 {
             let i = full[if top { k } else { full.len() - 1 - k }]
-            if (i > 0 && !is_blank(lines[i - 1])) || (i + 1 < lines.len() && !is_blank(lines[i + 1])) { break }
+            if !is_apart(lines, i) { break }
             let .Some(found) = edge_kind(lines[i], top, k == 1) else { break }
             let (kind, number) = found
             if kind == .Before || kind == .Behind {
@@ -95,7 +200,7 @@ priv fn edges_of(lines: Vec<str>) -> Vec<Edge> {
 /// What a line at the edge of a page is, if it may go. `top`: above the text. `second`: behind one that goes as well.
 priv fn edge_kind(line: str, top: bool, second: bool) -> Option<(EdgeKind, Option<u32>)> {
     let t = trim_front(line)
-    if t.is_empty() || t.starts_with("|") || t.starts_with("<t") || t.starts_with("</") || (t.starts_with("- ") && !t.ends_with(" -")) || t.starts_with("```") || t.starts_with("$$") { return .None }
+    if !is_of_words(t) { return .None }
     let w = seen_words(t)
     let n = w.len()
     if n == 0 || n > 16 { return .None }
@@ -273,4 +378,49 @@ priv fn closes_sentence(line: str) -> bool {
 /// A sign that makes a number behind it a part of a sum, a price or a measure.
 priv fn is_sum_sign(c: u32) -> bool {
     c == ':' || c == '=' || c == '<' || c == '>' || c == '+' || c == '$' || c == '€' || c == '£' || c == '%' || c == '(' || c == ',' || c == '&' || c == '±' || c == '×' || c == '/'
+}
+
+/// The pages with one more line above and below each text, for the tests, and what stays of those lines.
+priv fn stays(heads: Vec<str>, feet: Vec<str>) -> Vec<str> {
+    let texts: Vec<str> = []
+    let numbers: Vec<u64> = []
+    for i in 0..heads.len() {
+        let foot = if i < feet.len() { feet[i].clone() } else { "" }
+        texts.push("${heads[i]}\n\nThe ice was measured by hand.\n\nNothing was lost on the way.\n\nThe end of it.\n\n$foot")
+        numbers.push(i + 1)
+    }
+    leave_out_heads(mut texts, numbers, texts.len() == 1)
+    let out: Vec<str> = []
+    for t in texts {
+        for l in t.split("\n") {
+            if !is_blank(l) && l != "The ice was measured by hand." && l != "Nothing was lost on the way." && l != "The end of it." { out.push(l.clone()) }
+        }
+    }
+    out
+}
+
+test "a page number goes by itself, or with what it can only stand in" {
+    for line in ["- 15 -", "Page 3", "Page 3 of 12", "3 of 12", "3/12", "iv", "A-3", "**PAGE 15**", "Miller et al."] { assert stays([line.clone()], []).is_empty() }
+    for line in ["Chapter", "3.5 percent", "Call 555 0142", "Total 15"] { assert stays([line.clone()], []).len() == 1 }
+    assert stays(["", "", ""], ["CHAPTER TWO PAGE 15", "Page 16 of 90", "Page 17"]).is_empty()
+}
+
+test "a head with a number goes when the pages around it count on, and stays when they do not" {
+    assert stays(["The ice of the north 33", "34 Cold Water Quarterly", "The snow of the south 35"], []).is_empty()
+    assert stays(["FIPS 197", "Chapter 4", "The winter of 1962", "Stations 31"], []).len() == 4
+}
+
+test "a head of two lines in one goes by its words, wherever its number stands, and out of the text that it ran into" {
+    let heads: Vec<str> = []
+    for i in 1u64..9 { heads.push(if i % 2 == 0 { "$i BROWN v. BOARD Opinion of the Court" } else { "Cite as: 347 U. S. \\_\\_ (1954) $i Opinion of the Court" }) }
+    assert stays(heads, []).is_empty()
+    heads[3] = "4 BROWN v. BOARD Opinion of the Court the question is an old one."
+    let left = stays(heads, [])
+    assert left.len() == 1 && left[0] == "the question is an old one."
+}
+
+test "lessons that count on are headings, and so are lines that only look alike" {
+    assert stays(["Lesson 1 in cold water", "Lesson 2 in cold water", "Lesson 3 in cold water"], []).len() == 3
+    assert stays(["12 cups of cold water", "19 cups of cold water"], []).len() == 2
+    assert stays(["2 cups water", "3 cups water"], []).len() == 2
 }
