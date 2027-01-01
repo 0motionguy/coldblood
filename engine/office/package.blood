@@ -3,5 +3,5 @@ Package {
     name: "office"
     toolchain: "0.0.30"
     caps: []
-    ffi: Ffi { symbols: ["office_read"] }
+    ffi: Ffi { symbols: ["office_open", "office_size", "office_write"] }
 }

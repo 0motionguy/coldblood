@@ -4,17 +4,23 @@ namespace bloodparse;
 
 const IMAGE_EXTENSIONS: [str; 8] = ["png", "jpg", "jpeg", "gif", "tif", "tiff", "webp", "svg"]
 
+/// Keep the parsed sheets until the host has made room for precisely their text. A tiny workbook may expand to megabytes.
+priv struct OfficeText {
+    head: std.bytes.Bytes
+    pages: Vec<OfficePage> = []
+    size: u64
+}
+
 /// Reads an Office file by its bytes: Word, Excel, PowerPoint, OpenDocument, RTF and the formats of 1997. `kind`: 0 for these, 1 for a table as text, 2 for one
 /// with tabs, 3 for the chapters of an EPUB. The answer: "+", remarks (one a line), a zero byte, the text; for an EPUB its title in the place of the remarks and
-/// its chapters as they lie in it, each behind a zero byte, for they are pages and the page engine reads them. Or "-" and why it cannot be read. Tells how long
-/// the answer is; when that is more than `out` holds, nothing is written.
-@export("office_read")
-pub fn office_read(data: [u8], kind: u32, mut out: [u8]) -> u32 {
+/// its chapters as they lie in it, each behind a zero byte, for they are pages and the page engine reads them. Or "-" and why it cannot be read.
+@export("office_open")
+pub fn office_open(data: [u8], kind: u32) -> u64 {
     let all = std.bytes.Bytes.new()
     try {
         if kind == 3 { read_epub(data, mut all)? } else {
             let options = OfficeOptions { max_pages: 5000 }
-            return write_document(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? }, mut out)
+            return document_text(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? })
         }
     } catch {
         OfficeError.Unreadable(why) | OfficeError.TooLarge(why) => {
@@ -23,11 +29,11 @@ pub fn office_read(data: [u8], kind: u32, mut out: [u8]) -> u32 {
             all.push_str(why)
         }
     }
-    if all.len() <= out.len() { let _ = out.copy_bytes(all) }
-    all.len().to_u32()
+    let size = all.len()
+    std.hot.box_new<OfficeText>(OfficeText { head: move all, size })
 }
 
-priv fn write_document(move document: OfficeDocument, mut out: [u8]) -> u32 {
+priv fn document_text(move document: OfficeDocument) -> u64 {
     let head = std.bytes.Bytes.new()
     head.push_byte('+')
     if document.unsaved > 0 { document.notes.push("${document.unsaved} formulas have no saved result and are shown as they are") }
@@ -38,18 +44,29 @@ priv fn write_document(move document: OfficeDocument, mut out: [u8]) -> u32 {
         head.push_str(n.strip_suffix(" (--include-hidden shows them)") ?? n)
     }
     head.push_byte(0)
-    // Count before writing. The caller may need a larger buffer, and the sheets already hold all the text.
     let size = head.len()
     for p in document.pages {
         if p.content.trim_start_view().is_empty() { continue }
         if size > head.len() { size += 1 }
         size += p.content.len()
     }
-    if size > out.len() { return size.to_u32() }
-    let at = out.copy_bytes(head)
-    for p in document.pages {
+    std.hot.box_new<OfficeText>(OfficeText { head: move head, pages: move document.pages, size })
+}
+
+@export("office_size")
+pub fn office_size(handle: u64) -> u32 {
+    std.hot.with_box<OfficeText, u32>(handle, { text => text.size.to_u32() })
+}
+
+/// Consumes the handle. The file itself is no longer needed, so the host may reuse its space.
+@export("office_write")
+pub fn office_write(handle: u64, mut out: [u8]) -> u32 {
+    let text = std.hot.box_into_inner<OfficeText>(handle)
+    if text.size > out.len() { return 0 }
+    let at = out.copy_bytes(text.head)
+    for p in text.pages {
         if p.content.trim_start_view().is_empty() { continue }
-        if at > head.len() {
+        if at > text.head.len() {
             out[at] = '\n'
             at += 1
         }
