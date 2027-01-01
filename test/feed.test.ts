@@ -24,7 +24,9 @@ const rss = `<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmln
 <link>https://example.org/fog</link><description>short</description>
 <content:encoded><![CDATA[<p>Visibility is below 50 metres.</p>]]></content:encoded></item>
 <item><title>Snow</title><guid>https://example.org/snow</guid><description><![CDATA[<p>A dusting.</p>]]></description></item>
-<item><title>Wind</title><guid>local-id</guid></item></channel></rss>`;
+<item><title>Wind</title><guid isPermaLink="false">https://example.org/old-id</guid></item>
+<item><title>Mist</title><guid>local-id</guid><content:encoded><![CDATA[<p>&nbsp;</p>]]></content:encoded>
+<description>Clear by noon</description></item></channel></rss>`;
 let root: string;
 const hits: string[] = [];
 const site = http.createServer((req, res) => {
@@ -82,7 +84,8 @@ test("an RSS file gives the CLI and library identical entries, even with no usab
     assert.deepEqual(r.links.map((l) => l.url), ["https://example.org/fog", "https://example.org/snow"]);
     for (const s of ["Fog", "Lake", "04 Dec 2026", "50 metres", "Snow", "A dusting", "Wind", "no body"])
       assert.ok(r.markdown.includes(s), r.markdown);
-    assert.doesNotMatch(r.markdown, /short|local-id/);
+    assert.doesNotMatch(r.markdown, /short|local-id|old-id/);
+    assert.match(r.markdown, /Mist[\s\S]*summary only[\s\S]*Clear by noon/);
     const cli = spawnSync(process.execPath, ["src/cli.ts", file, "--json"], { encoding: "utf8", timeout: 20_000 });
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual({ ...JSON.parse(cli.stdout), ms: r.ms }, r);
@@ -98,4 +101,22 @@ test("feed limits are visible, a broken entry is an error, and an HTML example s
   await assert.rejects(read(root + "/cut", options), { code: "unreadable" });
   await assert.rejects(read(root + "/gone", options), { status: 404 });
   assert.notEqual((await read(root + "/page", options)).kind, "document");
+});
+
+test("Atom XHTML keeps its markup and relative base, a URL-shaped ID alone is no article link", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-")),
+    file = join(dir, "community.atom");
+  try {
+    writeFileSync(file, `<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.org/">
+      <entry xml:base="winter/"><title>December</title><link xml:base="posts/" href="3"/>
+      <content type="xhtml" xml:base="reports/"><div xmlns="http://www.w3.org/1999/xhtml">
+      <p>See the <a href="ice">ice report</a> for the full forecast.</p></div></content></entry>
+      <entry><title>January</title><id>https://example.org/id</id><content>2 &lt; 5</content></entry></feed>`);
+    const r = await read(file);
+    assert.deepEqual(r.links.map((l) => l.url), ["https://example.org/winter/posts/3"]);
+    assert.ok(r.markdown.includes("https://example.org/winter/reports/ice"), r.markdown);
+    assert.ok(r.markdown.includes("2 < 5"), r.markdown);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

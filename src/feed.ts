@@ -12,17 +12,21 @@ export function readFeed(body: Uint8Array, format: "rss" | "atom", url: string, 
     notes = ["the feed may contain only the newest entries"],
     entries: string[] = [],
     links: Link[] = [];
-  let title = "",
+  let base = url,
+    title = "",
     entry: Record<string, string> | undefined;
   const finish = () => {
     if (!entry) return;
     const e = entry,
-      to = (e.l && absolute(e.l, url)) || (e.g && /^https?:\/\//i.test(e.g) && absolute(e.g, url)),
+      at = (e.i && absolute(e.i, base)) || base,
+      to = (e.l && absolute(e.l, (e.L && absolute(e.L, at)) || at)) || (e.g && /^https?:\/\//i.test(e.g) && absolute(e.g, at)),
       name = line(e.t || "Untitled"),
       heading = to ? `[${label(name)}](${to.replaceAll("(", "%28").replaceAll(")", "%29")})` : label(name),
-      source = [e.a, e.d || e.u, !e.h && !e.p && (e.s || e.b ? "summary only" : "no body")].filter(Boolean).join(" · "),
-      html = e.h || (!e.p && e.s),
-      text = html ? readPage(html, to || url).markdown : e.p || e.b;
+      bodyBase = format === "atom" ? at : to || at,
+      render = (html: string, own: string) => html && readPage(html, (own && absolute(own, bodyBase)) || bodyBase).markdown.trim(),
+      full = render(e.h, e.H) || e.p,
+      text = full || render(e.s, e.S) || e.b,
+      source = [e.a, e.d || e.u, !full && (text ? "summary only" : "no body")].filter(Boolean).join(" · ");
     if (to) links.push({ url: to, text: name });
     entries.push([`## ${heading}`, line(source), text].filter(Boolean).join("\n\n"));
   };
@@ -33,11 +37,12 @@ export function readFeed(body: Uint8Array, format: "rss" | "atom", url: string, 
     if (end < 0) throw new Error("incomplete feed entry");
     const value = decode.decode(bytes.subarray(at + 1, end)).trim();
     at = end + 1;
-    if (key === "T") title = line(value);
+    if (key === "B") base = absolute(value, url) || url;
+    else if (key === "T") title = line(value);
     else if (key === "!") notes.push("only the first 500 entries were read");
     else if (key === "i") {
       finish();
-      entry = {};
+      entry = { i: value };
     } else if (entry && value && !entry[key]) entry[key] = value;
   }
   finish();
