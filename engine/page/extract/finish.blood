@@ -701,9 +701,22 @@ priv fn past_picture(d: [u8], at: u64, plain: bool) -> u64 {
     if end == 0 { at } else { end }
 }
 
+/// Skip the ordinary part of a Markdown label or address. The caller handles escapes and incomplete links.
+@inline
+priv fn next_link_mark(d: [u8], from: u64, end: u8) -> u64 {
+    let i = from
+    while i + 16 <= d.len() {
+        let v = std.simd.u8x16.load(d, i)
+        let marks = ((v == std.simd.u8x16.splat(end)) | (v == std.simd.u8x16.splat('[')) | (v == std.simd.u8x16.splat('\\'))).bitmask()
+        if marks != 0 { return i + marks.trailing_zeros().to_u64() }
+        i += 16
+    }
+    i
+}
+
 /// Behind the ")" of the address that begins at `from`; 0 without one.
 priv fn past_address(d: [u8], from: u64, plain: bool) -> u64 {
-    let i = from
+    let i = if plain { from } else { next_link_mark(d, from, ')') }
     while i < d.len() && d[i] != ')' {
         if plain { if d[i] == '(' || blank_at(d, i) > 0 { return 0 } }
         else if d[i] == '[' { return 0 }
@@ -715,7 +728,7 @@ priv fn past_address(d: [u8], from: u64, plain: bool) -> u64 {
 
 /// Where the words of the link end that begins with the "[" at `at`, at its "]"; 0 when it is none. `pictures`: they may stand among the words.
 priv fn words_end(d: [u8], at: u64, pictures: bool) -> u64 {
-    let i = at + 1
+    let i = if pictures { at + 1 } else { next_link_mark(d, at + 1, ']') }
     while i < d.len() && d[i] != ']' {
         if d[i] == '\\' { if i + 1 >= d.len() || d[i + 1] == '\n' { return 0 }; i += 2; continue }
         if d[i] == '[' { return 0 }
@@ -776,7 +789,7 @@ priv fn plain_length(d: [u8]) -> u64 {
         if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { n += 1; if n >= FEW_LETTERS { return n } }
     }
     // A long text shows it in its first lines.
-    if units(d) > 6000 {
+    if at_least(d, 6001) {
         let cut = first_units(d, 5001)
         while cut > 0 && d[cut - 1] != '\n' { cut -= 1 }
         let k = plain_units(d[..cut], FEW_LETTERS)
@@ -885,6 +898,10 @@ test "visible letters across the ends of blocks, links and gaps" {
         }
         let label = "a${" ".repeat(i)}b${"c".repeat(33)}"
         assert plain_units("x[${label}](url)y", 200) == (if i == 0 { 37 } else { 38 })
+        let run = "x".repeat(i)
+        assert plain_units("[${run}\\]a](${run}\\)url)z", 200) == i + 4
+        assert plain_units("[a](${run}[b](url)", 200) == i + 5
+        assert plain_units("[a](${run}", 200) == i + 4
         assert plain_units("${"x".repeat(i + 1)}   😀${label}", i + 2) == i + 4
     }
 }
