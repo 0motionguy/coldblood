@@ -9,11 +9,14 @@ import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./ne
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
 import { isPdf, type Pdf } from "./pdf.ts";
+import { checkPost, checkText, postAt, previewOf } from "./post.ts";
 import { seen, type Seen } from "./seen.ts";
 
 export type ReadOptions = {
   /** auto: only for pages that are empty without their scripts, and once for a page that turned the plain request away. */
   browser?: "auto" | "never" | "always";
+  /** True requests a public X or Reddit post preview directly. False disables automatic previews of empty X pages. */
+  embed?: boolean;
   /** How long all of it may take (20,000). */
   timeoutMs?: number;
   /** Also read addresses inside a private network. */
@@ -44,13 +47,15 @@ export type Result = Omit<Page, "kind"> & {
   /** pdf; document: Word, Excel, PowerPoint, OpenDocument, RTF, a book, a table as text; picture: what is written on a photograph or a scan. */
   kind: Page["kind"] | "pdf" | "document" | "picture";
   status: number;
-  /** plain: a single request · browser: the page ran in the Chrome on this computer · file: from the disk */
-  via: "plain" | "browser" | "file";
+  /** plain: a single request · browser: the page ran in Chrome · file: from disk · embed: a public preview with limits in notes */
+  via: "plain" | "browser" | "file" | "embed";
   ms: number;
   /** Of a PDF: how many pages it has. */
   pages?: number;
   /** What a reader has to know: the text was cut, pages were read off their pictures, the site turned us away. */
   notes: string[];
+  /** The plain page has text, but the browser was asked to slow down. */
+  limited?: { status: 429 | 503; waitMs?: number };
   html?: string;
 };
 
@@ -63,7 +68,7 @@ const A_PATH =
 export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
   const t0 = performance.now(),
     took = () => Math.round(performance.now() - t0);
-  if (!/^https?:\/\//i.test(target) && existsSync(target)) {
+  if (!o.embed && !/^https?:\/\//i.test(target) && existsSync(target)) {
     const body = readFileSync(target),
       url = pathToFileURL(resolve(target)).href;
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
@@ -85,18 +90,32 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   }
   if (A_PATH.test(target)) throw new Problem("address", `there is no file ${target}`);
   const u = webAddress(target),
+    post = postAt(u),
     way = o.browser ?? "auto",
     most = o.timeoutMs ?? 20_000,
-    chrome = way === "auto" && findChrome() !== undefined,
     left = () => most - (performance.now() - t0);
+  if (o.embed) {
+    if (!post) throw new Problem("address", "a public preview needs an X or Reddit post URL");
+    if (o.html || o.headers || way === "always") throw new Problem("address", "a public preview takes no HTML, custom headers or browser");
+    return { ...(await previewOf(post, left(), o.signal)), ms: took() };
+  }
+  const chrome = way === "auto" && findChrome() !== undefined;
   let got: Got | undefined,
     s: Seen | undefined,
     html: string | Uint8Array = "",
+    limited: Result["limited"],
     why: Problem | undefined,
     tried = "no browser was used";
   if (way !== "always") {
     try {
       got = await get(u, { ...o, timeoutMs: most, firstMs: chrome ? Math.min(8_000, most / 2) : undefined }); // some sites only ever answer a browser
+      // A throttle applies even when the body is empty or has a file's content type.
+      if (got.status === 429 || got.status === 503) {
+        const wait = waitOf(got.headers);
+        if (wait !== undefined || !chrome || !/html/i.test(got.type) || (got.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge"))
+          throw refused(got.url, got.status, wait);
+      }
+      if (post) checkPost(post, got);
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       const what = officeKind(got.body, got.type, new URL(got.url).pathname);
       if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
@@ -108,42 +127,46 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
     }
   }
-  // (429 is "too many", and then nobody asks again; but Vercel says it too when it wants to see a browser first)
-  const enough = got?.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge";
+  // A short post can be the whole text. Only a genuinely empty X page calls for its preview.
+  if (post?.site === "X" && s?.empty && !s.wall && s.letters === 0 && !got?.cut && o.embed !== false && !o.html && !o.headers)
+    return { ...(await previewOf(post, left(), o.signal)), ms: took() };
+  const enough = post && s && (s.wall || s.letters > 0);
   if (way === "always" || (chrome && !enough && (!s || s.wall || s.empty) && left() > 2_000)) {
     const clock = visits.free() ? undefined : AbortSignal.timeout(Math.max(0, Math.ceil(left()))),
       wait = clock && o.signal ? AbortSignal.any([clock, o.signal]) : clock;
+    let r;
     try {
-      const r = await visits(() => render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }), wait),
-        shown = seen(r.html, r.url, r.status, o);
-      if (!shown.wall && (!s || s.wall || shown.letters > s.letters))
-        return { ...shown.page, status: r.status, via: "browser", ms: took(), notes: [], ...(o.html && { html: r.html }) };
-      tried = "the browser showed no more of it";
+      r = await visits(() => render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }), wait);
     } catch (e) {
       if (o.signal?.aborted) throw new Problem("unreadable", "the browser read was called off");
       if (clock?.aborted && e === clock.reason) e = new Problem("time", "there was no time left to open the page in the browser");
+      if (e instanceof Problem && (e.code === "private" || (e.code === "connection" && !got))) throw e;
       if (!s) throw why ?? e;
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
+    if (r) {
+      if (post) checkPost(post, r);
+      const shown = seen(r.html, r.url, r.status, o),
+        issue = pageIssue(r.url, r.status, shown, r.waitMs);
+      if (issue) {
+        if (!s?.letters || s.wall) throw issue;
+        if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
+        tried = `the browser could not show them: ${issue.message}`;
+      } else if (!s || s.wall || shown.letters > s.letters) {
+        if (post && !o.html) checkText(post, shown.page, r.html);
+        const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
+        return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
+      } else tried = "the browser showed no more of it";
+    }
   }
   if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
-  if (s.wall)
-    throw new Problem(
-      "refused",
-      `${new URL(got.url).hostname} turned this reader away (HTTP ${got.status})`,
-      got.status,
-      waitOf(got.headers),
-    );
-  if (got.status >= 400 && s.letters < 200)
-    throw new Problem(
-      got.status === 404 || got.status === 410 ? "not-found" : "site-error",
-      `${new URL(got.url).hostname} answers HTTP ${got.status}`,
-      got.status,
-    );
+  const issue = pageIssue(got.url, got.status, s, got.status >= 400 ? waitOf(got.headers) : undefined);
+  if (issue) throw issue;
+  if (post && !o.html) checkText(post, s.page, html);
   const notes = [
     ...(got.status >= 400 ? [`the site answers HTTP ${got.status} and shows this page`] : []),
     ...(got.cut ? ["the page is larger than 25 MB and was cut"] : []),
-    ...(s.empty ? [`most of this page is made by its scripts, and ${tried}`] : []),
+    ...(s.empty && !(post && s.letters > 0) ? [`most of this page is made by its scripts, and ${tried}`] : []),
   ];
   return {
     ...s.page,
@@ -151,6 +174,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     via: "plain",
     ms: took(),
     notes,
+    ...(limited && { limited }),
     ...(o.html && { html: typeof html === "string" ? html : decode(html, got.type) }),
   };
 }
@@ -164,6 +188,17 @@ function pageOf(got: Got): string | Uint8Array {
   if (/^(?:text\/|application\/(?:json|javascript|x-ndjson|yaml))/i.test(got.type) || !got.type)
     return `<title>${got.url.replace(/[<>&]/g, "")}</title><pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
   throw new Problem("unreadable", `this is neither a page nor a document (${got.type.slice(0, 60)})`);
+}
+
+function refused(url: string, status: number, waitMs?: number): Problem {
+  const pause = waitMs ? `, retry after ${Math.ceil(waitMs / 1000)} s` : "";
+  return new Problem("refused", `${new URL(url).hostname} turned this reader away (HTTP ${status})${pause}`, status, waitMs);
+}
+
+function pageIssue(url: string, status: number, s: Seen, waitMs?: number): Problem | undefined {
+  if (s.wall) return refused(url, status, waitMs);
+  if (status >= 400 && s.letters < 200)
+    return new Problem(status === 404 || status === 410 ? "not-found" : "site-error", `${new URL(url).hostname} answers HTTP ${status}`, status);
 }
 
 async function pdf(

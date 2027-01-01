@@ -1,11 +1,11 @@
-// A whole website, page by page: from its sitemap and its links, obeying robots.txt, as many requests at once as the site answers without getting slower, and waiting when it asks for it.
+// A whole website, page by page, from its sitemap and links. Slow down when the site asks for it.
 import { crew, pdfAside } from "./crew.ts";
 import { decode, get, Problem, webAddress } from "./net.ts";
 import { read, type ReadOptions, type Result } from "./read.ts";
 import { delayOf, listed, mayRead, parseRobots, type Robots } from "./robots.ts";
 import { NAME } from "./version.ts";
 
-export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard"> & {
+export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard" | "embed"> & {
   /** How many pages at most (200). */
   max?: number;
   /** How many links away from the first page (3). */
@@ -15,7 +15,9 @@ export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard"
   exclude?: string[];
   /** How many requests at once at the most (16). It begins with eight; one more goes with every answer that comes as quickly as the first ones did, and fewer when the site gets slow. */
   atOnce?: number;
-  /** Milliseconds between two requests (0); a longer wish in robots.txt counts. */
+  /** Follow robots.txt rules and delays (default false). Root crawls can still use sitemap hints. */
+  robots?: boolean;
+  /** Milliseconds between requests (0). With robots enabled, a longer crawl delay takes precedence. */
   delayMs?: number;
   /** Called with every page as it comes. */
   onPage?: (page: Result, count: number) => void;
@@ -67,13 +69,22 @@ async function robotsOf(origin: string, o: ReadOptions): Promise<Robots> {
   }
 }
 /** The addresses in a site's sitemaps; an index of them is followed one level down, 25 files at most. */
-export async function sitemap(origin: string, named: string[], most: number, o: ReadOptions = {}): Promise<string[]> {
+export async function sitemap(origin: string, named: string[] | undefined, most: number, o: ReadOptions = {}): Promise<string[]> {
   const files: string[] = [],
     out = new Set<string>();
   const include = (file: string) => {
     if (files.length < 25 && !files.includes(file)) files.push(file);
   };
-  for (const file of named) include(file);
+  // Give a late hint a chance when the ordinary maps had no addresses.
+  const hints = named ? undefined : new AbortController();
+  let locations: Promise<void> | undefined;
+  if (hints) {
+    const signal = o.signal ? AbortSignal.any([o.signal, hints.signal]) : hints.signal;
+    locations = robotsOf(origin, { private: o.private, signal }).then(({ sitemaps }) => {
+      if (!signal.aborted) for (const file of sitemaps) include(file);
+    });
+  }
+  for (const file of named ?? []) include(file);
   include(`${origin}/sitemap.xml`);
   include(`${origin}/sitemap_index.xml`);
   const ask = (file: string) =>
@@ -96,7 +107,9 @@ export async function sitemap(origin: string, named: string[], most: number, o: 
         }
       }
     }
+    if (!out.size && i === files.length && !o.signal?.aborted) await locations;
   }
+  hints?.abort();
   return [...out];
 }
 
@@ -154,11 +167,11 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     out: Summary = { count: 0, skipped: [] };
   const off = () => void (out.stopped ??= typeof o.signal?.reason === "string" ? o.signal.reason : "it was called off");
   if (o.signal?.aborted) return (off(), out);
-  let robots = await robotsOf(first.origin, o),
+  let robots = o.robots ? await robotsOf(first.origin, o) : undefined,
     site = bare(first.hostname);
   if (o.signal?.aborted) return (off(), out);
-  if (robots.closed) return { ...out, stopped: "its robots.txt could not be served, and that means: not now" };
-  const wait = Math.max(o.delayMs ?? 0, Math.min(delayOf(robots, NAME), 30) * 1000),
+  if (robots?.closed) return { ...out, stopped: "its robots.txt could not be served, and that means: not now" };
+  const wait = Math.max(o.delayMs ?? 0, robots ? Math.min(delayOf(robots, NAME), 30) * 1000 : 0),
     seen = new Set<string>(),
     known = new Set<string>(),
     texts = new Set<string>(),
@@ -179,11 +192,11 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     const u = URL.parse(url);
     if (!u || !/^https?:$/.test(u.protocol) || (!always && !wanted(u))) return;
     const href = u.href,
-      path = u.pathname + u.search,
+      path = robots ? u.pathname + u.search : "",
       c = cleaned(u);
     if (seen.has(c)) return;
     seen.add(c);
-    if (!mayRead(robots, NAME, path)) out.skipped.push({ url: c, why: "robots.txt says no" });
+    if (robots && !mayRead(robots, NAME, path)) out.skipped.push({ url: c, why: "robots.txt says no" });
     else line.push({ url: href, depth });
   };
   add(first.href, 0, true);
@@ -192,6 +205,10 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
   const hands = crew(),
     maps = new AbortController();
 
+  const pause = (ms = 15_000) => {
+    if (paused < Date.now()) speed.much(); // replies already on the way can ask for the same pause
+    paused = Math.max(paused, Date.now() + Math.min(ms, 60_000));
+  };
   /** `come`: told when the site has answered and is waited for no more. */
   const one = async ({ url, depth }: { url: string; depth: number }, come: () => void) => {
     let page: Result | undefined;
@@ -207,6 +224,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
       try {
         page = await read(url, {
           browser: o.browser,
+          embed: false,
           timeoutMs: o.timeoutMs,
           private: o.private,
           foot: o.foot,
@@ -216,17 +234,18 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
           see: (...a) => (come(), hands.see(...a)),
           heard: speed.heard,
         });
+        if (page.limited) pause(page.limited.waitMs);
       } catch (e) {
         const p = e as Problem;
         if (out.stopped) return; // it was on its way when all of it ended
         if (p.status !== 429 && p.status !== 503) return void out.skipped.push({ url, why: p.message });
         if (again) {
+          out.skipped.push({ url, why: p.message });
           out.stopped = `the site asks for fewer requests (HTTP ${p.status})`;
           maps.abort();
           return;
         }
-        if (paused < Date.now()) speed.much(); // (those that were on their way with it say the same thing)
-        paused = Math.max(paused, Date.now() + Math.min(p.waitMs ?? 15_000, 60_000)); // one pause for all of them, as long as the site wants, and one more try
+        pause(p.waitMs);
       }
     }
     if (!page || o.signal?.aborted || out.count >= max) return;
@@ -239,11 +258,13 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
       if (host !== site) {
         if (depth) return void out.skipped.push({ url, why: "leads to another site" });
         site = host; // the first address only leads there: that is the site
-        robots = await robotsOf(final.origin, o);
-        if (o.signal?.aborted) return;
-        if (!mayRead(robots, NAME, final.pathname)) {
-          out.stopped = "robots.txt does not allow this page";
-          return;
+        if (robots) {
+          robots = await robotsOf(final.origin, o);
+          if (o.signal?.aborted) return;
+          if (!mayRead(robots, NAME, final.pathname + final.search)) {
+            out.stopped = "robots.txt does not allow this page";
+            return;
+          }
         }
       }
     }
@@ -274,8 +295,10 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     await one(line[asked++], () => {});
     let mapping = deep > 0 && first.pathname === "/" && out.count > 0 && out.count < max && !out.stopped;
     if (mapping) {
+      if (paused > Date.now()) await sleep(paused - Date.now(), o.signal);
+      if (out.stopped) return out;
       const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
-      mapped = sitemap(root, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
+      mapped = sitemap(root, robots?.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
         if (signal.aborted) return;
         for (const url of urls) add(url, 1);
       });

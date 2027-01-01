@@ -158,6 +158,8 @@ coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does
 coldblood proof                               # what the sealed part could reach: nothing
 ```
 
+A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and asks for sitemap locations in `robots.txt` alongside them. It waits for late hints only if the standard maps yield no addresses. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
+
 ### Deeper: `drill`
 
 The autopsy looks at the page. The drill also reads the programs the page loads, and says what they talk to, each finding with the file and the words where it stands. A piece of what it says about `discord.com/login`:
@@ -210,6 +212,14 @@ The answer comes as data, and every value in it is looked for on the pages that 
 
 It never signs in, buys, sends a message, writes anybody's details or leaves the website it was given, whoever steers it. That is judged before every step, by what a control is (the form it stands in, what its fields ask for, where it leads) and by its words in sixteen languages. It is care and no wall; what protects you is that this browser has no name, no login and no cookies of yours.
 
+### Public posts
+
+X previews show the text of short posts and may cut long ones short. Reddit previews show the title, author and community. Neither includes replies.
+
+Try `coldblood https://x.com/jack/status/20`. If the page returns only an empty script shell, the reader asks X for its public preview. Use `coldblood <post-url> --embed --json` to request just the preview from X or Reddit. In code use `read(url, { embed: true })`. In an agent call `read_page` with `embed: true`. The result has `via: "embed"` and explains the limits in `notes`. To turn automatic previews off, pass `embed: false`.
+
+This works on individual public post links. A refusal, login redirect or missing post ends the read. Crawls do not request previews.
+
 ### In your agent
 
 ```sh
@@ -254,7 +264,7 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 
 ## Manners
 
-It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
+Coldblood identifies itself. A crawl ignores `robots.txt` rules and delays by default. Use `--robots` to follow them. If a site asks for fewer requests, the crawler waits up to a minute, retries once and stops if the site asks again. It passes no login and solves no captcha.
 
 It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
 

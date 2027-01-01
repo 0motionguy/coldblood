@@ -67,7 +67,7 @@ before(async () => {
           .writeHead(200, { "content-type": "text/html", server: "nginx", "x-powered-by": "Next.js" })
           .end(`<html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>${body}</p></main></body></html>`);
       const n = Number(/^\/(?:core|slow)\/(\d+)$/.exec(req.url!)?.[1] ?? NaN);
-      if (req.url === "/robots.txt") return void res.writeHead(404).end();
+      if (req.url === "/robots.txt") return void res.writeHead(200, { "content-type": "text/plain" }).end("User-agent: *\nDisallow: /core/3$\n");
       if (req.url === "/large") return page("Long observations", LONG.repeat(900));
       if (req.url === "/options")
         return void res.writeHead(200, { "content-type": "text/html" }).end(
@@ -239,6 +239,25 @@ test("a piped read and a crawl agree with the library and the agent, including e
   assert.equal(await cli(url, "--no-links"), unlinked(page.markdown).trimEnd());
   const part = await use("crawl_site", { ...args, depth: 0, links: false, max_chars_per_page: 200 });
   assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true/);
+});
+
+test("crawl_site and the CLI crawl directly unless robots rules are requested", async () => {
+  const url = at + "/cores", include = ["/core/3"];
+  const tools = (await ask("tools/list")).result.tools;
+  assert.equal(tools.find((t: { name: string }) => t.name === "crawl_site").inputSchema.properties.robots.default, false);
+  for (const robots of [false, true]) {
+    const expected = robots ? ["/robots.txt", "/cores"] : ["/cores", "/core/3"];
+    asked.length = 0;
+    const result = await use("crawl_site", { url, include, ...(robots && { robots }) });
+    assert.equal(result.wrong, false);
+    assert.deepEqual(asked, expected);
+    asked.length = 0;
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--no-warnings", "src/cli.ts", "crawl", url, "--private", "--no-browser", "--json", "--include", ...include, ...(robots ? ["--robots"] : []),
+    ]);
+    assert.equal(JSON.parse(stdout).pages.length, robots ? 1 : 2);
+    assert.deepEqual(asked, expected);
+  }
 });
 
 test("a part of an address that Git Bash on Windows has turned into a folder is taken as it was meant, or said to be wrong", async () => {

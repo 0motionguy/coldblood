@@ -747,6 +747,8 @@ before(async () => {
           '<a href="/one">One</a> <a href="/two?utm_source=x">Two</a> <a href="/secret/a">Secret</a> <a href="/photo.jpg">Photo</a> <a href="https://elsewhere.example/">Else</a> <a href="/same">Same</a> <a href="/busy">Busy</a>',
         );
       else if (req.url === "/one") page("One", '<a href="/three">Three</a>');
+      else if (req.url === "/secret/a") page("Appendix", "");
+      else if (req.url === "/moved") res.writeHead(302, { location: at + "/secret/a" }).end();
       else if (req.url === "/two?" || req.url === "/two" || req.url === "/two?utm_source=x") page("Two", "");
       else if (req.url === "/three" || req.url === "/same") page("Three", "");
       else if (req.url === "/busy") tooMany++ ? page("Busy", "") : res.writeHead(429, { "retry-after": "1" }).end("slow down");
@@ -863,18 +865,42 @@ test("a site that says nothing is given up early where somebody else can ask; on
   assert.equal(decode((await get(at + "/drips", { private: true, timeoutMs: 5_000, firstMs: 200 })).body, ""), "one two");
 });
 
-test("a crawl: follows links and robots.txt, reads each page once, leaves other sites and pictures alone, and waits when it is told to", async () => {
+test("a crawl starts directly, follows links once, stays on site and backs off on HTTP 429", async () => {
   asked.length = 0;
   const t = performance.now(),
     c = await crawl(at + "/", { private: true, browser: "never", delayMs: 5 });
-  assert.deepEqual(c.pages.map((p) => p.title).sort(), ["Busy", "Front", "One", "Three", "Two"]);
-  assert.ok(c.skipped.some((s) => s.url.endsWith("/secret/a") && /robots/.test(s.why)));
+  assert.deepEqual(c.pages.map((p) => p.title).sort(), ["Appendix", "Busy", "Front", "One", "Three", "Two"]);
+  assert.equal(asked[0], "/");
   assert.ok(c.skipped.some((s) => /same text/.test(s.why)));
-  assert.ok(!asked.some((u) => /secret|photo/.test(u)));
+  assert.ok(!asked.some((u) => /photo/.test(u)));
+  assert.equal(asked.filter((u) => u === "/robots.txt").length, 1);
   assert.equal(asked.filter((u) => u === "/busy").length, 2);
   assert.ok(performance.now() - t >= 1000, "the second it was asked to wait");
   assert.equal((await crawl(at + "/", { private: true, browser: "never", delayMs: 5, max: 2 })).pages.length, 2);
-  assert.match((await crawl(at + "/secret/a", { private: true, browser: "never" })).stopped!, /robots/);
+});
+
+test("robots rules are optional for the starting address and discovered links", async () => {
+  asked.length = 0;
+  const direct = await crawl(at + "/secret/a", { ...open, robots: false });
+  assert.equal(direct.pages[0].title, "Appendix");
+  assert.deepEqual(asked, ["/secret/a"]);
+  asked.length = 0;
+  const rules = { ...open, robots: true };
+  assert.match((await crawl(at + "/secret/a", rules)).stopped!, /robots/);
+  assert.deepEqual(asked, ["/robots.txt"]);
+  const c = await crawl(at + "/", { ...rules, include: ["/secret/"] });
+  assert.ok(c.skipped.some((s) => s.url.endsWith("/secret/a") && /robots/.test(s.why)));
+  assert.ok(!asked.includes("/secret/a"));
+});
+
+test("a redirect to a different host keeps the crawl's robots setting", async () => {
+  const from = at.replace("127.0.0.1", "localhost") + "/moved";
+  asked.length = 0;
+  assert.equal((await crawl(from, open)).pages[0].title, "Appendix");
+  assert.deepEqual(asked, ["/moved", "/secret/a"]);
+  asked.length = 0;
+  assert.match((await crawl(from, { ...open, robots: true })).stopped!, /robots/);
+  assert.deepEqual(asked, ["/robots.txt", "/moved", "/secret/a", "/robots.txt"]);
 });
 
 test("a cancelled wait gives its place to the next reader, even after an error", async () => {
@@ -924,14 +950,41 @@ test("one worker can alternate ordinary pages, contacts and the sharper reading"
   }
 });
 
-test("depth zero asks only for the first page and its rules", async () => {
+test("depth zero asks only for the first page", async () => {
   asked.length = 0;
   const c = await crawl(at + "/", { private: true, browser: "never", depth: 0 });
   assert.deepEqual(
     c.pages.map((p) => p.title),
     ["Front"],
   );
-  assert.deepEqual(asked, ["/robots.txt", "/"]);
+  assert.deepEqual(asked, ["/"]);
+});
+
+test("a root crawl waits for a late sitemap hint only when the ordinary maps give no addresses", async () => {
+  let ordinary = false;
+  const own = http.createServer((q, a) => {
+    if (q.url === "/robots.txt") {
+      if (ordinary) return;
+      return void setTimeout(() => a.end(`User-agent: *\nDisallow: /\nCrawl-delay: 30\nSitemap: ${base}/named.xml\n`), 300);
+    }
+    if (q.url === "/named.xml") return void a.end(`<urlset><url><loc>${base}/entry</loc></url></urlset>`);
+    if (ordinary && q.url === "/sitemap.xml") return void a.end(`<urlset><url><loc>${base}/other</loc></url></urlset>`);
+    if (q.url?.endsWith(".xml")) return void a.writeHead(404).end();
+    a.writeHead(200, { "content-type": "text/html" }).end(`<main><p>${("This is the article for " + q.url + ". ").repeat(16)}</p></main>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const first = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
+    assert.deepEqual(first.pages.map((p) => new URL(p.url).pathname), ["/", "/entry"]);
+    ordinary = true;
+    const next = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
+    assert.equal(next.stopped, undefined);
+    assert.deepEqual(next.pages.map((p) => new URL(p.url).pathname), ["/", "/other"]);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
 });
 
 test("a full crawl stops waiting for sitemaps, and repeated entries in an index cost one request", async () => {
@@ -940,7 +993,7 @@ test("a full crawl stops waiting for sitemaps, and repeated entries in an index 
   let hold = true;
   const own = http.createServer((q, a) => {
     const path = q.url!;
-    if (path === "/robots.txt") return void a.end("User-agent: *\nAllow: /");
+    if (path === "/robots.txt") return void a.writeHead(503).end();
     if (path.endsWith(".xml")) {
       maps.push(path);
       if (hold) return void a.write("<urlset>");
@@ -970,6 +1023,9 @@ test("a full crawl stops waiting for sitemaps, and repeated entries in an index 
     const all = await crawl(base, { ...options, max: 5 });
     assert.deepEqual(all.pages.map((p) => new URL(p.url).pathname).sort(), ["/", "/child", "/listed"]);
     assert.deepEqual(maps.sort(), ["/more.xml", "/sitemap.xml", "/sitemap_index.xml"]);
+    const stopped = await crawl(base, { ...options, robots: true });
+    assert.equal(stopped.pages.length, 0);
+    assert.match(stopped.stopped!, /robots.txt could not be served/);
   } finally {
     own.closeAllConnections();
     own.close();
@@ -1024,7 +1080,7 @@ test("a file or agent crawl reports the same pages and remaining work without re
   );
   assert.equal(summary.left, 1);
   assert.deepEqual(result, { count: pages.length, ...summary });
-  const closed = await walk(at + "/secret/a", o);
+  const closed = await walk(at + "/secret/a", { ...o, robots: true });
   assert.equal(closed.count, 0);
   assert.match(closed.stopped!, /robots/);
 });
