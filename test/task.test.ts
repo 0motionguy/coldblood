@@ -869,6 +869,8 @@ const PAGES: Record<string, () => string> = {
   "/sent-on": () => `<title>Sent on</title><meta http-equiv="refresh" content="0;url=${OTHER}/refresh"><p>One moment</p>`,
   "/goes-on": () =>
     `<title>Goes on</title><div id="l"></div><p>The foot</p><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; addEventListener("scroll", () => innerHeight + scrollY > document.body.scrollHeight - 50 && more()); more();</script>`,
+  "/in-a-box": () =>
+    `<title>In a box</title><style>html,body{margin:0;height:100%}</style><nav style="position:absolute;left:0;top:0;width:250px;height:100%;overflow:auto"><p style="height:4000px">The menu</p></nav><main id="b" style="position:absolute;right:0;top:0;width:45%;height:100%;overflow-y:auto"><div id="l"></div></main><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; b.addEventListener("scroll", () => b.clientHeight + b.scrollTop > b.scrollHeight - 50 && more()); more();</script>`,
   "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
   "/heavy": () => `<title>Heavy</title>${words}<button>Go on</button><img src="/slow.png" width="9" height="9">`,
   "/blank": () => "<title>Blank</title><p>The page behind the link</p>",
@@ -1386,6 +1388,15 @@ test(
     await inHands("/blank", async ({ by }) => assert.equal(await by("scroll", undefined, "end"), "scrolled to the end"));
   },
 );
+
+test("where the page stands still and a box in it scrolls, as in most apps, the largest box is what is scrolled", opts, async () => {
+  await inHands("/in-a-box", async ({ by, view }) => {
+    assert.match(await by("scroll", undefined, "down"), /^scrolled down: (?:the page goes on for \d+ more screens?|this is its end)$/);
+    assert.match(await view(), /Part 2\b/); // the wheel was turned over the list, and it asked for more
+    assert.match(await by("scroll", undefined, "end"), /^scrolled to the end, where more came [3-6] times: this is its end$/);
+    for (const n of [1, 4, 7]) assert.match(await view(), new RegExp(`Part ${n}\\b`));
+  });
+});
 
 test(
   "a page is taken in hand as soon as its words are there: no picture is waited for, but a program that writes them is",

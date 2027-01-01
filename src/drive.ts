@@ -107,6 +107,38 @@ function eyes() {
     )
       return (e.textContent ?? "").trim() || attr(e, "aria-label") || attr(e, "alt") || attr(e, "title") ? "button" : undefined;
   };
+  /** The part of it that stands in the window. */
+  const onScreen = (e: Element) => {
+    const r = e.getBoundingClientRect();
+    return {
+      left: Math.max(0, r.left),
+      right: Math.min(innerWidth, r.right),
+      top: Math.max(0, r.top),
+      bottom: Math.min(innerHeight, r.bottom),
+    };
+  };
+  /** What moves when one scrolls: the page, or where that stands still (as in most apps) the largest box in it that does. */
+  const scroller = (): Element | undefined => {
+    const page = document.scrollingElement,
+      flow = (e: Element) => getComputedStyle(e).overflowY,
+      long = page && page.scrollHeight > innerHeight + 1 ? page : undefined,
+      of = flow(document.documentElement);
+    if (long && !/hidden|clip/.test(of === "visible" && document.body ? flow(document.body) : of)) return long;
+    let best: Element | undefined,
+      most = 0;
+    const search = (from: ParentNode) => {
+      for (const e of from.querySelectorAll("*")) {
+        if (e.shadowRoot) search(e.shadowRoot);
+        if (e.scrollHeight <= e.clientHeight + 1 || e === document.body || e.tagName === "TEXTAREA" || !/auto|scroll/.test(flow(e)))
+          continue;
+        const r = onScreen(e),
+          size = Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
+        if (size > most && e.checkVisibility({ visibilityProperty: true })) [best, most] = [e, size];
+      }
+    };
+    search(document);
+    return best ?? long;
+  };
   /** Other things stand in it, as in a card that can be pressed. */
   const holds = (e: Element, kind: string) =>
     !/^(?:field|list|slider|checkbox|radio)$/.test(kind) &&
@@ -522,13 +554,20 @@ function eyes() {
           ? "closed"
           : tell(e as HTMLElement);
     },
-    /** How many screens of the page lie below this one; undefined where the page itself does not scroll. `go`: first down to its end. */
+    /** How many screens lie below this one; undefined where nothing scrolls. `go`: first down to its end. */
     below(go: boolean): number | undefined {
-      const page = document.scrollingElement;
-      if (!page || page.scrollHeight <= innerHeight + 1) return undefined;
-      if (go) page.scrollTo({ top: page.scrollHeight, behavior: "instant" });
-      const left = page.scrollHeight - innerHeight - page.scrollTop;
-      return left < 2 ? 0 : left / innerHeight;
+      const e = scroller(),
+        high = e === document.scrollingElement ? innerHeight : (e?.clientHeight ?? 0);
+      if (!e) return undefined;
+      if (go) e.scrollTo({ top: e.scrollHeight, behavior: "instant" });
+      const left = e.scrollHeight - high - e.scrollTop;
+      return left < 2 ? 0 : left / high;
+    },
+    /** Where the wheel is turned: over the box that scrolls, else over the middle of the page. */
+    wheel(): [number, number] {
+      const e = scroller(),
+        r = e && e !== document.scrollingElement ? onScreen(e) : undefined;
+      return r ? [(r.left + r.right) / 2, (r.top + r.bottom) / 2] : [600, 450];
     },
     /** An emptied field tells its page so, as with a finger on the key. */
     empty: () => void document.execCommand("delete"),
@@ -854,7 +893,8 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
           break;
         case "scroll": {
           const way = /up/i.test(text) ? "up" : /end|bottom/i.test(text) ? "end" : "down";
-          await mouse("mouseMoved", [600, 450]);
+          const at = await look("wheel");
+          await mouse("mouseMoved", at);
           let grew = 0;
           if (way === "end" && (await look("below", true)) !== undefined)
             // a list that goes on as one scrolls: to its end again and again, until nothing more comes
@@ -864,7 +904,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
               await look("below", true);
             }
           else {
-            await mouse("mouseWheel", [600, 450], { deltaX: 0, deltaY: way === "up" ? -1_400 : 1_400 });
+            await mouse("mouseWheel", at, { deltaX: 0, deltaY: way === "up" ? -1_400 : 1_400 });
             await rest(300);
           }
           await settle();
