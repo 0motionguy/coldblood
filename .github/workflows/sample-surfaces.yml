@@ -1,0 +1,68 @@
+name: CLI and agent reading
+on:
+  push: { branches: [try-sample-surfaces-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Compare library CLI and MCP without external requests
+        run: |
+          npm ci --ignore-scripts && npm run build
+          node --input-type=module <<'EOF'
+          import {createServer} from "node:http";
+          import {once} from "node:events";
+          import {execFile} from "node:child_process";
+          import {promisify} from "node:util";
+          import assert from "node:assert/strict";
+          import {read,readPage,crawl,closeConnections} from "./dist/index.js";
+          import {answer} from "./dist/mcp.js";
+          import {end} from "./dist/work.js";
+          const samples=[
+            ["python",'def docs():\n    return "[guide](https://example.org/reference/letters)"'],
+            ["python",'def template():\n    return """First line of a letter  \n\n\nFinal line of a letter"""'],
+            ["markdown",'How to write an example using a fence inside another example.\n```js\nlet x = 1;\n\nlet y = 2;\n```\n\nKeep this line too.'],
+            ["markdown","A sample that includes a different type of delimiter.\n~~~\n\nSecond paragraph of the same example.\n~~~"],
+            ["json",'{"town":"Reykjavík","seats":14,"words":["slow","fast","一","🍊"]}']
+          ];
+          const page=([lang,body])=>'<main><pre><code class="language-'+lang+'">'+body+'</code></pre></main>';
+          const site=createServer((q,r)=>{
+            if(q.url==="/robots.txt")return r.writeHead(200,{"content-type":"text/plain"}).end("User-agent: *\nAllow: /");
+            const row=samples[Number(q.url.slice(1))];
+            if(!row)return r.writeHead(404).end();
+            r.writeHead(200,{"content-type":"text/html; charset=utf-8"}).end(page(row));
+          });
+          site.listen(0,"127.0.0.1");await once(site,"listening");
+          let id=0;
+          const rpc=async(name,args)=>{
+            const {result,error}=await answer({id:++id,jsonrpc:"2.0",method:"tools/call",params:{name,arguments:args}},{here:{private:true,browser:false}});
+            assert.equal(error,undefined);
+            const text=result.content[0].text;
+            assert.ok(!result.isError,text);
+            return text;
+          };
+          try{
+          for(const sharp of [false,true]){
+            const opts={sharp,browser:"never",private:true};
+            for(const [i,row] of samples.entries()){
+              const url="http://127.0.0.1:"+site.address().port+"/"+i;
+              const body=readPage(page(row),url,opts).markdown;
+              assert.ok(body.includes(row[1]),body);
+              const single=await read(url,opts), walk=await crawl(url,{...opts,max:1,depth:0});
+              assert.equal(single.markdown,body);
+              assert.equal(walk.pages[0].markdown,body);
+              const cli=async(args)=>JSON.parse((await promisify(execFile)(process.execPath,["dist/cli.js",...args,"--private","--no-browser","--json",...(sharp?["--sharp"]:[])])).stdout);
+              assert.equal((await cli([url])).markdown,body);
+              assert.equal((await cli(["crawl",url,"--max","1","--depth","0"])).pages[0].markdown,body);
+              const a=await rpc("read_page",{url,sharp}),b=await rpc("crawl_site",{url,sharp,max_pages:1,depth:0});
+              assert.ok(a.endsWith(body),a);assert.ok(b.includes(body),b);
+              console.log("PARITY",sharp,i,...[body,a,b].map(s=>Buffer.byteLength(s)));
+            }
+          }
+          }finally{await end();closeConnections();site.closeAllConnections();site.close()}
+          EOF
