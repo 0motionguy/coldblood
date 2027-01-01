@@ -2,7 +2,7 @@ name: legacy tool compatibility
 on:
   push:
     branches: [try-compact-078a]
-    paths: [".github/workflows/legacy-reads.yml", "bench/legacy-reads.mjs"]
+    paths: [".github/workflows/legacy-reads.yml", "bench/legacy-reads.mjs", "src/mcp.ts"]
 permissions: { contents: read }
 jobs:
   compare:
