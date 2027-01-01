@@ -41,7 +41,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 - [bloodparse](https://github.com/doug-andrade/bloodparse) 0.2.0 at commit `ef0238a`, Apache License 2.0, © its authors: the 32 files of its office part in `engine/office/src`, unchanged, and `borrowed.blood`, 36 functions and tables out of other files of the same commit, unchanged, each under the name of its file.
   bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. `engine/office/src/coldblood.blood`, the way in and the reader for books, is ours.
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 
 **`wasm/mcp.wasm.br`**, what agents say and are answered, written in Blood
 

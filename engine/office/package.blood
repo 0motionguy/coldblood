@@ -1,7 +1,7 @@
 /// Office files to Markdown: the office part of bloodparse with one way in. No capabilities: it cannot open files or the network.
 Package {
     name: "office"
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     caps: []
     ffi: Ffi { symbols: ["office_read"] }
 }
