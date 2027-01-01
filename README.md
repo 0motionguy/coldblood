@@ -152,6 +152,8 @@ coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does
 coldblood proof                               # what the sealed part could reach: nothing
 ```
 
+A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and asks for sitemap locations in `robots.txt` alongside them. It waits for late hints only if the standard maps yield no addresses. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
+
 ### Deeper: `drill`
 
 The autopsy looks at the page. The drill also reads the programs the page loads, and says what they talk to, each finding with the file and the words where it stands. A piece of what it says about `discord.com/login`:
@@ -256,7 +258,7 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 
 ## Manners
 
-It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
+Coldblood identifies itself. A crawl ignores `robots.txt` rules and delays by default. Use `--robots` to follow them. If a site asks for fewer requests, the crawler waits up to a minute, retries once and stops if the site asks again. It passes no login and solves no captcha.
 
 It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
 
