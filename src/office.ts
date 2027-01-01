@@ -19,6 +19,11 @@ export type Office = { title: string; markdown: string; notes: string[] };
 
 /** What such a file is, by its first bytes; undefined when it is none. A table as text has no such bytes: its type or its name says it. */
 export function officeKind(file: Uint8Array, type = "", name = ""): OfficeKind | undefined {
+  const kind = documentKind(file, type, name);
+  return kind === "rss" || kind === "atom" ? undefined : kind;
+}
+
+export function documentKind(file: Uint8Array, type: string, name: string): OfficeKind | "rss" | "atom" | undefined {
   const text = (from: number, to?: number) => new TextDecoder("latin1").decode(file.subarray(from, to)),
     head = text(0, 4_096);
   if (head.startsWith("PK\x03\x04")) {
@@ -27,6 +32,16 @@ export function officeKind(file: Uint8Array, type = "", name = ""): OfficeKind |
     return /\[Content_Types\]\.xml|mimetypeapplication\/vnd\.oasis\.opendocument/.test(head + text(-65_536)) ? "office" : undefined;
   }
   if (head.startsWith("{\\rtf") || head.startsWith("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")) return "office";
+  // Look only at the root, never at XML examples or feed links inside an HTML page.
+  let root = head.replace(/^\xef\xbb\xbf/, "").trimStart();
+  while (root.startsWith("<?") || root.startsWith("<!--")) {
+    const mark = root.startsWith("<?") ? "?>" : "-->",
+      end = root.indexOf(mark);
+    if (end < 0) break;
+    root = root.slice(end + mark.length).trimStart();
+  }
+  if (/^<rss[\s>]/.test(root)) return "rss";
+  if (/^<(?:[\w.-]+:)?feed[\s>]/.test(root)) return "atom";
   if (/html/i.test(type) || /^\s*</.test(head)) return undefined;
   return /^text\/csv\b/i.test(type)
     ? "csv"
@@ -40,7 +55,7 @@ export function officeKind(file: Uint8Array, type = "", name = ""): OfficeKind |
 }
 
 /** Throws with the reason when the file cannot be read: damaged, under a password, too large. */
-export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
+export function officeBytes(file: Uint8Array, kind: OfficeKind | "feed"): Uint8Array {
   const e = start<OfficeEngine>("office", MEMORY, WORK),
     hold = (bytes: number) => {
       const at = e.blood_alloc(bytes, 16) >>> 0;
@@ -49,7 +64,7 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
     }; // one instance a file: nothing stays behind
   const at = hold(file.length || 1);
   new Uint8Array(e.memory.buffer, at, file.length).set(file);
-  const text = e.office_open(at, file.length, KINDS.indexOf(kind)),
+  const text = e.office_open(at, file.length, kind === "feed" ? 4 : KINDS.indexOf(kind)),
     n = e.office_size(text) >>> 0;
   if (n > MAX_TEXT) throw new Error("the text of this file is too long");
   let out = at;
@@ -61,6 +76,13 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
   const bytes = new Uint8Array(e.memory.buffer, out, n),
     decode = new TextDecoder("utf-8", { ignoreBOM: true });
   if (bytes[0] !== "+".charCodeAt(0)) throw new Error(decode.decode(bytes.subarray(1)) || "this file cannot be read");
+  return bytes;
+}
+
+export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
+  const bytes = officeBytes(file, kind),
+    n = bytes.length,
+    decode = new TextDecoder("utf-8", { ignoreBOM: true });
   const split = bytes.indexOf(0, 1);
   if (split < 0) throw new Error("the text of this file is incomplete");
   const first = decode.decode(bytes.subarray(1, split));
