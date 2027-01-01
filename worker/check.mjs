@@ -68,8 +68,8 @@ try {
     import { DatabaseSync } from "node:sqlite";
     import { createHash } from "node:crypto";
     const db = new DatabaseSync("/jobs/reader.db");
-    const { id, ...page } = JSON.parse(process.argv[1]);
-    const input = JSON.stringify(page);
+    const { id, url, html, status, sharp, foot } = JSON.parse(process.argv[1]);
+    const input = JSON.stringify({ url, html, status, sharp, foot });
     const digest = createHash("sha256").update(input).digest("hex");
     const add = db.prepare("INSERT INTO jobs(id, input, digest, attempts) VALUES (?, ?, ?, ?)");
     add.run(id, input, digest, 1);
