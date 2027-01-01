@@ -57,6 +57,8 @@ priv struct Plan {
     at: Vec<Spot> = []
     /// The first belongs to all blank texts.
     n: Vec<Count> = []
+    /// Only text leaves share counts. Element counts change as their children are visited.
+    short_text: [u32; 256] = [0; 256]
     gone: Vec<bool> = []
     /// Consent notices, which stand in no list above.
     cut: Vec<base.NodeId> = []
@@ -582,8 +584,21 @@ priv fn note_spot(mut p: Plan, d: dom.Document, n: base.NodeId, i: u32, own: Nam
 /// A text at the end of the plan.
 @inline
 priv fn put_text_in(mut p: Plan, n: base.NodeId, up: u32, t: Tally) {
-    let count = if t.chars == 0 { 0 } else { p.n.len().to_u32() }
-    if t.chars != 0 { p.n.push(counted(t)) }
+    let count: u32 = 0
+    if t.chars != 0 {
+        if t.words < 4 && t.chars < 64 && t.commas == 0 && t.times == 0 && t.facts == 0 && t.reach == 0 {
+            let key = (t.words * 64 + t.chars).to_u64()
+            count = p.short_text[key]
+            if count == 0 {
+                count = p.n.len().to_u32()
+                p.short_text[key] = count
+                p.n.push(counted(t))
+            }
+        } else {
+            count = p.n.len().to_u32()
+            p.n.push(counted(t))
+        }
+    }
     p.at.push(Spot { node: n, up, count, tag: .Inline, what: .Text })
     p.gone.push(false)
 }
