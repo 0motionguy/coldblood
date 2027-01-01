@@ -175,6 +175,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     seen = new Set<string>(),
     known = new Set<string>(),
     texts = new Set<string>(),
+    byFiles = new Map<string, Set<string>>(),
     speed = pace(Math.max(1, o.atOnce ?? 16));
   const wanted = (u: URL, attachment: boolean) =>
     bare(u.hostname) === site &&
@@ -270,8 +271,15 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         }
       }
     }
+    // Requested files are part of the answer. Two feeds can have the same text and different recordings.
+    let matches = texts;
+    if (page.attachments?.length || page.attachmentNote) {
+      const files = JSON.stringify([page.attachments, page.attachmentNote]);
+      matches = byFiles.get(files) ?? new Set<string>();
+      byFiles.set(files, matches);
+    }
     // Two copies of an article can have different links in their menus.
-    if (page.markdown && texts.has(page.markdown)) {
+    if (page.markdown && matches.has(page.markdown)) {
       // A calendar may have endless copies. Stop expanding them, keeping other work in the queue.
       const limit = ++copies >= max && depth < deep;
       out.skipped.push({ url, why: limit ? "duplicate page, limit for following copies reached" : "the same text as another page" });
@@ -282,7 +290,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         const hash = page.url.indexOf("#");
         if (hash >= 0) page.url = page.url.slice(0, hash);
       }
-      texts.add(page.markdown);
+      matches.add(page.markdown);
       if (!depth) root = new URL(page.url).origin;
       if (++out.count >= max) maps.abort();
       o.onPage?.(page, out.count);

@@ -23,8 +23,8 @@ export function readFeed(body: Uint8Array, format: "rss" | "atom", url: string, 
   const finish = () => {
     if (!entry) return;
     const e = entry,
-      at = (e.i && absolute(e.i, base)) || base,
-      to = (e.l && absolute(e.l, (e.L && absolute(e.L, at)) || at)) || (e.g && /^https?:\/\//i.test(e.g) && absolute(e.g, at)),
+      at = e.i,
+      to = e.l || (e.g && /^https?:\/\//i.test(e.g) && absolute(e.g, at)),
       name = line(e.t || "Untitled"),
       heading = to ? `[${label(name)}](${to.replaceAll("(", "%28").replaceAll(")", "%29")})` : label(name),
       bodyBase = format === "atom" ? at : to || at,
@@ -59,7 +59,15 @@ export function readFeed(body: Uint8Array, format: "rss" | "atom", url: string, 
     else if (key === "e" && entry) enclosures.push([fileBase, value]);
     else if (key === "i") {
       finish();
-      entry = { i: value };
+      entry = { i: (value && absolute(value, base)) || base };
+    } else if (entry && key === "L") {
+      // Every Atom alternate gives a base, even an empty one, immediately before its href.
+      entry.L = value;
+    } else if (entry && key === "l") {
+      if (!entry.l && value) {
+        const from = (entry.L && absolute(entry.L, entry.i)) || entry.i;
+        entry.l = absolute(value, from) ?? "";
+      }
     } else if (entry && value && !entry[key]) entry[key] = value;
   }
   finish();
