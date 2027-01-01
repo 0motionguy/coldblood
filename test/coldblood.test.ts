@@ -961,6 +961,29 @@ test("a crawl compares document addresses without fragments and keeps distinct q
   assert.equal(clean(at + "/chapter%23two#part"), at + "/chapter%23two");
 });
 
+test("a discovered document has one address whichever section is linked first", async () => {
+  const site = http.createServer((req, res) => {
+    if (req.url === "/robots.txt") return void res.writeHead(404).end();
+    const root = req.url!.startsWith("/index"),
+      first = req.url === "/index-a" ? "one" : "two",
+      links = [first, first === "one" ? "two" : "one"].map((s) => `<a href="/part%23a?q=x%20y#${s}">${s}</a>`).join(" ");
+    res.writeHead(200, { "content-type": "text/html" }).end(root ? `<p>Read the notes here. ${links}</p>` : "<p>The notes include both sections.</p>");
+  });
+  await new Promise<void>((ready) => site.listen(0, "127.0.0.1", ready));
+  try {
+    const base = "http://127.0.0.1:" + (site.address() as AddressInfo).port;
+    for (const path of ["/index-a", "/index-b"]) {
+      const url = base + path + "#start", child = base + "/part%23a?q=x%20y";
+      const { pages } = await crawl(url, { private: true, browser: "never", depth: 1 });
+      assert.deepEqual(pages.map((p) => p.url), [url, child]);
+      assert.deepEqual(pages[0].links.map((l) => l.url).sort(), [child + "#one", child + "#two"]);
+    }
+  } finally {
+    site.closeAllConnections();
+    site.close();
+  }
+});
+
 test("a file or agent crawl reports the same pages and remaining work without retaining the results", async () => {
   const url = at + "/chain/1",
     o = { private: true, browser: "never", depth: 20, max: 6 } as const,
