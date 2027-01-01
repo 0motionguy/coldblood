@@ -211,6 +211,13 @@ export type Opened = {
     "firstMs" | "largestMs" | "loadedMs" | "requests" | "bytes"
   >;
 };
+/** An open page in somebody else's hands (drive.ts): its line to the browser, what it says meanwhile, and its main frame. */
+export type Tab = {
+  /** `mostMs` 0: the page itself can hold the answer up, and whoever asks watches the time. */
+  ask(method: string, params?: object, mostMs?: number): Promise<any>;
+  hear?: (method: string, params: any) => void;
+  readonly frame: string;
+};
 const PAINTED = `new Promise((done) => { let largest = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) largest = e.startTime; }).observe({ type: "largest-contentful-paint", buffered: true }); } catch {}
   setTimeout(() => done([performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0, largest, performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0, document.getElementsByTagName("*").length]), 60); })`;
 /** What a browser shows at an address once its scripts are done, as HTML. `talk` is filled with what the page asked for meanwhile, `opened` with how it opened. */
@@ -222,6 +229,7 @@ export async function render(
     talk?: Heard[];
     opened?: Partial<Opened>;
     /** Open it a second time and measure that as well. */ twice?: boolean;
+    /** Once it stands it is in these hands, and told as they leave it. */ act?: (page: Tab) => Promise<void>;
   } = {},
 ): Promise<{ url: string; status: number; html: string }> {
   const timeout = o.timeoutMs ?? 20_000,
@@ -252,9 +260,11 @@ export async function render(
     o.private ? {} : { proxyServer: (await (gate ??= openGate())).at, proxyBypassList: "<-loopback>" },
   );
   try {
+    await b.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId }); // a page is looked at, and puts no file onto this computer
     const { targetId } = await b.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true }),
-      ask = (method: string, params?: object, mostMs?: number) => b.send(method, params, sessionId, mostMs);
+      ask = (method: string, params?: object, mostMs?: number) => b.send(method, params, sessionId, mostMs),
+      tab: Tab = { ask, frame: targetId };
     let status = 0,
       loaded = 0,
       asked = 0,
@@ -277,6 +287,7 @@ export async function render(
         });
     };
     b.heard.set(sessionId, (method, p) => {
+      tab.hear?.(method, p);
       if (method === "Network.requestWillBeSent" && !/^(?:data|blob):/.test(p.request.url)) requests++;
       if (method === "Network.requestServedFromCache" || (method === "Network.responseReceived" && p.response.fromDiskCache)) requests--; // (nobody was asked)
       if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
@@ -338,6 +349,7 @@ export async function render(
       }
     };
     await settled(ends);
+    await o.act?.(tab);
     const seen = await within(
       ask(
         "Runtime.evaluate",
