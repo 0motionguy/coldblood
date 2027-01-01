@@ -1,0 +1,71 @@
+/// An address that is too long for its line goes on in the next one, without a hyphen or any other sign. Put together with a blank it leads nowhere. Ours, for both readers of PDFs.
+namespace bloodparse;
+
+/// Whether `prev` ends in the middle of an address and `next` is the rest of it: it begins like the inside of one, and not like a word, a date or a number of the text.
+pub fn address_goes_on(prev: str, next: str) -> bool {
+    let a: [u8] = prev
+    let to = a.len()
+    while to > 0 && a[to - 1] == ' ' { to -= 1 }
+    let from = to
+    while from > 0 && a[from - 1] != ' ' { from -= 1 }
+    while from < to && (a[from] == '(' || a[from] == '<' || a[from] == '"' || a[from] == '*') { from += 1 }
+    let b: [u8] = next
+    let start: u64 = 0
+    while start < b.len() && b[start] == ' ' { start += 1 }
+    let end = start
+    while end < b.len() && b[end] != ' ' { end += 1 }
+    if from == to || start == end { return false }
+    let open = a[from..to]
+    let more = b[start..end]
+    if open.eq(b"https:") || open.eq(b"http:") { return more.len() > 2 && more[0] == '/' && more[1] == '/' }
+    if open.len() < 8 || !(begins_with(open, b"https://") || begins_with(open, b"http://") || begins_with(open, b"www.")) { return false }
+    let last = open[open.len() - 1]
+    if !(in_address(last) || last == '.') || !in_address(more[0]) { return false }
+    // a hyphen may be the mark of a word that was cut, and then it goes: it is where the address has no other one and small letters go on
+    if last == '-' && !has_line(open[..open.len() - 1]) && more[0] >= 'a' && more[0] <= 'z' { return false }
+    // nothing ends with one of these
+    if last == '-' || last == '_' || last == '=' || last == '&' || last == '?' || last == '%' { return true }
+    let n = more.len()
+    let closed = more[n - 1] == '.' || more[n - 1] == ',' || more[n - 1] == ')' || more[n - 1] == ';'
+    while n > 0 && !in_address(more[n - 1]) { n -= 1 }
+    let letters: u64 = 0
+    let figures: u64 = 0
+    let signs: u64 = 0
+    for k in 0..n {
+        let c = more[k]
+        if c >= '0' && c <= '9' { figures += 1 } else if (c | 0x20) >= 'a' && (c | 0x20) <= 'z' { letters += 1 } else if c == '/' || c == '_' { signs += 2 } else if (c == '-' || c == '.') && last == '/' { signs += 1 }
+    }
+    // (a word with a stroke or a line in it is hardly one of a text, but "and/or" is)
+    if signs > 1 { return !more[..n].eq(b"and/or") && !more[..n].eq(b"he/she") }
+    for name in [".pdf", ".html", ".htm", ".aspx", ".php", ".txt", ".doc", ".docx", ".xml", ".jpg", ".png"] {
+        let e: [u8] = name
+        if n > e.len() && more[n - e.len()..n].eq(e) { return true }
+    }
+    if last == '/' && (signs > 0 || figures > 0) && letters + figures > 2 { return true }
+    let alone = end == b.len()
+    if figures > 0 && letters > 0 { return closed || alone }
+    figures > 0 && alone && last != '/'
+}
+
+priv fn has_line(d: [u8]) -> bool {
+    for c in d { if c == '-' { return true } }
+    false
+}
+
+priv fn begins_with(d: [u8], s: [u8]) -> bool { d.len() >= s.len() && d[..s.len()].eq(s) }
+
+/// What may stand inside of an address and at its end, but for the full stop.
+priv fn in_address(c: u8) -> bool {
+    (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z') || c == '/' || c == '-' || c == '_' || c == '=' || c == '&' || c == '?' || c == '%' || c == '#' || c == '~' || c == '+'
+}
+
+test "an address goes on in the next line, and a text that follows it does not" {
+    for (a, b) in [
+        ("is available at https:", "//ice.example/projects"), ("see https://ice.example/proj", "ects/cryptographic-standards"), ("https://doi.org/10.6028/", "NIST.FIPS.202."), ("https://doi.org/10.1109/Euro", "SP.2018.00032."), ("https://doi.org/10.6028/NIST.SP.800-1", "85.")
+        ("https://doi.org/10.6028/NIST.SP.80", "0-90C.4pd."), ("https://ice.example/g/c/W", "FRDl8DqYQ4."), ("https://ice.example/license-sum", "mary-and-excerpts.pdf."), ("http://dx.doi.org/10.1097/00005768-200108000-", "00024"), ("https://ice.example/and-83-00-degree-", "requirements/ are"), ("(www.ice.example/annotation/", "rhizopus_oryzae) and")
+    ] { assert address_goes_on(a, b) }
+    for (a, b) in [
+        ("see https://www.ice.example.", "The rest of it"), ("at www.ice.example/student-affairs/", "for all of them"), ("from https://ice.example/data", "COVID-19 patients were"), ("https://ice.example/a", "2.5 million people"), ("https://ice.example/a.", "12. Smith, A.")
+        ("https://ice.example/a,", "b2/c"), ("the water of", "ects/crypt"), ("https://ice.example/a", "(2020) and"), ("https://ice.example/a", "and/or the other"), ("https:", "the other"), ("www.ice.example/FinalGuide-", "lines.pdf."),
+    ] { assert !address_goes_on(a, b) }
+}

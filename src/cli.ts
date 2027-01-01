@@ -47,36 +47,42 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
 const {
   values: v,
   positionals: [first, ...rest],
-} = parseArgs({
-  allowPositionals: true,
-  options: {
-    json: { type: "boolean" },
-    "no-links": { type: "boolean" },
-    foot: { type: "boolean" },
-    sharp: { type: "boolean" },
-    look: { type: "boolean" },
-    "no-browser": { type: "boolean" },
-    browser: { type: "boolean" },
-    private: { type: "boolean" },
-    timeout: { type: "string" },
-    max: { type: "string" },
-    depth: { type: "string" },
-    delay: { type: "string" },
-    "at-once": { type: "string" },
-    live: { type: "boolean" },
-    twice: { type: "boolean" },
-    files: { type: "string" },
-    want: { type: "string" },
-    turns: { type: "string" },
-    recipe: { type: "string" },
-    out: { type: "string" },
-    include: { type: "string", multiple: true },
-    exclude: { type: "string", multiple: true },
-    yes: { type: "boolean", short: "y" },
-    help: { type: "boolean", short: "h" },
-    version: { type: "boolean", short: "v" },
-  },
-});
+} = (() => {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        json: { type: "boolean" },
+        "no-links": { type: "boolean" },
+        foot: { type: "boolean" },
+        sharp: { type: "boolean" },
+        look: { type: "boolean" },
+        "no-browser": { type: "boolean" },
+        browser: { type: "boolean" },
+        private: { type: "boolean" },
+        timeout: { type: "string" },
+        max: { type: "string" },
+        depth: { type: "string" },
+        delay: { type: "string" },
+        "at-once": { type: "string" },
+        live: { type: "boolean" },
+        twice: { type: "boolean" },
+        files: { type: "string" },
+        want: { type: "string" },
+        turns: { type: "string" },
+        recipe: { type: "string" },
+        out: { type: "string" },
+        include: { type: "string", multiple: true },
+        exclude: { type: "string", multiple: true },
+        yes: { type: "boolean", short: "y" },
+        help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
+      },
+    });
+  } catch (e) {
+    return bad(`${(e as Error).message.split(". ")[0]} (--help lists all of them)`); // (what stands behind that is about writing programs)
+  }
+})();
 const number = (s: string | undefined) => (s === undefined ? undefined : Number(s) >= 0 ? Number(s) : bad(`not a number: ${s}`));
 function bad(why: string): never {
   console.error(`${NAME}: ${why}`);
@@ -231,8 +237,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     await Promise.all(files);
     if (broke) throw broke;
     const total = "pages" in c ? c.pages.length : c.count;
-    if ("pages" in c)
-      console.log(v.json ? json(c) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
+    if ("pages" in c) console.log(v.json ? json(c) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
     console.error(
       `${total} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
     );

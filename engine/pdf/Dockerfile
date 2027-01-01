@@ -18,10 +18,10 @@ RUN node /fonts.mjs /pdf/core
 # and the package `paper`, which makes Markdown of a page's words, and the call for it. The table of letters is that of the website engine.
 COPY pdf/paper/ /pdf/paper/
 COPY pdf/call.blood /pdf/cabi/
-COPY site/letters.blood /pdf/paper/
+COPY site/letters.blood paper/address.blood /pdf/paper/
 COPY harden-wasm.mjs /
 WORKDIR /pdf
-RUN sed -i 's/^namespace site$/namespace paper/' paper/letters.blood && sed -i 's/Dep { name: "bpypdf", caps: \[\] }/&, Dep { name: "paper", caps: [] }/' cabi/package.blood \
+RUN sed -i 's/^namespace site$/namespace paper/' paper/letters.blood && sed -i 's/^namespace bloodparse;$/namespace paper/' paper/address.blood && sed -i 's/Dep { name: "bpypdf", caps: \[\] }/&, Dep { name: "paper", caps: [] }/' cabi/package.blood \
  && echo 'Workspace { members: ["core", "paper", "cabi"] }' > workspace.blood
 RUN blood check && blood test paper && blood build bpypdf.cabi --target wasm32-unknown-unknown --emit cdylib --lto thin --opt 2 -o /plain.wasm \
  && node /harden-wasm.mjs /plain.wasm /pdf.wasm \

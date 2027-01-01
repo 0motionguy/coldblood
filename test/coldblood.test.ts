@@ -271,6 +271,9 @@ test("FIPS 203, the PDF on the page: two tables under each other stay two, each 
   for (const s of [
     "| ML-KEM-1024 | 256 | 3329 | 4 | 2 | 2 | 11 | 5 | 256 |\nTable 3. Sizes (in bytes) of keys and ciphertexts of ML-KEM\n|  | encapsulation key | decapsulation key | ciphertext | shared secret key |\n| --- | --- | --- | --- | --- |\n| ML-KEM-512 | 800 | 1632 | 768 | 32 |",
     "Published: August 13, 2024\nEffective: August 13, 2024\n",
+    "https://csrc.nist.gov/projects/cryptographic-standards-and-guidelines/example-values", // (each goes on in the next line)
+    "https://doi.org/10.1109/EuroSP.2018.00032.",
+    "https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/WFRDl8DqYQ4.",
   ])
     assert.ok(text.includes(s), s);
 });
@@ -892,7 +895,10 @@ test("one worker can alternate ordinary pages, contacts and the sharper reading"
 test("depth zero asks only for the first page and its rules", async () => {
   asked.length = 0;
   const c = await crawl(at + "/", { private: true, browser: "never", depth: 0 });
-  assert.deepEqual(c.pages.map((p) => p.title), ["Front"]);
+  assert.deepEqual(
+    c.pages.map((p) => p.title),
+    ["Front"],
+  );
   assert.deepEqual(asked, ["/robots.txt", "/"]);
 });
 
@@ -913,14 +919,19 @@ test("a full crawl stops waiting for sitemaps, and repeated entries in an index 
       return void a.end(`<urlset><url><loc>${base}/listed</loc></url></urlset>`);
     }
     a.setHeader("content-type", "text/html");
-    a.end(`<!doctype html><main><h1>${path}</h1><p>${("The news from " + path + " today. ").repeat(15)}</p><a href="/child">Child</a></main>`);
+    a.end(
+      `<!doctype html><main><h1>${path}</h1><p>${("The news from " + path + " today. ").repeat(15)}</p><a href="/child">Child</a></main>`,
+    );
   });
   await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
   try {
     const c = await crawl(base, { ...options, max: 2, signal: AbortSignal.timeout(5_000) });
     assert.equal(c.stopped, undefined);
-    assert.deepEqual(c.pages.map((p) => new URL(p.url).pathname), ["/", "/child"]);
+    assert.deepEqual(
+      c.pages.map((p) => new URL(p.url).pathname),
+      ["/", "/child"],
+    );
     assert.ok(maps.length);
     hold = false;
     maps.length = 0;
@@ -952,7 +963,10 @@ test("a file or agent crawl reports the same pages and remaining work without re
       assert.equal(count, got.push(page.markdown));
     },
   });
-  assert.deepEqual(got, pages.map((p) => p.markdown));
+  assert.deepEqual(
+    got,
+    pages.map((p) => p.markdown),
+  );
   assert.equal(summary.left, 1);
   assert.deepEqual(result, { count: pages.length, ...summary });
   const closed = await walk(at + "/secret/a", o);
@@ -1140,11 +1154,13 @@ test("the command: help, a file from the disk, and the MCP server over its pipes
       p.on("close", (code) => done({ out, code }));
       p.stdin.end(input);
     });
-  const [help, none, mcp] = await Promise.all([
+  const [help, none, mcp, typo] = await Promise.all([
     run(["--help"]),
     run(["no-such-file-or-host.invalid", "--no-browser"]),
     run(["mcp"], '{"jsonrpc":"2.0","id":1,"method":"ping"}\nnonsense\n'),
+    run(["--bogus", "https://ice.example/"]),
   ]);
+  assert.deepEqual(typo, { out: "", code: 2 }); // (one line of its own and no trace, which ends with 1)
   assert.match(help.out, /coldblood crawl/);
   assert.equal(none.code, 1);
   assert.deepEqual(

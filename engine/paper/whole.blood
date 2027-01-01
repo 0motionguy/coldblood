@@ -40,6 +40,23 @@ pub fn is_soft_hyphen_break(prev: str, next: str) -> bool {
     !(from > 0 && t.byte(from - 1) == '-' && (LINKS.any { w => w == first }))
 }
 
+/// Adds the next line to a paragraph: directly where a word was cut, without the hyphen when that only marks the cut, and directly where an address goes on (address.blood); else after a blank. `check`: the words of `more`, which
+/// may have marks in it. It stands in for bloodparse's own, which keep.txt leaves out.
+pub fn dehyphenate_join(mut prev: str, check: str, more: str) {
+    if check.is_empty() { return }
+    if prev.is_empty() { prev.push(more); return }
+    let address = address_goes_on(prev, check)
+    if !address && !ends_open_hyphen(prev) {
+        prev.push(" ")
+        prev.push(more)
+        return
+    }
+    let joined = trim_back(prev).to_owned()
+    if !address && is_soft_hyphen_break(prev, check) { drop_end(mut joined, 1) }
+    joined.push(trim_front(more))
+    prev = joined
+}
+
 /// Fewer letters than this, or fewer words, are a label and no line of a text.
 const LINE_LETTERS: u64 = 60
 const LINE_WORDS: u64 = 8
@@ -127,6 +144,17 @@ test "a hyphen that marks a cut goes, and one that belongs to the word stays" {
         ("the archi-", "tecture of it", true), ("N-", "fertilization", false), ("the DNA-", "binding site", false), ("a well-", "known one", false), ("its well-", "ness", true), ("self-", "contained", false), ("state-of-the-", "art", false),
         ("a water-", "based one", false), ("un-", "related", true), ("multi-dimen-", "sional", true), ("celle-", "ci", false), ("Anglo-", "Saxon", false), ("the guide-", "lines", true), ("pages 5-", "and more", false),
     ] { assert is_soft_hyphen_break(a, b) == soft }
+}
+
+test "a line that ends in an address or in a cut word is joined without a blank" {
+    for (a, b, said) in [
+        ("see https://ice.example/proj", "ects/water and", "see https://ice.example/projects/water and"), ("https://ice.example/and-83-00-degree-", "requirements/", "https://ice.example/and-83-00-degree-requirements/")
+        ("of the archi-", "tecture", "of the architecture"), ("at www.ice.example/", "for all", "at www.ice.example/ for all"),
+    ] {
+        let s = a.clone()
+        dehyphenate_join(mut s, b, b)
+        assert s == said
+    }
 }
 
 test "a sentence that the column cut is one again, and what only stands beside it stays apart" {
