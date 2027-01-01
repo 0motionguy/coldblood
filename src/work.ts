@@ -6,7 +6,7 @@ import { contacts } from "./contacts.ts";
 import { drill, drillText } from "./drill.ts";
 import { walk, type Crawl } from "./crawl.ts";
 import { hands, part, type Hands, type View } from "./drive.ts";
-import { pdfAside } from "./crew.ts";
+import { pdfAside, releaseReader } from "./crew.ts";
 import type { Args, Around, Here } from "./mcp.ts";
 import { closeConnections } from "./net.ts";
 import { unlinked } from "./page.ts";
@@ -131,6 +131,7 @@ function begun(a: Args, o: Around, here: Here): Run {
   };
   walk(web(a.url), {
     ...reach(o, here),
+    keepReaderMs: here.goesOn ? 15_000 : 0,
     max: a.max_pages,
     depth: a.depth,
     sharp: a.sharp,
@@ -398,6 +399,7 @@ async function done(h: Held, word: string, steps: string[], o: Around): Promise<
 
 /** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
+  releaseReader();
   for (const key of pages.keys()) forget(key);
   for (const word of [...runs.keys()]) drop(word);
   for (const h of held.values()) h.close();

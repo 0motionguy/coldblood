@@ -145,7 +145,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
 
 type Summary = Omit<Crawl, "pages"> & { count: number };
 /** Files and agents take one page at a time. Keep its text for exact duplicate detection. */
-export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
+export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: number }): Promise<Summary> {
   const first = webAddress(start),
     max = o.max ?? 200,
     deep = o.depth ?? 3,
@@ -309,7 +309,7 @@ export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
     });
   } finally {
     maps.abort();
-    hands.close();
+    hands.close(o.signal?.aborted ? 0 : o.keepReaderMs);
     o.signal?.removeEventListener("abort", off); // what is over cannot be called off any more
   }
   if (!out.stopped && out.count >= max && asked < line.length) out.left = line.length - asked;
