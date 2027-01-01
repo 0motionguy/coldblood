@@ -50,7 +50,7 @@ code, pre { font: inherit; }
 .tags span { padding: 0 var(--space-1) 0 0; background: none; transition: opacity 120ms ease-out; }
 .tags span::after { content: ""; position: absolute; right: 0; bottom: 0; width: 1px; height: calc(var(--long) + 0.8125rem); background: var(--color-line); }
 .bar { position: fixed; inset: 0 0 auto; z-index: 3; display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: max(var(--space-2), env(safe-area-inset-top)) var(--edge) var(--space-2); }
-.bar::before { content: ""; position: absolute; inset: 0 0 -1.75rem; z-index: -1; pointer-events: none; background: linear-gradient(var(--color-veil), var(--color-dusk) 55%, var(--color-clear)); }
+.bar::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(var(--color-veil), var(--color-dusk) 55%, var(--color-clear)); }
 .mark { font: 900 1.875rem / 1 var(--font-display); text-transform: uppercase; }
 .bar nav { display: flex; gap: clamp(0.25rem, 1.4vw, 1.25rem); font-size: var(--text-small); }
 .bar nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-1); }
@@ -183,10 +183,11 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .proof code { color: var(--color-vein); overflow-wrap: anywhere; }
 
 /* the threads of this computer as lanes, from one side of the window to the other */
-.cores { display: block; width: 100vw; height: clamp(8rem, 31svh, 21rem); margin-inline: calc(50% - 50vw); }
+.cores { display: block; width: 100vw; height: clamp(8rem, 29svh, 21rem); margin-inline: calc(50% - 50vw); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: var(--space-3) var(--space-5); }
-.split.three { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 0.9fr); }
+.split.three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; }
 .told { display: grid; gap: var(--space-2); justify-items: start; }
+.split.three .told { gap: 0.625rem; }
 .told p { max-width: 60ch; }
 .go { min-height: 3.25rem; padding-inline: var(--space-3); background: var(--color-ice); color: var(--color-black); font-weight: 700; white-space: nowrap; }
 .go[disabled] { background: var(--color-blood); color: var(--color-ice); cursor: wait; }
@@ -194,43 +195,56 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .means > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); box-shadow: inset 0 1px var(--color-line); }
 .means dt { font-size: var(--text-small); }
 .means dd { font: 900 clamp(1.875rem, 5svh, 2.75rem) / 1.1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rivals > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-2); padding-bottom: 0.25rem; box-shadow: none; }
+.rivals dt { display: flex; align-items: center; gap: 0.625rem; font-size: var(--text-body); white-space: nowrap; }
+.rivals dt svg { width: 1.125rem; height: 1.125rem; flex: none; }
+.rivals small { font-size: var(--text-small); color: var(--color-thaw); overflow: hidden; text-overflow: ellipsis; }
+.rivals dd { font-size: clamp(1.625rem, 4svh, 2.25rem); }
+.rivals dd small { font: 400 var(--text-small) / 1 var(--font-body); }
+.rivals > div > svg { grid-column: 1 / -1; width: 100%; height: 3px; fill: var(--color-thaw); background: linear-gradient(var(--color-line), var(--color-line)) 0 50% / 100% 1px no-repeat; }
+.rivals .us > svg { fill: var(--color-ice); }
+.rivals .us dt { font-weight: 700; }
 
 .start { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: var(--space-2) var(--space-4); }
 .clock { display: grid; justify-items: end; }
 .clock b { font: 900 clamp(3.25rem, 9.5svh, 5.5rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; }
 .clock span { min-width: 22ch; font-size: var(--text-small); white-space: nowrap; text-align: end; } /* (as wide as the longest: the headline beside it must not move) */
-.field { display: grid; gap: clamp(0.375rem, 1.15svh, 1rem); margin-top: var(--space-1); }
-.field li { display: grid; grid-template-columns: 10rem 10rem minmax(0, 1fr) 3.5rem 3.75rem; align-items: center; column-gap: var(--space-2); }
-.field li:not(.us) > strong { color: var(--color-thaw); }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(0.375rem, 0.95svh, 1rem); margin-top: var(--space-1); }
+.field li { display: grid; grid-template-columns: 10.25rem 9.5rem minmax(0, 1fr) 4rem 3.75rem; align-items: center; column-gap: var(--space-2); }
+.field strong { display: flex; align-items: center; gap: 0.625rem; white-space: nowrap; }
+.field strong svg { width: 1.125rem; height: 1.125rem; flex: none; }
+:is(.field strong, .rivals dt) svg[data-icon="ibm"] { width: 2.875rem; height: 2.875rem; margin-block: -0.875rem; } /* (its letters fill a third of their box, and are the name) */
 .field li:not(.us) > strong { font-weight: 400; }
 .field code { white-space: nowrap; font-weight: 400; font-size: var(--text-small); color: var(--color-thaw); letter-spacing: -0.02em; }
-.field span { display: flex; align-items: center; gap: 0.5em; color: var(--color-thaw); font-size: var(--text-small); }
-.field span svg { width: 0.875rem; height: 0.875rem; flex: none; }
+.field span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-thaw); font-size: var(--text-small); }
 .field li > b { font: 900 1.875rem / 1 var(--font-display); font-variant-numeric: tabular-nums; text-align: end; color: var(--color-thaw); }
 .field li > b.first { color: var(--color-ice); }
 .field .us > b { font-size: 2.75rem; line-height: 0.68; }
 .field time { font-size: var(--text-small); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .field time.on { color: var(--color-thaw); } /* (still running) */
 .field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
-.field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; }
+.field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; z-index: 1; } /* (the thread passes behind it) */
 .field.home small { opacity: 1; transition-duration: 320ms; }
 /* the race is over: one page through all readers, a thread from cell to cell, and at its end which page it is */
 .rows { position: relative; }
 #thread { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-ice); stroke-width: 1.5; stroke-dasharray: 1; }
-.which { width: max-content; max-width: 100%; min-height: calc(1.4em + 0.5rem); padding: 0.25rem var(--space-1); font-size: var(--text-small); line-height: 1.4; overflow-wrap: anywhere; background: var(--color-ice); color: var(--color-black); }
+.which { width: max-content; max-width: 100%; min-height: calc(1.4em + 0.5rem); padding: 0.25rem var(--space-1); font-size: var(--text-small); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--color-ice); color: var(--color-black); }
 .which:empty { visibility: hidden; }
 .which b { font-weight: 700; }
 .claim, .how { text-wrap: pretty; }
-.after { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: end; gap: var(--space-2) var(--space-5); }
-.after .claim { margin-bottom: 0.5rem; }
+.after { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--space-2) var(--space-5); }
 /* the other races: our number, what it is, and the one most people know beside it */
-.races ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1) var(--space-2); margin-top: var(--space-1); }
-.races a { display: block; height: 100%; padding-block: 0.375rem; box-shadow: inset 0 1px var(--color-line); }
-.races :is(b, span, small) { display: block; font-size: 0.8125rem; line-height: 1.35; }
-.races b { font: 900 2rem / 1 var(--font-display); font-variant-numeric: tabular-nums; }
-.races small { color: var(--color-thaw); }
+.races { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr); align-items: start; gap: var(--space-3); padding-top: 0.625rem; box-shadow: inset 0 1px var(--color-line); }
+.races h3 { display: flex; gap: 0.75rem; color: var(--color-ice); line-height: 1.4; }
+.races h3 svg { width: 1.5rem; height: 1.5rem; flex: none; }
+.races ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+.races a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; column-gap: 0.75rem; font-size: var(--text-small); line-height: 1.4; }
+.races b { grid-row: 1 / 3; font: 900 2.25rem / 1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.races a span { text-decoration: underline; text-decoration-color: var(--color-line); text-underline-offset: 0.3em; }
+.races small { font-size: inherit; color: var(--color-thaw); }
 .how { font-size: var(--text-small); max-width: 118ch; color: var(--color-thaw); }
 .how a { text-decoration: underline; text-underline-offset: 0.3em; }
+.how b { font-weight: 400; white-space: nowrap; }
 
 /* steady hands: a lane is a vein, the blade is the hand of the clock (hands.js), and at the end of each lane stands what came of all ten tasks */
 .plainly { max-width: 100ch; text-wrap: pretty; }
@@ -299,8 +313,8 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .cmd:hover, .tabs button:hover, .bodies button:hover { background: var(--color-ice); color: var(--color-black); }
   .cmd:hover :is(i, .said) { color: inherit; }
   .bar nav a:hover, footer a:hover { color: var(--color-ice); text-decoration: underline; text-underline-offset: 0.35em; }
-  .races a:hover { background: var(--color-ice); color: var(--color-black); }
-  .races a:hover small { color: inherit; }
+  .races a:hover span { text-decoration-color: currentColor; }
+  .races a:hover small { color: var(--color-ice); }
   .agents button:hover svg { translate: 0 -0.25rem; }
   .agents.one button:hover svg { color: var(--color-ice); }
   .agents button:hover span { opacity: 1; }
@@ -314,6 +328,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
 }
 @keyframes feed { from { scale: 0 1; } }
 @keyframes drink { from { color: var(--color-line); } }
+@media (min-width: 105rem) { .field li { grid-template-columns: 12rem 11rem minmax(0, 1fr) 4.5rem 4.5rem; } }
 /* on a big screen everything grows together */
 @media (min-width: 121rem) { html { font-size: max(1rem, min(calc(100vw / 120), calc(100svh / 67.5))); } }
 /* no room for the names of the veins beside the text */
@@ -335,14 +350,15 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .rate { padding: 0; }
   :is(.lines, .wired) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
   :is(.split, .split.three, .after) { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
-  .races ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .races { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .races ul { grid-template-columns: minmax(0, 1fr); }
+  .races a { grid-template-columns: 5rem minmax(0, 1fr); }
   .start { grid-template-columns: minmax(0, 1fr) auto; }
   .start h2 { grid-column: 1 / -1; }
   .clock { display: contents; } /* (the number beside the button, what it counts below both: the longest of its words are wider than the room beside the button) */
   .clock b { justify-self: start; }
   .clock span { grid-column: 1 / -1; grid-row: 3; min-width: 0; margin-top: calc(-0.5 * var(--space-1)); text-align: start; }
   .field li { grid-template-columns: auto 1fr auto auto; row-gap: 0.25rem; }
-  .field strong { white-space: nowrap; }
   .field i { grid-row: 2; grid-column: 1 / -1; }
   .field li > :is(strong, span, b, time) { position: relative; z-index: 1; text-shadow: 0 0 0.25rem var(--color-black), 0 0 0.75rem var(--color-black); } /* (the thread and the vessel pass behind the words) */
   .op { grid-template-columns: 3.5rem repeat(3, minmax(0, 1fr)); align-items: baseline; row-gap: 0; column-gap: var(--space-2); min-height: 0; }
@@ -358,6 +374,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
 @media (max-width: 75rem) { .wired { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 48rem) { .agents { flex-wrap: wrap; justify-content: start; gap: 0 var(--space-1); } .agents::before, .agents li::after { display: none; } .agents button { min-width: 2.75rem; } } /* (they stand in several rows) */
 @media (max-width: 40rem) {
+  .bar::before { inset: 0 0 -0.75rem; background: linear-gradient(var(--color-black) 66%, var(--color-dusk) 86%, var(--color-clear)); } /* (here the text runs under it) */
   :root { --text-head: clamp(3.25rem, 17.5vw, 5rem); --text-lead: 1rem; }
   .bar nav a:not(:last-child):not(:nth-last-child(2)) { display: none; }
   h1 { font-size: 22vw; }
@@ -373,8 +390,10 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .head { grid-template-columns: minmax(0, 1fr); }
   .finds:not(.ribs) button { font-size: 1.375rem; }
   .field i { aspect-ratio: 64 / 8; }
-  .field code { display: block; line-height: 1.1; } /* (beside the name there is no room for it) */
-  .which { min-height: calc(2.8em + 0.5rem); }
+  .rivals dt small { display: none; } /* (the name one knows is enough where there is no room for both) */
+  .field li { column-gap: var(--space-1); }
+  .field strong { font-size: 0.9375rem; }
+  .which { height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
   .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
   .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
 }
@@ -387,12 +406,16 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .how { max-width: none; }
   :is(#hands, #speed, #race) { --text-head: clamp(3.5rem, min(8.4vw, 13.5svh), 9.5rem); padding-top: 4.875rem; }
   :is(#hands, #race) .wide { gap: 0.625rem; }
-  .field { gap: 0.25rem; }
+  .field { gap: 0.1875rem; }
   .field li { line-height: 1.5; }
   .field li > b { font-size: 1.5rem; }
   .field .us > b { font-size: 2.25rem; }
   .which { padding-block: 0; }
   .means dd { font-size: clamp(1.75rem, 4.4svh, 2.75rem); }
+  .rivals dd { font-size: 1.5rem; }
+  .rivals dt { font-size: var(--text-small); }
+  .cores { height: 26svh; }
+  .roomy { display: none; }
   .order { min-height: 3.25rem; padding-block: 0.375rem; font-size: var(--text-small); }
   .op { min-height: 2.1875rem; }
   .op:has([role="columnheader"]) { min-height: 1.5rem; }

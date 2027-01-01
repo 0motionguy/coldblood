@@ -9,20 +9,27 @@ priv const MOST_ROWS: u64 = 300
 /// A word and its place. The page's own measure: points, the lower left corner is (0, 0).
 priv struct Item { x0: f64, x1: f64, y: f64, h: f64, s: str, letters: u64, digits: u64 }
 
-/// A page or a picture whose lines are found, and how many of its points are one of the page.
-pub struct Laid { pub found: eyes.Found, pub k: f64 }
+/// A page or a picture whose lines are found, and how many of its points are one of the page. `bound`: it is a page of a document, and may have a running head and a number.
+pub struct Laid { pub found: eyes.Found, pub k: f64, pub bound: bool }
 
-/// A page of a PDF with its lines found; none when there is nothing on it.
-pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32) -> Option<Laid> fails { bpypdf.Error } {
+/// A page of a PDF with its lines found; none when there is nothing on it. One that holds some letters already (`stamped`) is worth the time only when it is a sheet of paper that somebody scanned.
+pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32, stamped: bool) -> Option<Laid> fails { bpypdf.Error } {
     let (s, k) = sheet_of(d, num)?
-    let Sheet { w, h, p, .. } = move s
-    if !painted(p) { return .None }
-    laid(e, mut fields, image.Image { w, h, pixels: p }, k)
+    let Sheet { w, h, p, shown, .. } = move s
+    if !painted(p) || (stamped && (shown < w.to_f64() * h.to_f64() * 0.5 || !is_paper(p))) { return .None }
+    laid(e, mut fields, image.Image { w, h, pixels: p }, k, true)
 }
 
-priv fn laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, move pic: image.Image, k: f64) -> Option<Laid> {
+priv fn laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, move pic: image.Image, k: f64, bound: bool) -> Option<Laid> {
     let found = e.find_lines(mut fields, move pic) catch { _ => return .None }
-    .Some(Laid { found, k })
+    .Some(Laid { found, k, bound })
+}
+
+/// Is most of it as bright as paper? A photograph behind a title is not.
+priv fn is_paper(p: [u8]) -> bool {
+    let n: u64 = 0
+    for i in 0..p.len() / 4 { if p[i * 4] >= 190 && p[i * 4 + 1] >= 190 && p[i * 4 + 2] >= 170 { n += 1 } }
+    n * 8 >= p.len()
 }
 
 /// Is there more on it than a speck?
@@ -40,20 +47,23 @@ pub fn picture_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, file: [u8]) -> Op
     let up = eyes.told_turn(file)
     let right = if up == 0 { move pic } else { eyes.quarter(pic, up) }
     let k = std.f64.max(0.5, std.num.max(right.w, right.h).to_f64() / 842.0)
-    laid(e, mut fields, move right, k)
+    laid(e, mut fields, move right, k, false)
 }
 
 /// The words of it, as they are to be read, out of what was read of its lines.
 pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, mut l: Laid, read: [u8]) -> Vec<bpypdf.Word> {
     let lines = e.settled(mut fields, mut l.found, read, LEAST) catch { _ => return [] }
-    let items = items_of(lines, l.k, l.found.pic.h.to_f64() / l.k)
+    let high = l.found.pic.h.to_f64() / l.k
+    let items = items_of(lines, l.k, high)
     let pounds: u64 = 0
     for i in items { if i.s.starts_with("£") { pounds += 1 } }
     let all: Vec<u32> = [i.to_u32() for i in 0..items.len()]
-    let order = sorted(items, rows_of(items, all))
     // most of a page is set in one size; the network's boxes are not so exact
     let sizes: Vec<f64> = [i.h for i in items]
     let usual = eyes.middle(move sizes)
+    let rows = rows_of(items, all)
+    if l.bound { leave_out_running(items, mut rows, high, usual) }
+    let order = sorted(items, rows)
     let out: Vec<bpypdf.Word> = []
     for n in 0..order.len() {
         let y: f64 = 0.0

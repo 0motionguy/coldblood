@@ -1,6 +1,6 @@
 # Measurements
 
-Everything here was run on one PC (Ryzen 9 5950X, Windows 11, Node 22.19) on 31 December 2026 and 1 January 2027, and everything can be repeated.
+The races of the readers run in the open, on GitHub's own machines, and anybody can start them again: [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) and [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml). Everything else here was run on one PC (Ryzen 9 5950X, Windows 11, Node 22.19) on 31 December 2026 and 1 January 2027, and can be repeated as well.
 
 ## Speed
 
@@ -18,18 +18,28 @@ One core, best and middle of seven runs, without the time it takes to fetch the 
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79.3 ms | 86.1 ms |
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82.3 ms | 95.6 ms |
 
-Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. All six ran within ten minutes, each called as it is written below. Beside it, how many of the 511 pages of the next chapter each reads right:
+Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53093035201)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
 
 | Reader | Pages a second | Right of 511 |
 |---|---:|---:|
-| bloodstream 0.3.0, `minimal: true` | 3,553 | 363 |
-| firecrawl-blood 0.6.0, `fcb serve`, with the way there and back on the same machine | 780 | 383 |
-| **Coldblood** | 699 | 418 |
-| bleedability 0.1.0 | 100 | 422 |
-| trafilatura 2.4.0, `favor_recall=True` | 31 | 401 |
-| Defuddle 0.19.13, with linkedom | 2.9 | 409 |
+| bloodstream, `minimal: true` | 3,745 | 363 |
+| firecrawl-blood (Firecrawl) | 853 | 383 |
+| **Coldblood** | 768 | 418 |
+| **Coldblood, `--sharp`** | 584 | 425 |
+| bleedability | 108 | 422 |
+| Beautiful Soup, `get_text()` | 73 | 247 |
+| LangChain, `Html2TextTransformer` | 50 | 253 |
+| html2text | 44 | 251 |
+| trafilatura, `favor_recall=True` | 40 | 401 |
+| MarkItDown (Microsoft) | 18 | 251 |
+| Docling (IBM) | 8.6 | 306 |
+| Crawl4AI, `fit_markdown` | 8.0 | 346 |
+| Unstructured | 6.0 | 325 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 5.0 | 387 |
+| Defuddle (Obsidian) | 5.0 | 409 |
+| pandoc, without raw HTML | 3.6 | 324 |
 
-(Coldblood ran before and after the others and gave 699 and 701. The lower one counts.) The page of this project reads the same twelve on every core of your own machine and tells you the number.
+The page of this project reads the same twelve on the cores of your own machine and tells you the number.
 
 ## Bringing a whole website home
 
@@ -60,29 +70,39 @@ AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy())                    
 
 [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (Allen Institute for AI) puts questions to what a reader makes of a PDF page: does this sentence stand there, does this one come before that one, which cell is to the left of 17.3, and does the page's head stay out. Its counter is its own (`olmocr.bench.benchmark`, at commit f7cfe4c), and so is the mean of the parts.
 
+**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53093038038) of 1 January 2027, in per cent of 1059 questions answered right:
+
+| Reader | Version | 236 pages with text | All 256 | Heads and feet | Small text | Columns | Tables | A page with text takes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 2.9 s |
+| **Coldblood** | 0.2.0 | 79.1 | 76.9 | 71.3 | 83.3 | 80.7 | 81.0 | 18 ms |
+| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 766 ms |
+| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 118 ms |
+| pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 6 ms |
+| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 316 ms |
+| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 1.5 s |
+| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 5 ms |
+| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 18 ms |
+| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 86 ms |
+| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 149 ms |
+| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 77 ms |
+
+None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, and now 79.1. 20 of them are pictures without a letter.
+
+MinerU reads better, with neural networks that look at every page, and takes 158 times as long here. Coldblood looks only at pages without a letter; a page with letters takes it 18 ms, one that is a picture 3.3 s. Where a program is started anew for each page, its time holds that start.
+
+To repeat it: press "Run workflow" in a fork of your own, or at home
+
 ```sh
-pip install "olmocr[bench]" && hf download allenai/olmOCR-bench --repo-type dataset --local-dir olmocr-bench
-npm run build && node bench/pdf.mjs olmocr-bench/bench_data
-python -m olmocr.bench.benchmark --dir olmocr-bench/bench_data --candidate coldblood --skip_baseline
+pip install huggingface_hub numpy "olmocr[bench] @ git+https://github.com/allenai/olmocr@f7cfe4c"      # with Python 3.12
+python bench/race/pdf_set.py olm                                                                       # the pages and their questions
+npm run build && node bench/pdf.mjs olm/bench_data                                                     # Coldblood; the others: python bench/race/pdfs.py <reader> olm/bench_data
+python -m olmocr.bench.benchmark --dir olm/bench_data --candidate coldblood --skip_baseline
 ```
 
-Our second reader was built on 491 of the 747 pages of the four parts that are not mostly scans. The other 256 nobody here has opened; they were only counted, after each larger change while the readers were made: 54.0, 58.4, 60.1, 60.1, 73.9 and, on 1 January 2027, 75.6. Nineteen of them are pictures without any text, which none of these readers can read; the table is about the 237 that are left and their 960 questions, in per cent answered right:
+[bloodparse](https://github.com/doug-andrade/bloodparse) (Apache 2.0) is the best of those without a network, so since 1 January 2027 its own reader is ours as well: without PDFium, which it takes for what that reader leaves, and sealed like the other engines. What Coldblood adds to it are page numbers, running heads and feet told by their words and by their place on the sheet (`engine/paper/heads.blood`, `band.blood`), italics, and heads of two lines. For the files and pages it leaves Coldblood has a second reader, [pdfsheaf](https://github.com/Hilani/pdfsheaf) with our own tables, and for pages that are pictures a third (`engine/eyes`). bloodparse's README says that 60 % of this benchmark's pages went into its rules, so some of these pages are among them.
 
-| Reader | Mean | Heads and feet | Small text | Columns | Tables | A page takes |
-|---|---:|---:|---:|---:|---:|---:|
-| **Coldblood** | 75.6 | 59.5 | 83.3 | 81.1 | 78.4 | 18 ms |
-| bloodparse 0.2.0, the program, without its OCR | 74.0 | 55.5 | 83.3 | 79.7 | 77.3 | 27 ms, with its start |
-| pdfblood 0.7.1 | 63.4 | 26.3 | 68.3 | 86.0 | 72.7 | 24 ms, with its start |
-| pymupdf4llm 2.3, with its layout network | 56.8 | 29.6 | 48.3 | 77.4 | 71.9 | 750 ms |
-| pypdfium2 5.16 | 45.7 | 34.4 | 71.7 | 76.7 | 0 | 40 ms |
-| pypdf 7.4 | 43.7 | 35.6 | 71.7 | 67.4 | 0 | 48 ms |
-| pdfminer.six 20260107 | 38.6 | 29.1 | 60.0 | 65.1 | 0 | 116 ms |
-| MarkItDown 0.1.10 (Microsoft) | 34.1 | 32.4 | 36.7 | 50.5 | 17.0 | 276 ms |
-| pdfplumber 0.11.11 | 15.4 | 35.2 | 11.7 | 14.6 | 0 | 159 ms |
-
-[bloodparse](https://github.com/doug-andrade/bloodparse) (Apache 2.0) reads PDFs best of all the others, so since 1 January 2027 its own reader is ours as well: without PDFium, which it takes for what that reader leaves, and sealed like the other engines. What Coldblood adds to it are rules for page numbers and the running heads around them (`engine/paper/heads.blood`). For the files and pages it leaves Coldblood has a second one, [pdfsheaf](https://github.com/Hilani/pdfsheaf) with our own tables, which alone has 60.0 here. bloodparse's README says that 60 % of this benchmark's pages went into its rules, so some of these pages are among them. With the pages drawn anew a thousand times, Coldblood is ahead of bloodparse in 988, and of pdfblood, pymupdf4llm and the five below them in every one. A quarter of the mean is about heads and feet, the lines that stand alike on every page; bloodparse and Coldblood take them out on purpose. Readers that look at the page with a large neural network and a graphics card do better than all of these.
-
-Each was called as its README shows it, with its defaults: `bloodparse parse file --format markdown --no-ocr`, `pdfblood markdown file`, `pymupdf4llm.to_markdown(file)`, `page.get_textpage().get_text_bounded()`, `page.extract_text()` (pypdf and pdfplumber), `MarkItDown().convert(file).text_content`, `pdfminer.high_level.extract_text(file)`. pymupdf4llm and MarkItDown had eight cores for their networks, the others need one. An answer without a single letter was counted as empty: the counter finds every text in an answer that consists of one sign.
+Each is called as its README shows it, with its defaults for a computer without a graphics card ([`race/pdfs.py`](race/pdfs.py)): Marker in its fast mode, MinerU in its basic tier, the one with the small models. An answer without a single letter counts as empty: the counter finds every text in an answer that consists of one sign.
 
 ## What a website is built with
 
@@ -131,26 +151,26 @@ node bench/doors.mjs count kept/ katana=katana/ draw=40
 
 [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) is a public benchmark of 2,008 web pages with their content marked by hand: articles, documentation, forums, products, listings. These are its 511 test pages and its own formula: the words a reader found against the words that belong to the content (F1).
 
-**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53084210580) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
+**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53093035201) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
 
 | Reader | Version | F1 | Precision | Words kept | Right of 511 | All 511 in | Of the twelve pages a second |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.1.0 | 0.888 | 0.846 | 0.974 | 425 | 0.84 s | 573 |
+| **Coldblood, `--sharp`** | 0.2.0 | 0.888 | 0.846 | 0.974 | 425 | 0.86 s | 584 |
 | bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 3.2 s | 108 |
-| **Coldblood** | 0.1.0 | 0.881 | 0.833 | 0.979 | 418 | 0.64 s | 751 |
-| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 9.4 s | 39 |
-| Defuddle | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 63 s | 5.0 |
-| firecrawl-blood | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.65 s | 835 |
-| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 64 s | 5.0 |
-| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.15 s | 3,750 |
-| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 42 s | 8.0 |
-| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 74 s | 3.4 |
-| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 98 s | 5.8 |
+| **Coldblood** | 0.2.0 | 0.881 | 0.833 | 0.979 | 418 | 0.64 s | 768 |
+| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 9.3 s | 40 |
+| Defuddle (Obsidian) | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 62 s | 5.0 |
+| firecrawl-blood (Firecrawl) | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.67 s | 853 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 63 s | 5.0 |
+| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.15 s | 3,745 |
+| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 43 s | 8.0 |
+| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 72 s | 3.6 |
+| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 96 s | 6.0 |
 | Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 40 s | 8.6 |
 | MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 23 s | 18 |
-| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 8.6 s | 49 |
+| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 8.5 s | 50 |
 | html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 9.5 s | 44 |
-| Jina Reader, a cloud |  | 0.714 | 0.606 | 0.975 | 253 | 178 s |  |
+| Jina Reader, a cloud |  | 0.716 | 0.608 | 0.977 | 254 | 184 s |  |
 | Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 5.9 s | 73 |
 
 The seconds are for the reading alone, out of memory. The last column is one core over the twelve pages of the speed test, the best time of each. A cloud's time holds the way there and back. The last ones in the table turn the whole page into text and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count.

@@ -1,0 +1,399 @@
+/// Two readers have told the same pages, `engine/paper` and this one: which of the two is told on? The other one's page, unless it left the page, lost most of its letters (a font that it takes
+/// for another one), or tore prices from what they are the price of, or words apart; and unless the page is a price list: there it takes headings that come back on every page for heads of the
+/// sheet, and puts two offers into one line. It is judged on what the two pages say, and nothing in here knows of places.
+namespace paper
+
+/// In place of a page that nobody read.
+priv const MISSING: u8 = 1
+/// Before a page that holds no letter: it is a picture, or empty.
+priv const BARE: u8 = 2
+/// Before one that tells little and holds a large picture: a court or a library stamps a line of letters on a sheet that it has scanned.
+priv const SHOWS: u8 = 3
+/// Fewer letters than this are little.
+priv const LITTLE: u64 = 250
+
+/// The pages of both, a zero byte behind each, become one document in the same form. What a font without a map of its letters leaves behind, signs that no reader sees, is gone from it.
+pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(std.num.max(theirs.len(), mine.len()) + 1024)
+    let a: u64 = 0
+    let b: u64 = 0
+    while a < theirs.len() || b < mine.len() {
+        let x = next_page(theirs, mut a)
+        let shows = b < mine.len() && mine[b] == SHOWS
+        if shows { b += 1 }
+        let y = next_page(mine, mut b)
+        let told: Option<[u8]> = match (x, y) {
+            (.Some(p), .Some(q)) => if is_worse(p, q) { .Some(q) } else { .Some(p) }
+            (.Some(p), .None) => .Some(p)
+            (.None, q) => q
+        }
+        match told {
+            .Some(page) => {
+                if inked(page) == 0 { out.push_byte(BARE) } else if shows && tells_little(page) { out.push_byte(SHOWS) }
+                push_seen(mut out, page)
+            }
+            .None => out.push_byte(MISSING)
+        }
+        out.push_byte(0)
+    }
+    out
+}
+
+/// The page that begins at `at`, which goes behind it, without the blanks around it; none when its reader left it.
+priv fn next_page(d: [u8], mut at: u64) -> Option<[u8]> {
+    if at >= d.len() { return .None }
+    let end = std.bytes.find_byte(d, at, d.len(), 0)
+    let page = d[at..end]
+    at = end + 1
+    if page.len() == 1 && page[0] == MISSING { return .None }
+    let (a, b) = trimmed(page)
+    .Some(page[a..b])
+}
+
+priv fn push_seen(mut out: std.bytes.Bytes, d: [u8]) {
+    let i: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        if (c < 0x20 && c != '\t' && c != '\n') || c == 0x7F { i += 1; continue }
+        if c == 0xC2 && i + 1 < d.len() && d[i + 1] < 0xA0 { i += 2; continue }
+        out.push_byte(c)
+        i += 1
+    }
+}
+
+priv fn is_worse(page: [u8], other: [u8]) -> bool {
+    let n = inked(other)
+    (n >= 200 && inked(page) * 2 < n) || torn(page) > torn(other) || lists_prices(other) || tears(page, other)
+}
+
+priv fn tells_little(page: [u8]) -> bool { inked(page) < LITTLE }
+
+/// The letters and numbers that a reader sees, in any script.
+priv fn inked(page: [u8]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < page.len() {
+        let c = page[i]
+        if c == '<' {
+            let end = behind_tag(page, i)
+            if end > 0 { i = end; continue }
+        }
+        if c < 0x80 {
+            if letter(c) || digit(c) { n += 1 }
+            i += 1
+            continue
+        }
+        if is_letter(page, i) || is_number(page, i) { n += 1 }
+        i += glyph(page, i).bytes
+    }
+    n
+}
+
+/// Behind the tag that begins at `at`, or 0 when none does.
+priv fn behind_tag(d: [u8], at: u64) -> u64 {
+    let i = at + 1
+    if i < d.len() && d[i] == '/' { i += 1 }
+    let name = i
+    while i < d.len() && d[i] >= 'a' && d[i] <= 'z' { i += 1 }
+    if i == name || i >= d.len() { return 0 }
+    if d[i] == '>' { return i + 1 }
+    if d[i] != ' ' { return 0 }
+    while i < d.len() && d[i] != '<' && d[i] != '>' { i += 1 }
+    if i < d.len() && d[i] == '>' { i + 1 } else { 0 }
+}
+
+// --- prices ---
+
+/// A letter, a figure or "_".
+@inline
+priv fn in_word(c: u8) -> bool { letter(c) || digit(c) || c == '_' }
+
+@inline
+priv fn stop_sign(c: u8) -> bool { c == '.' || c == ',' }
+
+/// How many bytes the sign of a currency at `at` has that may stand before a price.
+priv fn money_sign(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    if d[at] == '$' { return 1 }
+    if d[at] == 0xC2 && at + 1 < d.len() && d[at + 1] == 0xA3 { return 2 }
+    if d[at] == 0xE2 && at + 2 < d.len() && d[at + 1] == 0x82 && d[at + 2] == 0xAC { 3 } else { 0 }
+}
+
+/// Where the currency ends that stands at `at`, behind one blank at the most; 0 when there is none. `dollars`: "$" counts as well.
+priv fn behind_money(d: [u8], at: u64, dollars: bool) -> u64 {
+    let i = at + blank(d, at)
+    if d.len() >= i + 3 && (d[i..i + 3].eq(b"EUR") || d[i..i + 3].eq(b"CHF")) { return i + 3 }
+    let n = money_sign(d, i)
+    if n == 0 || (n == 1 && !dollars) { 0 } else { i + n }
+}
+
+priv fn figures(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && digit(d[i]) { i += 1 }
+    i - at
+}
+
+/// Where the figures behind the point end, one or two of them; `at` when no point stands there, 0 when what stands behind it is no price.
+priv fn behind_cents(d: [u8], at: u64) -> u64 {
+    if at + 1 >= d.len() || !stop_sign(d[at]) || !digit(d[at + 1]) { return at }
+    let n = figures(d, at + 1)
+    if n <= 2 { at + 1 + n } else { 0 }
+}
+
+/// The ends of a price that begins at `at`, in the order in which they are to be tried: "€ 12.50", "12.50 €", "12.50", "12 CHF". 0 where there is none.
+priv fn price_ends(d: [u8], at: u64) -> [u64; 4] {
+    let out: [u64; 4] = [0; 4]
+    let sign = money_sign(d, at)
+    if sign > 0 {
+        let from = at + sign + blank(d, at + sign)
+        let n = figures(d, from)
+        if n > 0 && n <= 4 { out[0] = behind_cents(d, from + n) }
+        return out
+    }
+    let n = figures(d, at)
+    if n == 0 || n > 4 { return out }
+    let end = behind_cents(d, at + n)
+    if end == at + n + 3 {
+        out[1] = behind_money(d, end, true)
+        out[2] = end
+    }
+    if end > 0 { out[3] = behind_money(d, end, false) }
+    out
+}
+
+/// How many letters of a page belong to prices in a row, three or more outside of a table: they were torn from what they are the price of.
+priv fn torn(page: [u8]) -> u64 {
+    let text = std.bytes.Bytes.with_capacity(page.len())
+    let from: u64 = 0
+    while from < page.len() {
+        let end = std.bytes.find_byte(page, from, page.len(), '\n')
+        if page[from] == '|' { text.push_byte('|') } else { text.push_bytes(page[from..end]) }
+        if end < page.len() { text.push_byte('\n') }
+        from = end + 1
+    }
+    let d: [u8] = text.view_range(0, text.len())
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        if (digit(d[i]) || money_sign(d, i) > 0) && !(i > 0 && (in_word(d[i - 1]) || stop_sign(d[i - 1]))) {
+            let end = row_of_prices(d, i, 0)
+            if end > 0 {
+                sum += units_in(d[i..end])
+                i = end
+                continue
+            }
+        }
+        i += 1
+    }
+    sum
+}
+
+/// Where the row of prices ends that goes on at `start` and has `before` of them already; 0 when it does not come to three.
+priv fn row_of_prices(d: [u8], start: u64, before: u32) -> u64 {
+    let at = start
+    let n = before
+    while true {
+        let next: u64 = 0
+        for end in price_ends(d, at) {
+            if end == 0 { continue }
+            let gap = end
+            while gap < d.len() && (d[gap] == '*' || blank(d, gap) > 0) { gap += std.num.max(1, blank(d, gap)) }
+            if gap == end && end < d.len() { continue }
+            // with two of them before it, whatever comes is enough
+            if n >= 2 { next = gap; break }
+            let all = row_of_prices(d, gap, n + 1)
+            if all > 0 { return all }
+        }
+        if next == 0 { break }
+        at = next
+        n += 1
+        if at >= d.len() { break }
+    }
+    if n >= 3 { at } else { 0 }
+}
+
+/// How many letters JavaScript counts in it.
+priv fn units_in(d: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in d { if c & 0xC0 != 0x80 { n += if c >= 0xF0 { 2 } else { 1 } } }
+    n
+}
+
+/// Where the price ends that stands at `at` and has nothing behind it that would make it another number; 0 when there is none.
+priv fn lone_price(d: [u8], at: u64) -> u64 {
+    let ends = price_ends(d, at)
+    for k in 0..4u64 {
+        // (a number of four figures with cents and no currency is rather a year or a sum)
+        if k > 0 && k < 3 && figures(d, at) > 3 { continue }
+        if ends[k] > 0 && ends_there(d, ends[k]) { return ends[k] }
+    }
+    let n = figures(d, at)
+    if n > 0 && n <= 4 && at + n + 1 < d.len() && d[at + n] == ',' && d[at + n + 1] == '-' && ends_there(d, at + n + 2) { at + n + 2 } else { 0 }
+}
+
+priv fn ends_there(d: [u8], at: u64) -> bool {
+    if at >= d.len() { return true }
+    !(in_word(d[at]) || d[at] == '%' || (stop_sign(d[at]) && at + 1 < d.len() && digit(d[at + 1])))
+}
+
+/// A line of a price list: words, one to three prices, and hardly another number.
+priv fn is_offer(d: [u8]) -> bool {
+    let prices: u64 = 0
+    let numbers: u64 = 0
+    let i: u64 = 0
+    let inside = false
+    while i < d.len() {
+        if (digit(d[i]) || money_sign(d, i) > 0) && !(i > 0 && (in_word(d[i - 1]) || stop_sign(d[i - 1]) || d[i - 1] == '/')) {
+            let end = lone_price(d, i)
+            if end > 0 {
+                prices += 1
+                inside = false
+                i = end
+                continue
+            }
+        }
+        if digit(d[i]) && !inside { numbers += 1 }
+        inside = digit(d[i])
+        i += 1
+    }
+    prices > 0 && prices <= 3 && numbers <= 2 && has_word(d)
+}
+
+/// Three letters behind each other.
+priv fn has_word(d: [u8]) -> bool {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        n = if is_letter(d, i) { n + 1 } else { 0 }
+        if n == 3 { return true }
+        i += glyph(d, i).bytes
+    }
+    false
+}
+
+priv fn lists_prices(page: [u8]) -> bool {
+    let lines: u64 = 0
+    let offers: u64 = 0
+    let from: u64 = 0
+    while from < page.len() {
+        let end = std.bytes.find_byte(page, from, page.len(), '\n')
+        let line = page[from..end]
+        if says(line) {
+            lines += 1
+            if is_offer(line) { offers += 1 }
+        }
+        from = end + 1
+    }
+    offers >= 4 && offers.to_f64() >= lines.to_f64() * 0.15
+}
+
+// --- words in pieces ---
+
+/// The words between the blanks of a page, in their order, and how often each of them stands there.
+priv struct Words { all: Vec<str>, many: Map<str, u32> }
+
+/// A mark of Markdown that may stand inside of a word: italics may end in the middle of one, "*nif*-like".
+@inline
+priv fn is_mark(c: u8) -> bool { c == '*' || c == '_' || c == '`' || c == '~' }
+
+priv fn words_in(page: [u8]) -> Words {
+    let text = std.bytes.Bytes.with_capacity(page.len())
+    let i: u64 = 0
+    while i < page.len() {
+        let end = i
+        while end < page.len() && is_mark(page[end]) { end += 1 }
+        if end == i { text.push_byte(page[i]); i += 1; continue }
+        let inside = i > 0 && page[i - 1] != '|' && blank(page, before(page, i)) == 0 && end < page.len() && page[end] != '|' && blank(page, end) == 0
+        if !inside { text.push_bytes(page[i..end]) }
+        i = end
+    }
+    let d: [u8] = text.view_range(0, text.len())
+    let out = Words { all: [], many: Map.new() }
+    let word = std.bytes.Bytes.new()
+    i = 0
+    while i < d.len() {
+        let past: u64 = 0
+        if d[i] == '<' { past = behind_tag(d, i) }
+        if past == 0 { past = i; while past < d.len() && (is_mark(d[past]) || d[past] == '#' || d[past] == '\\' || d[past] == '|') { past += 1 } }
+        if past == i { past = i + blank(d, i) }
+        if past > i {
+            add_word(mut out, mut word)
+            i = past
+            continue
+        }
+        if d[i] == 0xE2 && i + 2 < d.len() && d[i + 1] == 0x80 && (d[i + 2] == 0x93 || d[i + 2] == 0x94) { word.push_byte('-'); i += 3; continue }
+        word.push_byte(d[i])
+        i += 1
+    }
+    add_word(mut out, mut word)
+    out
+}
+
+/// Without the dots, brackets and quotes around it; one of more than sixty letters is none.
+priv fn add_word(mut out: Words, mut word: std.bytes.Bytes) {
+    let d: [u8] = word.view_range(0, word.len())
+    let a: u64 = 0
+    let b = d.len()
+    while a < b && is_around(d[a]) { a += 1 }
+    while b > a && is_around(d[b - 1]) { b -= 1 }
+    if a < b && units_in(d) <= 60 {
+        let s = base_text(d[a..b])
+        let n = out.many.get(s) ?? 0
+        if n == 0 { out.all.push(s.clone()) }
+        out.many.insert(s, n + 1)
+    }
+    word.clear()
+}
+
+@inline
+priv fn is_around(c: u8) -> bool { c == '.' || c == ',' || c == ':' || c == ';' || c == '(' || c == ')' || c == '[' || c == ']' || c == '"' || c == '\'' }
+
+/// Whether a word of the other's page stands here in two pieces, "W" and "-9": its large letters and its small ones were taken for two lines.
+priv fn tears(page: [u8], other: [u8]) -> bool {
+    let mine = words_in(page)
+    let pieces: Vec<str> = []
+    for w in mine.all {
+        let d: [u8] = w
+        if pieces.len() < 50 && d.len() > 1 && d[0] == '-' && (is_letter(d, 1) || is_number(d, 1)) { pieces.push(w.clone()) }
+    }
+    if pieces.is_empty() { return false }
+    let theirs = words_in(other)
+    for piece in pieces {
+        if (mine.many.get(piece) ?? 0) <= (theirs.many.get(piece) ?? 0) { continue }
+        for w in theirs.all {
+            if w.len() <= piece.len() || !w.ends_with(piece) { continue }
+            let d: [u8] = w
+            let k = before(d, w.len() - piece.len())
+            if (is_letter(d, k) || is_number(d, k)) && (theirs.many.get(w) ?? 0) > (mine.many.get(w) ?? 0) { return true }
+        }
+    }
+    false
+}
+
+priv fn told_by(a: str, b: str) -> str { let all = chosen("$a\u{0}", "$b\u{0}"); all.to_str() ?? "" }
+
+test "a page that lost most of its letters, or whose prices stand in a row, is told by the other" {
+    let words = std.text.repeat("All the words of an ordinary page about the ice. ", 6)
+    let long = "${words}And no more."
+    assert told_by("short", long) == "$long\u{0}" && told_by(long, "short") == "$long\u{0}"
+    assert told_by("Ice core\nSea map\n6.50 14.00 7.00", "Ice core 6.50\nSea map 14.00") == "Ice core 6.50\nSea map 14.00\u{0}"
+    assert told_by("| 6.50 | 14.00 | 7.00 |", "6.50 | 14.00") == "| 6.50 | 14.00 | 7.00 |\u{0}"
+}
+
+test "a price list is told by the other, and so is a word in two pieces" {
+    assert told_by("one line", "Ice core 6.50\nSea map € 14\nChart of the sound 7,-\nA globe 12 CHF") == "Ice core 6.50\nSea map € 14\nChart of the sound 7,-\nA globe 12 CHF\u{0}"
+    assert told_by("Form W\n\n-9 of the year", "Form W-9 of the year") == "Form W-9 of the year\u{0}"
+    assert told_by("Form *W*-9 of the year", "Form W-9 of the year!") == "Form *W*-9 of the year\u{0}"
+}
+
+test "what nobody read, what holds no letter, and signs that no reader sees" {
+    let all = chosen("\u{1}\u{0}\u{1}\u{0}\n one\u{7}\u{9b}\u{0}", "\u{1}\u{0}two \n\u{0}one\u{0}---\u{0}")
+    assert (all.to_str() ?? "") == "\u{1}\u{0}two\u{0}one\u{0}\u{2}---\u{0}"
+    let long = std.text.repeat("letters ", 40)
+    let some = chosen("Page 3 of 12\u{0}$long\u{0}\u{0}", "\u{3}Page 3\u{0}\u{3}$long\u{0}\u{3}\u{0}")
+    assert some.to_str()?.starts_with("\u{3}Page 3 of 12\u{0}letters ") && some.to_str()?.ends_with("letters\u{0}\u{2}\u{0}")
+}
+
+test "prices in a row: each way to write one, and what is none" {
+    for (s, n) in [("6.50 14.00 7.00", 15u64), ("€6 €7.5 €8", 10), ("$1 $2", 0), ("12.50 $ 14 $ 16 $ 18", 20), ("12 € 13 € 14 EUR x", 17), ("12 13 14", 0), ("a6.50 7.50 8.50", 0), ("6.50 7.50 8.500", 0), ("6.50\n**7.50**\n8.50", 18), ("12345.00 1.00 2.00 3.00", 14)] { assert torn(s) == n }
+}

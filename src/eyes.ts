@@ -4,7 +4,7 @@ import { compiled, start, type Common } from "./engine.ts";
 
 type EyesEngine = Common & {
   eyes_open(nets: number, netsBytes: number, file: number, fileBytes: number): bigint;
-  eyes_page(reader: bigint, page: number): number;
+  eyes_page(reader: bigint, page: number, stamped: number): number;
   eyes_picture(reader: bigint, file: number, fileBytes: number): number;
   eyes_read(reader: bigint, from: number, step: number, out: number, outBytes: number): number;
   eyes_tell(reader: bigint, read: number, readBytes: number, out: number, outBytes: number): number;
@@ -38,10 +38,12 @@ const no = (why: string): never => {
   throw new Error(why);
 };
 
+/** A page of a PDF that is to be looked at, the first one is 0. It holds no letters; or it is `stamped`: a line of them stands on it, and a picture large enough to be a sheet that somebody scanned. */
+export type Bare = { page: number; stamped?: boolean };
 /** A reader of pictures with one document in it. A page is read in three steps: its lines are found, they are read, each for itself, and what they say becomes Markdown. */
 export type Eyes = {
-  /** Finds the lines of a page of the document, the first one is 0, or of a picture; tells how many. */
-  find(what: number | Uint8Array): number;
+  /** Finds the lines of a page of the document, or of a picture; tells how many. */
+  find(what: Bare | Uint8Array): number;
   /** Reads every `step`th of them, from the one with the number `from` on. */
   read(from: number, step: number): Uint8Array;
   /** The page as Markdown, out of all that was read of it. */
@@ -72,7 +74,9 @@ function open(file: Uint8Array): Eyes {
     find(what) {
       const n =
         work(() =>
-          typeof what === "number" ? e.eyes_page(reader, what) : given(what, (at) => e.eyes_picture(reader, at, what.length)),
+          "page" in what
+            ? e.eyes_page(reader, what.page, Number(what.stamped ?? false))
+            : given(what, (at) => e.eyes_picture(reader, at, what.length)),
         ) >>> 0;
       return n === UNREADABLE ? no("it is damaged, too large, or of a kind that is not known here") : n;
     },
@@ -115,8 +119,8 @@ export function eyesOn(file: Uint8Array = new Uint8Array()): <A>(ask: (at: Eyes)
   };
 }
 
-/** A PDF whose pages can be asked for, the first one is 0: each comes as Markdown, and empty when there is nothing on it, when it cannot be read, or when it was made to take for ever. */
-export function pictured(file: Uint8Array): (page: number) => string {
+/** A PDF whose pages can be asked for: each comes as Markdown, and empty when there is nothing on it, when it cannot be read, or when it was made to take for ever. */
+export function pictured(file: Uint8Array): (page: Bare) => string {
   const eyes = eyesOn(file);
   return (page) => {
     try {

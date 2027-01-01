@@ -1,0 +1,139 @@
+/// What the page cut in two and belongs together: a word at the end of a line, and a sentence at the end of a column. Ours, like coldblood.blood.
+namespace bloodparse;
+
+/// Words that stand between the hyphens of a longer one: "state-of-the-" and "art".
+priv const LINKS: [str; 14] = ["of", "the", "to", "and", "on", "by", "up", "out", "off", "at", "or", "a", "for", "as"]
+/// What is joined to the word before it by a hyphen and not by a cut: "water-" and "based".
+priv const SECONDS: [str; 27] = [
+    "based", "related", "induced", "dependent", "independent", "specific", "driven", "oriented", "derived", "mediated", "associated", "aware", "enhanced", "year", "term", "resolution", "quality", "speed", "known", "sized", "shaped",
+    "même", "mêmes", "ci", "là", "dessus", "dessous",
+]
+/// But not to these: "un-" and "related" is "unrelated".
+priv const FIRSTS: [str; 24] = ["un", "in", "en", "re", "de", "dis", "non", "sub", "pre", "mis", "pro", "co", "inter", "intra", "over", "under", "counter", "anti", "semi", "multi", "bio", "geo", "mid", "out"]
+
+/// Whether a hyphen at the end of a line only marks the cut of a word, and goes: "archi-" and "tecture". It belongs to the word, and stays, behind a single letter or a name of capitals ("N-" and
+/// "fertilization", "DNA-" and "binding"), behind "self" and "well", and where a word is made of several. It stands in for bloodparse's own, which keep.txt leaves out.
+pub fn is_soft_hyphen_break(prev: str, next: str) -> bool {
+    let rest = trim_front(next).to_owned()
+    if !ends_hyphenated(prev) || !starts_lowercase(rest) { return false }
+    let t = trim_back(prev).to_owned()
+    let end = t.len() - 1
+    let from = end
+    let letters: u64 = 0
+    let small = false
+    while from > 0 {
+        let at = std.text.char_start_before(t, from)
+        let c = std.text.decode_char(t, at).c
+        if !is_alphabetic(c) { break }
+        if is_lowercase(c) { small = true }
+        letters += 1
+        from = at
+    }
+    if letters < 2 || !small { return false }
+    let first = lower_text(t[from..end].clone())
+    let words = words_of(rest)
+    let second = lower_text(bare(words[0]).to_owned())
+    if first == "self" { return second.starts_with("ish") || second.starts_with("less") }
+    if first == "well" { return second.starts_with("ness") || second.starts_with("ing") }
+    if first == "peut" && second.starts_with("être") { return false }
+    if (SECONDS.any { w => w == second }) && !(FIRSTS.any { w => w == first }) { return false }
+    !(from > 0 && t.byte(from - 1) == '-' && (LINKS.any { w => w == first }))
+}
+
+/// Fewer letters than this, or fewer words, are a label and no line of a text.
+const LINE_LETTERS: u64 = 60
+const LINE_WORDS: u64 = 8
+
+/// A sentence that goes on in the next column, or behind a line that is drawn there, is one paragraph again. It has to break off in the middle, and the next one has to begin with a small letter.
+pub fn whole_sentences(md: str) -> str {
+    if !md.contains("\n\n") { return md.clone() }
+    let kept: Vec<str> = []
+    // the last paragraph, and how many lines stood when it was written
+    let last: Option<u64> = .None
+    let fenced = false
+    for line in md.split("\n") {
+        if line.starts_with("```") || line == "$$" { fenced = !fenced }
+        if fenced || is_blank(line) || line == "---" { kept.push(line.clone()); continue }
+        if last is .Some(k) && stands_alone_behind(kept, k) && breaks_off_before(kept[k], line) {
+            let whole = joined_to(kept[k], line)
+            while kept.len() > k { let _ = kept.try_pop() }
+            kept.push(whole)
+            continue
+        }
+        last = .Some(kept.len())
+        kept.push(line.clone())
+    }
+    std.text.join(kept, "\n")
+}
+
+/// Whether nothing but blank lines stands behind line `k`, one of them at the least, and one drawn line at the most.
+priv fn stands_alone_behind(kept: Vec<str>, k: u64) -> bool {
+    let drawn: u64 = 0
+    for i in k + 1..kept.len() { if kept[i] == "---" { drawn += 1 } else if !is_blank(kept[i]) { return false } }
+    kept.len() > k + 1 && drawn < 2
+}
+
+/// `line` without the marks of italics and bold type at its end, or at its beginning.
+priv fn unmarked(line: str) -> view str {
+    let from: u64 = 0
+    let to = line.len()
+    while from < to && (line.byte(from) == '*' || line.byte(from) == '_') { from += 1 }
+    while to > from && (line.byte(to - 1) == '*' || line.byte(to - 1) == '_' || line.byte(to - 1) == ' ') { to -= 1 }
+    line[from..to]
+}
+
+/// Whether the text `a` breaks off in the middle of a sentence, and `b` begins like the rest of one.
+priv fn breaks_off_before(a: str, b: str) -> bool {
+    let one = unmarked(a)
+    let two = unmarked(b)
+    if one.len() < LINE_LETTERS || two.len() < 12 || a.starts_with("#") || a.starts_with(">") || !is_of_words(a) || !is_of_words(b) { return false }
+    let end = last_char(one)
+    if !is_lowercase(end) && end != ',' && !(end == '-' && ends_hyphenated(one)) { return false }
+    if !is_lowercase(first_char(two)) { return false }
+    // "a) the first", "ii. the second"
+    // a title in bold type is no rest of a plain sentence, nor the other way round
+    if a.ends_with("**") != b.starts_with("**") { return false }
+    let words = words_of(two)
+    if words[0].len() < 5 && (words[0].ends_with(")") || words[0].ends_with(".") || words[0].ends_with(":")) { return false }
+    if words[0].starts_with("www.") || words[0].starts_with("http") || words[0].contains("@") { return false }
+    // most words of a text begin with a small letter, and those of a title do not
+    let all = words_of(one)
+    let small: u64 = 0
+    for w in all { if is_lowercase(first_char(w)) { small += 1 } }
+    all.len() >= LINE_WORDS && small * 2 >= all.len() && !all[all.len() - 1].contains("@")
+}
+
+/// The two halves as one. Where both are in italics or bold the type goes on as well.
+priv fn joined_to(a: str, b: str) -> str {
+    let t = trim_back(a).to_owned()
+    let rest = b.clone()
+    for mark in ["**", "*"] {
+        if t.ends_with(mark) && rest.starts_with(mark) {
+            drop_end(mut t, mark.len())
+            rest = rest[mark.len()..].clone()
+            break
+        }
+    }
+    if !ends_hyphenated(t) { return "$t $rest" }
+    if is_soft_hyphen_break(t, rest) { drop_end(mut t, 1) }
+    "$t$rest"
+}
+
+test "a hyphen that marks a cut goes, and one that belongs to the word stays" {
+    for (a, b, soft) in [
+        ("the archi-", "tecture of it", true), ("N-", "fertilization", false), ("the DNA-", "binding site", false), ("a well-", "known one", false), ("its well-", "ness", true), ("self-", "contained", false), ("state-of-the-", "art", false),
+        ("a water-", "based one", false), ("un-", "related", true), ("multi-dimen-", "sional", true), ("celle-", "ci", false), ("Anglo-", "Saxon", false), ("the guide-", "lines", true), ("pages 5-", "and more", false),
+    ] { assert is_soft_hyphen_break(a, b) == soft }
+}
+
+test "a sentence that the column cut is one again, and what only stands beside it stays apart" {
+    let half = "It has been shown before that extremely small and very cold"
+    assert whole_sentences("$half grains of it\n\n---\n\nquantities can be found.\n\nNext.") == "$half grains of it quantities can be found.\n\nNext."
+    assert whole_sentences("$half grains of it,\n\nand more of them.") == "$half grains of it, and more of them."
+    assert whole_sentences("$half grains of mate-\n\nrials that we know.") == "$half grains of materials that we know."
+    assert whole_sentences("**$half grains**\n\n**of the winter.** And so on.") == "**$half grains of the winter.** And so on."
+    for md in [
+        "$half grains.\n\n---\n\nand so on, as they say", "$half grains of it\n\n---\n\nNext to it is another", "Viability and Cytotoxicity Assay Reagents of the Northern House of Ice\n\n---\n\na list of several of them", "$half grains of it\n\na) the first one of them",
+        "$half grains of its\n\n**own northern winter** and no other", "# $half grains of it\n\nquantities can be found", "$half grains of it\n\n| a | b |\n|---|---|\n\nquantities can be found", "a short one\n\nthat goes on here",
+    ] { assert whole_sentences(md) == md }
+}

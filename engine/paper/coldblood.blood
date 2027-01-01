@@ -53,7 +53,7 @@ priv fn read_paper(data: [u8], first: u32, most: u32, mut all: std.bytes.Bytes) 
     for number in first + 1..std.num.min(first + most, total) + 1 {
         all.push_byte(0)
         if k < parsed.len() && parsed[k].page_number == number.to_u64() {
-            all.push_str(without_table_rules(parsed[k].markdown.replace("\u{0}", "").replace("<u>", "").replace("</u>", "")))
+            all.push_str(whole_sentences(without_table_rules(parsed[k].markdown.replace("\u{0}", "").replace("<u>", "").replace("</u>", ""))))
             k += 1
         } else { all.push_byte(1) }
     }

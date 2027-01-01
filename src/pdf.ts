@@ -1,8 +1,9 @@
 // A PDF as Markdown, page by page. Two engines read it: `paper` (engine/paper) knows tables, columns, heads and feet best, but takes no page that it does not understand in full, and
 // `pdf` (engine/pdf) reads nearly everything. So every page has a second reader, and its page is told where the first one left it, lost its letters, or tore its words or prices apart, and
-// where it is a price list. A page on which both find no letter is a picture, or empty: that one is looked at (eyes.ts).
+// where it is a price list: that is decided inside of the engine as well (engine/pdf/paper/choose.blood). A page on which both find no letter is a picture, or empty: that one is looked at (eyes.ts),
+// and so is a scanned sheet on which a court or a library has stamped a line of letters.
 import { start, type Common, type PdfEngine } from "./engine.ts";
-import { hasEyes, pictured } from "./eyes.ts";
+import { hasEyes, pictured, type Bare } from "./eyes.ts";
 
 type PaperEngine = Common & {
   paper_read(file: number, fileBytes: number, out: number, outBytes: number, first: number, most: number): number;
@@ -19,138 +20,101 @@ export type Pdf = {
   text: string;
   pages: number;
   read: number;
-  /** So many pages hold no letters and were read off their pictures. */
+  /** So many pages are pictures and were read off them. */
   seen?: number;
-  /** So many more hold none, and there was no time to look at them. */
+  /** So many more may be, and there was no time to look at them. */
   unseen?: number;
 };
 /** A word: its box in points from the page's lower left corner, the line it is in, and the direction it runs. */
 export type PdfWord = { text: string; x0: number; y0: number; x1: number; y1: number; size: number; line: number; ux: number };
 export const isPdf = (file: Uint8Array): boolean => new TextDecoder("latin1").decode(file.subarray(0, 1024)).includes("%PDF-");
 
+const dec = new TextDecoder(),
+  tooLarge = (): never => {
+    throw new Error("this PDF needs too much memory");
+  },
+  room = (e: Common, bytes: number): number => e.blood_alloc(bytes || 1, 16) >>> 0 || tooLarge();
+/** Puts bytes into the memory of an engine. */
+function put(e: Common, bytes: Uint8Array): number {
+  const at = room(e, bytes.length);
+  new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+  return at;
+}
+
 /** An engine with one file in it. Throws with the reason when the file cannot be read: no PDF, damaged, or locked with a password. */
 function open(file: Uint8Array) {
   const e = start<PdfEngine>("pdf", MEMORY, WORK); // one instance a file: nothing stays behind
-  const answer = (): string => {
-    const size = Number(e.bpdf_waiting(doc));
-    if (size <= 0) return "";
-    const at = e.blood_alloc(size, 16) >>> 0;
-    if (!at) throw new Error("this PDF needs too much memory");
-    const n = Number(e.bpdf_read(doc, 0n, at, size)),
-      text = new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, n));
-    e.blood_free(at, size);
+  const answer = (): Uint8Array => {
+    const size = Math.max(0, Number(e.bpdf_waiting(doc))),
+      at = room(e, size),
+      said = new Uint8Array(e.memory.buffer, at, Number(e.bpdf_read(doc, 0n, at, size))).slice();
+    e.blood_free(at, size || 1);
     e.bpdf_forget(doc);
-    return text;
+    return said;
   };
   const check = (code: bigint) => {
-    if (code <= 0n) throw new Error(answer() || "this PDF cannot be read");
+    if (code <= 0n) throw new Error(dec.decode(answer()) || "this PDF cannot be read");
   };
-  const doc = e.bpdf_begin(BigInt(file.length)),
-    at = doc && e.blood_alloc(file.length || 1, 16) >>> 0;
-  if (!at) throw new Error("this PDF needs too much memory");
-  new Uint8Array(e.memory.buffer, at, file.length).set(file);
+  const doc = e.bpdf_begin(BigInt(file.length)) || tooLarge(),
+    at = put(e, file);
   check(e.bpdf_feed(doc, at, file.length));
   e.blood_free(at, file.length || 1);
   check(e.bpdf_open(doc, 0, 0, 1n, BigInt(64 * MB), 500_000n));
   check(e.bpdf_pages(doc));
-  const pages = JSON.parse(answer()) as number[];
+  const pages = JSON.parse(dec.decode(answer())) as number[];
   e.work_left.value = WORK;
   return { e, doc, pages, answer, check };
 }
 
+/** What a reader says of a file: its pages, a zero byte behind each, a single byte 1 in the place of one that it leaves; whether there is such a one; and how many pages the file has. */
+type Said = { text: Uint8Array; left: boolean; pages: number };
+const NOTHING: Said = { text: new Uint8Array(), left: false, pages: 0 };
+const joined = (a: Uint8Array, b: Uint8Array): Uint8Array => {
+  const all = new Uint8Array(a.length + b.length + 1); // (and a zero byte)
+  all.set(a);
+  all.set(b, a.length);
+  return all;
+};
+
 /** Pages in one go: enough to see what the headings of a document look like and what stands at the head of every page, and few enough for the work of one go. */
 const AT_ONCE = 250;
-/** The pages by `paper`, undefined in the place of one that it leaves. `done`: nobody has to look for further ones. It ends early when it leaves the file, or when a page takes it too much work. */
-function byPaper(file: Uint8Array, until: number): { out: (string | undefined)[]; pages: number; done: boolean } {
-  const out: (string | undefined)[] = [];
-  let pages = 0,
-    size = 0,
+/** The pages by `paper`. `done`: nobody has to look for further ones. It ends early when it leaves the file, or when a page takes it too much work. */
+function byPaper(file: Uint8Array, until: number): Said & { done: boolean } {
+  let { text, left, pages } = NOTHING,
+    read = 0,
     work = 3n * WORK;
+  const full = () => text.length >= 1.1 * MAX_TEXT; // (its Markdown is a little longer than that of `pdf`, and `read` is not to be smaller for it)
   do {
-    let e: PaperEngine,
-      said = "-";
+    let e: PaperEngine;
     try {
       e = start<PaperEngine>("paper", MEMORY, work < WORK ? work : WORK);
     } catch {
-      return { out, pages, done: false }; // (a browser or an edge worker that was not given this one)
+      break; // (a browser or an edge worker that was not given this one)
     }
     const given = e.work_left.value;
+    let said = NOTHING.text;
     try {
-      const at = e.blood_alloc(file.length || 1, 16) >>> 0,
-        answer = at && e.blood_alloc(2 * MAX_TEXT, 16) >>> 0;
-      if (answer) {
-        new Uint8Array(e.memory.buffer, at, file.length).set(file);
-        const n = e.paper_read(at, file.length, answer, 2 * MAX_TEXT, out.length, AT_ONCE) >>> 0;
-        if (n <= 2 * MAX_TEXT) said = new TextDecoder().decode(new Uint8Array(e.memory.buffer, answer, n));
-      }
+      const at = put(e, file),
+        answer = room(e, 2 * MAX_TEXT),
+        n = e.paper_read(at, file.length, answer, 2 * MAX_TEXT, read, AT_ONCE) >>> 0;
+      if (n <= 2 * MAX_TEXT) said = new Uint8Array(e.memory.buffer, answer, n);
     } catch (reason) {
-      if (!(reason instanceof WebAssembly.RuntimeError)) throw reason;
+      if (reason instanceof WebAssembly.CompileError) throw reason;
     }
-    const [head, ...part] = said.split("\0");
-    if (head === "-") return { out, pages, done: false };
-    pages = Number(head);
-    for (const page of part) out.push(page === "\x01" ? undefined : page.trim());
-    size += said.length;
+    const head = said.indexOf(0); // "+12" and the pages, a zero byte before each; or a lone "-"
+    if (head < 0) break;
+    pages = Number(dec.decode(said.subarray(0, head)));
+    for (let i = head; i < said.length; i++)
+      if (said[i] === 0) {
+        read++;
+        left ||= said[i + 1] === 1 && !said[i + 2];
+      }
+    text = joined(text, said.subarray(head + 1));
     work -= given - e.work_left.value;
-  } while (out.length < pages && size < 1.1 * MAX_TEXT && work > 0n && performance.now() < until); // (its Markdown is a little longer than that of `pdf`, and `read` is not to be smaller for it)
-  return { out, pages, done: out.length === pages || size >= 1.1 * MAX_TEXT };
+  } while (read < pages && !full() && work > 0n && performance.now() < until);
+  return { text, left, pages, done: pages > 0 && (read === pages || full()) };
 }
 
-/** The letters and numbers a reader sees. */
-const letters = (page: string): number => (page.replace(/<\/?[a-z]+(?: [^<>]*)?>/g, "").match(/[\p{L}\p{N}]/gu) ?? []).length;
-/** How much of a page is prices in a row, three or more outside of a table: they were torn from what they are the price of. */
-const PRICES =
-  /(?<![\w.,])(?:(?:[€$£]\s?\d{1,4}(?:[.,]\d\d?)?|\d{1,4}[.,]\d\d(?:\s?(?:€|EUR|CHF|\$|£))?|\d{1,4}(?:[.,]\d\d?)?\s?(?:€|EUR|CHF|£))(?:[\s*]+|$)){3,}/g;
-const torn = (page: string): number => (page.replace(/^\|.*$/gm, "|").match(PRICES) ?? []).join("").length;
-/** A line of a price list: words, one to three prices, and hardly another number. */
-const PRICE =
-  /(?<![\w.,/])(?:[€$£]\s?\d{1,4}(?:[.,]\d\d?)?|\d{1,3}[.,]\d\d(?:\s?(?:€|EUR|CHF|\$|£))?|\d{1,4}(?:[.,]\d\d?)?\s?(?:€|EUR|CHF|£)|\d{1,4},-)(?![\w%]|[.,]\d)/g;
-const isPriced = (line: string): boolean => {
-  const n = line.match(PRICE)?.length ?? 0;
-  return n > 0 && n <= 3 && /\p{L}{3}/u.test(line) && (line.replace(PRICE, " ").match(/\d+/g) ?? []).length <= 2;
-};
-/** Such lines make a price list. There `paper` takes headings that come back on every page for heads of the sheet, and puts two offers into one line. */
-const isPriceList = (page: string): boolean => {
-  const lines = page.split("\n").filter((l) => /[\p{L}\p{N}]/u.test(l)),
-    priced = lines.filter(isPriced).length;
-  return priced >= 4 && priced >= lines.length * 0.15;
-};
-/** The words between the blanks of a page, and how often each of them stands there. (Italics may end in the middle of one: "*nif*-like".) */
-const wordsOf = (page: string): Map<string, number> => {
-  const all = new Map<string, number>();
-  for (const w of page
-    .replace(/(?<=[^\s|])[*_`~]+(?=[^\s|])/g, "")
-    .replace(/<\/?[a-z]+(?: [^<>]*)?>|[*_`#~\\|]+/g, " ")
-    .replace(/[–—]/g, "-")
-    .split(/\s+/)) {
-    const bare = w.length > 60 ? "" : w.replace(/^[.,:;()[\]"']+|[.,:;()[\]"']+$/g, "");
-    if (bare) all.set(bare, (all.get(bare) ?? 0) + 1);
-  }
-  return all;
-};
-/** Whether a word of the other's page stands here in two pieces, "W" and "-9": its large letters and its small ones were taken for two lines. */
-const tears = (page: string, other: string): boolean => {
-  const mine = wordsOf(page),
-    pieces = [...mine].filter(([w]) => /^-[\p{L}\p{N}]/u.test(w)).slice(0, 50),
-    theirs = pieces.length ? wordsOf(other) : mine;
-  return pieces.some(
-    ([piece, n]) =>
-      n > (theirs.get(piece) ?? 0) &&
-      [...theirs].some(
-        ([w, k]) =>
-          w.length > piece.length && w.endsWith(piece) && /[\p{L}\p{N}]/u.test(w.at(-piece.length - 1)!) && k > (mine.get(w) ?? 0),
-      ),
-  );
-};
-/** `paper` left the page, or lost most of its letters (a font that it takes for another one), or tore its prices off or its words apart; or the page is a price list. */
-const worse = (page: string | undefined, other: string): boolean => {
-  if (page === undefined) return true;
-  const n = letters(other);
-  return (n >= 200 && letters(page) < n / 2) || torn(page) > torn(other) || isPriceList(other) || tears(page, other);
-};
-
-/** What a font without a map of its letters leaves behind: signs that no reader sees. */
-const UNSEEN = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
 /** How long the pages of a scan are looked at when nobody says for how long. */
 const PATIENCE = 20_000;
 /** Throws with the reason when the file cannot be read. `ms`: about how long it may take. A page with letters takes a few thousandths of a second; one that is a picture a second or two, and of those as many are read as the time allows, 20 seconds when none is given. */
@@ -164,17 +128,15 @@ export function readPdf(file: Uint8Array, ms?: number): Pdf {
   return together(letters, bare, seen);
 }
 
-/** The pages by their letters, undefined in the place of one that nobody came to. */
-export type Pages = { out: (string | undefined)[]; pages: number };
-/** Which pages hold no letter, when there is somebody to look at them. */
-export function bareOf({ out }: Pages): number[] {
-  const bare = out.flatMap((page, i) => (page === undefined || /[\p{L}\p{N}]/u.test(page) ? [] : [i]));
-  return bare.length && hasEyes() ? bare : [];
-}
+/** The pages by their letters, undefined in the place of one that nobody came to; and those that are to be looked at. */
+export type Pages = { out: (string | undefined)[]; bare: Bare[]; pages: number };
+/** Which pages are to be looked at, when there is somebody to do it. */
+export const bareOf = ({ bare }: Pages): Bare[] => (bare.length && hasEyes() ? bare : []);
 /** The whole of it. `seen`: what stands on the pages `bare`, one after the other, undefined where nobody looked. */
-export function together({ out, pages }: Pages, bare: number[], seen: (string | undefined)[]): Pdf {
+export function together({ out, pages }: Pages, bare: Bare[], seen: (string | undefined)[]): Pdf {
   const all = [...out];
-  for (const [k, i] of bare.entries()) all[i] = seen[k] || all[i];
+  for (const [k, { page, stamped }] of bare.entries())
+    if (seen[k]) all[page] = stamped && !isIn(all[page]!, seen[k]) ? `${all[page]}\n\n${seen[k]}` : seen[k];
   const read = all.filter((page) => page !== undefined),
     found = seen.filter(Boolean).length,
     left = bare.length - seen.filter((page) => page !== undefined).length;
@@ -187,56 +149,75 @@ export function together({ out, pages }: Pages, bare: number[], seen: (string | 
   };
 }
 
+/** Whether most words of a stamp were read off the sheet as well: some programs write over a scan what they have read in it. */
+function isIn(stamp: string, seen: string): boolean {
+  const words = stamp.match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return words.filter((word) => seen.includes(word)).length > words.length * 0.6;
+}
+
 /** Throws with the reason when the file cannot be read. The slower of the two readers leaves off after half of the time. */
 export function readLetters(file: Uint8Array, ms = Infinity): Pages {
-  let { out, pages, done } = byPaper(file, performance.now() + ms / 2);
+  const theirs = byPaper(file, performance.now() + ms / 2);
+  let mine = NOTHING;
   try {
-    const other = byPdf(file);
-    if (other.pages === pages) {
-      for (const [i, page] of other.out.entries()) if (worse(out[i], page)) out[i] = page;
-    } else if (!done || out.includes(undefined)) ({ out, pages } = other); // (nothing by `paper`, or the two count the pages of a damaged file in two ways)
+    mine = byPdf(file);
   } catch (reason) {
-    if (!out.some(Boolean)) throw reason;
+    if (!theirs.text.some((byte) => byte > 1)) throw reason;
   }
-  return { out: out.map((page) => page?.replace(UNSEEN, "")), pages };
+  // (nothing by one of them, or the two count the pages of a damaged file in two ways)
+  const one = mine.pages && (!theirs.done || theirs.left) ? mine : theirs,
+    alike = theirs.pages === mine.pages,
+    out = alike ? chosen(theirs.text, mine.text) : chosen(NOTHING.text, one.text),
+    bare = out.flatMap((page, i) => (/^[\x02\x03]/.test(page) ? [{ page: i, stamped: page[0] === "\x03" }] : []));
+  return { out: out.map((page) => (page === "\x01" ? undefined : page.replace(/^[\x02\x03]/, ""))), bare, pages: one.pages };
+}
+
+/** Of each page what the better of the two says, in the form in which the engine tells it: "\x01" for one that nobody read, "\x02" before one that holds no letter, "\x03" before one that holds few and a large picture. */
+function chosen(theirs: Uint8Array, mine: Uint8Array): string[] {
+  const e = start<PdfEngine>("pdf", MEMORY, WORK),
+    size = theirs.length + mine.length + 65_536,
+    [a, b, out] = [put(e, theirs), put(e, mine), room(e, size)],
+    n = e.bpdf_choose(a, theirs.length, b, mine.length, out, size) >>> 0;
+  return dec
+    .decode(new Uint8Array(e.memory.buffer, out, n))
+    .split("\0")
+    .slice(0, -1);
 }
 
 /** The pages by `pdf`, as many as its work and the limit for the text allow. */
-function byPdf(file: Uint8Array): { out: string[]; pages: number } {
+function byPdf(file: Uint8Array): Said {
   const { e, doc, pages, answer, check } = open(file);
-  let out: string[];
+  let text: Uint8Array;
   try {
     e.work_left.value = 2n * WORK;
     check(e.bpdf_markdown(doc, BigInt(MAX_TEXT)));
-    out = answer().split("\0").slice(0, -1);
+    text = answer();
   } catch (reason) {
     if (!(reason instanceof WebAssembly.RuntimeError)) throw reason;
-    out = plainly(file); // too much work: so without a look at where its words stand
+    text = plainly(file); // too much work: so without a look at where its words stand
   }
-  return { out, pages: pages.length };
+  return { text, left: false, pages: pages.length };
 }
 
 /** Page by page as the engine reads them, as many as its work allows. */
-function plainly(file: Uint8Array): string[] {
-  const { e, doc, pages, answer, check } = open(file),
-    out: string[] = [];
-  let size = 0;
+function plainly(file: Uint8Array): Uint8Array {
+  const { e, doc, pages, answer, check } = open(file);
+  let text = NOTHING.text;
   try {
     for (const page of pages) {
       check(e.bpdf_text(doc, page, 0));
-      const text = answer().trim();
-      out.push(text);
-      if ((size += text.length) > MAX_TEXT) break;
+      text = joined(text, answer());
+      if (text.length > MAX_TEXT) break;
     }
   } catch (reason) {
-    if (!out.some(Boolean)) throw reason instanceof WebAssembly.RuntimeError ? new Error("this PDF takes too much work") : reason;
+    if (!text.length) throw reason instanceof WebAssembly.RuntimeError ? new Error("this PDF takes too much work") : reason;
   }
-  return out;
+  return text;
 }
 
 /** The words of one page (the first is 1) and where they stand, in points from the lower left corner. */
 export function pdfWords(file: Uint8Array, page = 1): PdfWord[] {
   const { e, doc, pages, answer, check } = open(file);
   check(e.bpdf_words(doc, pages[page - 1] ?? pages[0]));
-  return (JSON.parse(answer()) as { words: PdfWord[] }).words;
+  return (JSON.parse(dec.decode(answer())) as { words: PdfWord[] }).words;
 }

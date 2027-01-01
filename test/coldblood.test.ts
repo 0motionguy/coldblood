@@ -207,6 +207,26 @@ test("a frame that nobody closed in a <noscript> does not take the rest of the p
       assert.ok(readPage(page, "https://a.example/").markdown.includes(text), page);
 });
 
+test("an index of thousands of entries leads to every page it names, not only to those of its first thousand links", () => {
+  const entries = Array.from({ length: 5_000 }, (_, i) => `<a href="/p${Math.floor(i / 50)}.html#e${i}">Entry ${i}</a>`).join(" ");
+  for (const [first, more] of [
+    ["", 0],
+    [`<a href="https://m\u00fcnchen.example/">An address that is worked out here</a>`, 1],
+  ] as const) {
+    const { links, markdown } = readPage(
+      `<!doctype html><title>Index</title>${first}${entries}<a href="/last.html#x">The last</a>`,
+      "https://docs.example/index",
+    );
+    const pages = new Set(links.map((l) => l.url.split("#")[0]));
+    assert.equal(pages.size, 101 + more);
+    assert.equal(links.length, 1_081); // a thousand, which lead to the first twenty pages; then one for each page that is new
+    assert.ok(pages.has("https://docs.example/last.html"));
+    const told = [...markdown.matchAll(/\[Entry (\d+)\]\(([^)]*)\)/g)]; // and in the text every entry keeps its own address, beyond the thousandth too
+    assert.equal(told.length, 5_000);
+    for (const [, i, to] of told) assert.equal(to, `https://docs.example/p${Math.floor(Number(i) / 50)}.html#e${i}`);
+  }
+});
+
 test("links start where the page says they do", () => {
   const body = `<main><h1>Packages</h1><p>${"Twelve packages, built this morning and signed before noon. ".repeat(6)}<a href="crates/ice">The ice crate</a></p></main>`,
     of = (base: string) => readPage(`<html><head><title>T</title>${base}</head><body>${body}</body></html>`, "https://docs.example/a/b");

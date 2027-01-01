@@ -34,6 +34,8 @@ export type PdfEngine = Common & {
   bpdf_text(doc: bigint, page: number, mode: number): bigint;
   /** Every page as Markdown, a zero byte behind each; after `most` letters no further page is read. (Coldblood's own call, engine/pdf/paper.) */
   bpdf_markdown(doc: bigint, most: bigint): bigint;
+  /** Of the pages that two readers told, a zero byte behind each, the better ones (engine/pdf/paper/choose.blood). */
+  bpdf_choose(theirs: number, theirBytes: number, mine: number, myBytes: number, out: number, outBytes: number): number;
   bpdf_words(doc: bigint, page: number): bigint;
   bpdf_waiting(doc: bigint): bigint;
   bpdf_read(doc: bigint, from: bigint, at: number, bytes: number): bigint;

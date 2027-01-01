@@ -275,9 +275,10 @@ test "a frame without an end in a <noscript> does not take the page with it" {
 
 // --- links ---
 
-/// The different links of a page, a thousand at the most, as JSON. `places`: where the address of each begins and ends in it; `slots` holds one of them for every address,
-/// and `of` for every element that is a link: its number from 1 on, 0 where only the host can work it out.
-priv struct Links { json: std.bytes.Bytes, places: Vec<(u32, u32)>, slots: Vec<u32>, of: Vec<u32>, text: Plain, odd: u64 = 0 }
+/// The different links of a page as JSON: a thousand, and from there on only those to a page that is not among them yet, ten thousand at the most. `places`: where the address of
+/// each begins and ends in it; `slots` holds one of them for every address, and `of` for every element that is a link: its number from 1 on, 0 where only the host can work it out.
+/// `pages`: what the addresses are before their "#", once there are a thousand.
+priv struct Links { json: std.bytes.Bytes, places: Vec<(u32, u32)>, slots: Vec<u32>, of: Vec<u32>, text: Plain, odd: u64 = 0, pages: Vec<u64> = [] }
 
 priv fn no_links() -> Links { Links { json: std.bytes.Bytes.new(), places: [], slots: [], of: [], text: Plain { bytes: std.bytes.Bytes.new() } } }
 
@@ -291,11 +292,30 @@ priv fn listed_address(l: Links, n: base.NodeId) -> [u8] from { l } {
 
 /// 2 to this power is four times as many as there can be.
 priv const LINK_BITS: u32 = 13
+priv const PAGE_BITS: u32 = 15
+
+/// Whether the page an address leads to (the address without its "#") is a new one; from now on it is known.
+priv fn new_page(mut pages: Vec<u64>, address: [u8]) -> bool {
+    let h = hash_of(address[..std.bytes.find_byte(address, 0, address.len(), '#')]) | 1
+    let at = h >> (64 - PAGE_BITS)
+    while pages[at] != 0 {
+        if pages[at] == h { return false }
+        at = (at + 1) & ((1u64 << PAGE_BITS) - 1)
+    }
+    pages[at] = h
+    true
+}
 
 priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, parts: Parts) {
     let href: view str = attr_or(doc, n, base.atom.HREF).trim_view()
     // (what the host works out can fall together with another one)
-    if l.places.len() >= 1000 + l.odd || l.places.len() >= 2000 || href.is_empty() || href.starts_with("#") { return }
+    if l.places.len() >= 10_000 || href.is_empty() || href.starts_with("#") { return }
+    // an index of thousands of entries leads to a few hundred pages: its first thousand links are not to be all there is
+    let full = !l.pages.is_empty() || l.places.len() >= 1000 + l.odd || l.places.len() >= 2000
+    if full && l.pages.is_empty() {
+        l.pages = Vec.filled<u64>(1 << PAGE_BITS.to_u64(), 0)
+        for (a, b) in l.places { new_page(mut l.pages, l.json.view_range(a.to_u64(), b.to_u64())) }
+    }
     let begin = l.json.len()
     l.json.push_str(if begin == 0 { "{\"url\":\"" } else { ",{\"url\":\"" })
     let from = l.json.len()
@@ -311,20 +331,38 @@ priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, par
         }
     }
     let to = l.json.len()
+    if full && !new_page(mut l.pages, l.json.view_range(from, to)) { l.json.truncate(begin); return }
     let at = hash_of(l.json.view_range(from, to)) >> (64 - LINK_BITS)
-    while l.slots[at] != 0 {
+    while !full && l.slots[at] != 0 {
         let (a, b) = l.places[l.slots[at] - 1]
         if l.json.view_range(a.to_u64(), b.to_u64()) == l.json.view_range(from, to) { if done { l.of[n.ix] = l.slots[at] }; l.json.truncate(begin); return }
         at = (at + 1) & ((1u64 << LINK_BITS) - 1)
     }
     l.places.push((from.to_u32(), to.to_u32()))
-    l.slots[at] = l.places.len().to_u32()
-    if done { l.of[n.ix] = l.slots[at] }
+    let mine = l.places.len().to_u32()
+    if !full { l.slots[at] = mine }
+    if done { l.of[n.ix] = mine }
     gather_text(doc, n, 800, mut l.text, true)
     l.json.push_str("\",\"text\":")
     let end = first_units(l.text.bytes.view_range(0, l.text.bytes.len()), 200)
     std.json.push_str_bytes(mut l.json, l.text.bytes.view_range(0, end))
     l.json.push_byte('}')
+}
+
+test "an index of thousands of entries leads to all of its pages" {
+    let page = std.bytes.Bytes.new()
+    for i in 0..5000u64 { page.push_str("<a href=\"/p${i / 50}.html#e${i}\">Entry ${i}</a> ") }
+    page.push_str("<a href=\"/last.html#x\">The last</a> <a href=\"/last.html#y\">Once more</a>")
+    let all = read_answer(mut html.parse_page(page.view_range(0, page.len()), 20_000, false, false), "https://a.org/", false).links
+    let (links, last, place) = (0u64, 0u64, 0u64)
+    let d: [u8] = all.view_range(0, all.len())
+    let i = std.bytes.find(d, 0, d.len(), b"\"url\":")
+    while i < d.len() { links += 1; i = std.bytes.find(d, i + 6, d.len(), b"\"url\":") }
+    i = std.bytes.find(d, 0, d.len(), b"/last.html#")
+    while i < d.len() { last += 1; i = std.bytes.find(d, i + 6, d.len(), b"/last.html#") }
+    for p in 0..100u64 { let name = "/p${p}.html#"; if std.bytes.find(d, 0, d.len(), name) < d.len() { place += 1 } }
+    // a thousand entries of the first twenty pages, then one of each of the eighty others and of the last
+    assert links == 1081 && last == 1 && place == 100
 }
 
 /// Where the first `most` letters end, as JavaScript counts them; one that would be cut in half is left out.
