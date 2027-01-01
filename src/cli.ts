@@ -82,6 +82,11 @@ function bad(why: string): never {
   console.error(`${NAME}: ${why}`);
   process.exit(2);
 }
+/** Git Bash on Windows turns "/docs" into a folder of its own before a program sees it, "C:/Program Files/Git/docs": no path of a website begins like that. */
+function inPath(part: string): string {
+  const meant = part.replace(/^[a-z]:\/(?:[^/]+\/)*?[^/]*(?:git|msys\d*|cygwin\d*)(?=\/)/i, "");
+  return /^[a-z]:\//i.test(meant) ? bad(`your shell made "${part}" of a part of an address: write it without its first slash`) : meant;
+}
 const options = {
   browser: v.browser ? "always" : v["no-browser"] ? "never" : "auto",
   private: v.private,
@@ -214,8 +219,8 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
       depth: number(v.depth),
       delayMs: number(v.delay),
       atOnce: number(v["at-once"]),
-      include: v.include,
-      exclude: v.exclude,
+      include: v.include?.map(inPath),
+      exclude: v.exclude?.map(inPath),
       onPage(page, n) {
         if (broke) throw broke; // (a full disk: not one page more)
         console.error(`${String(n).padStart(4)}  ${page.url}  (${page.markdown.length} letters)`);
