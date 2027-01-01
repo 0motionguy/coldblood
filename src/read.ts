@@ -9,11 +9,14 @@ import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./ne
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
 import { isPdf, type Pdf } from "./pdf.ts";
+import { checkPost, checkText, postAt, previewOf } from "./post.ts";
 import { seen, type Seen } from "./seen.ts";
 
 export type ReadOptions = {
   /** auto: only for pages that are empty without their scripts, and once for a page that turned the plain request away. */
   browser?: "auto" | "never" | "always";
+  /** True requests a public X or Reddit post preview directly. False disables automatic previews of empty X pages. */
+  embed?: boolean;
   /** How long all of it may take (20,000). */
   timeoutMs?: number;
   /** Also read addresses inside a private network. */
@@ -44,8 +47,8 @@ export type Result = Omit<Page, "kind"> & {
   /** pdf; document: Word, Excel, PowerPoint, OpenDocument, RTF, a book, a table as text; picture: what is written on a photograph or a scan. */
   kind: Page["kind"] | "pdf" | "document" | "picture";
   status: number;
-  /** plain: a single request · browser: the page ran in the Chrome on this computer · file: from the disk */
-  via: "plain" | "browser" | "file";
+  /** plain: a single request · browser: the page ran in Chrome · file: from disk · embed: a public preview with limits in notes */
+  via: "plain" | "browser" | "file" | "embed";
   ms: number;
   /** Of a PDF: how many pages it has. */
   pages?: number;
@@ -65,7 +68,7 @@ const A_PATH =
 export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
   const t0 = performance.now(),
     took = () => Math.round(performance.now() - t0);
-  if (!/^https?:\/\//i.test(target) && existsSync(target)) {
+  if (!o.embed && !/^https?:\/\//i.test(target) && existsSync(target)) {
     const body = readFileSync(target),
       url = pathToFileURL(resolve(target)).href;
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
@@ -87,10 +90,16 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   }
   if (A_PATH.test(target)) throw new Problem("address", `there is no file ${target}`);
   const u = webAddress(target),
+    post = postAt(u),
     way = o.browser ?? "auto",
     most = o.timeoutMs ?? 20_000,
-    chrome = way === "auto" && findChrome() !== undefined,
     left = () => most - (performance.now() - t0);
+  if (o.embed) {
+    if (!post) throw new Problem("address", "a public preview needs an X or Reddit post URL");
+    if (o.html || o.headers || way === "always") throw new Problem("address", "a public preview takes no HTML, custom headers or browser");
+    return { ...(await previewOf(post, left(), o.signal)), ms: took() };
+  }
+  const chrome = way === "auto" && findChrome() !== undefined;
   let got: Got | undefined,
     s: Seen | undefined,
     html: string | Uint8Array = "",
@@ -106,6 +115,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (wait !== undefined || !chrome || !/html/i.test(got.type) || (got.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge"))
           throw refused(got.url, got.status, wait);
       }
+      if (post) checkPost(post, got);
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       const what = officeKind(got.body, got.type, new URL(got.url).pathname);
       if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
@@ -117,7 +127,11 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
     }
   }
-  if (way === "always" || (chrome && (!s || s.wall || s.empty) && left() > 2_000)) {
+  // A short post can be the whole text. Only a genuinely empty X page calls for its preview.
+  if (post?.site === "X" && s?.empty && !s.wall && s.letters === 0 && !got?.cut && o.embed !== false && !o.html && !o.headers)
+    return { ...(await previewOf(post, left(), o.signal)), ms: took() };
+  const enough = post && s && (s.wall || s.letters > 0);
+  if (way === "always" || (chrome && !enough && (!s || s.wall || s.empty) && left() > 2_000)) {
     const clock = visits.free() ? undefined : AbortSignal.timeout(Math.max(0, Math.ceil(left()))),
       wait = clock && o.signal ? AbortSignal.any([clock, o.signal]) : clock;
     let r;
@@ -131,6 +145,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
     if (r) {
+      if (post) checkPost(post, r);
       const shown = seen(r.html, r.url, r.status, o),
         issue = pageIssue(r.url, r.status, shown, r.waitMs);
       if (issue) {
@@ -138,6 +153,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
       } else if (!s || s.wall || shown.letters > s.letters) {
+        if (post && !o.html) checkText(post, shown.page, r.html);
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
       } else tried = "the browser showed no more of it";
@@ -146,10 +162,11 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
   const issue = pageIssue(got.url, got.status, s, got.status >= 400 ? waitOf(got.headers) : undefined);
   if (issue) throw issue;
+  if (post && !o.html) checkText(post, s.page, html);
   const notes = [
     ...(got.status >= 400 ? [`the site answers HTTP ${got.status} and shows this page`] : []),
     ...(got.cut ? ["the page is larger than 25 MB and was cut"] : []),
-    ...(s.empty ? [`most of this page is made by its scripts, and ${tried}`] : []),
+    ...(s.empty && !(post && s.letters > 0) ? [`most of this page is made by its scripts, and ${tried}`] : []),
   ];
   return {
     ...s.page,

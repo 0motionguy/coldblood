@@ -86,7 +86,7 @@ export function contactsIn(html: string, markdown: string, url: string): Said {
 }
 
 /** Reads the front page of a website and up to five of its pages that sound like contact, about or legal notice. */
-export async function contacts(start: string, o: ReadOptions & { max?: number } = {}): Promise<Contacts> {
+export async function contacts(start: string, o: Omit<ReadOptions, "embed"> & { max?: number } = {}): Promise<Contacts> {
   o = { ...o, html: true, foot: true, sharp: false }; // (a name in a corner of the page is what is looked for here)
   const home = await read(start, o),
     host = new URL(home.url).hostname.replace(/^www\./, ""),
