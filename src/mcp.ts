@@ -175,7 +175,7 @@ function openDoor(here: Here) {
     at = 0;
   const begin = (): void => {
     e = start<McpEngine>("mcp", 256 * 1024 * 1024, WORK);
-    at = e.blood_alloc((room = 1 << 20), 16) >>> 0;
+    at = e.blood_alloc((room = Math.max(32_768, spec.length)), 16) >>> 0;
     new Uint8Array(e.memory.buffer, at, room).set(spec);
     door = e.door_new(at, spec.length);
     if (!door) throw new Error("the engine for agents does not start");
@@ -203,8 +203,8 @@ function openDoor(here: Here) {
   begin();
   return {
     take: (line: string) => ask(line, (n) => e.door_take(door, at, room, n)),
-    give: (no: number, { text, data = "", wrong }: Said) =>
-      ask(text + data, (n) => e.door_give(door, at, room, n, data ? enc.encode(text).length : n, BigInt(no), +!!wrong)),
+    give: (no: number, { text, structured, wrong }: Said) =>
+      ask(text, (n) => e.door_give(door, at, room, n, structured ? 0 : n, BigInt(no), +!!wrong)),
     tell: (no: number, done: number, of: number, what: string) => ask(what, (n) => e.door_tell(door, at, room, n, BigInt(no), done, of)),
   };
 }
@@ -213,15 +213,14 @@ let brought: Promise<typeof import("./work.ts")> | undefined;
 const work = () => (brought ??= import("./work.ts"));
 
 /** What a tool has to say: a text, the same as JSON when there is some, or why it went wrong. */
-type Said = { text: string; data?: string; wrong?: boolean };
+type Said = { text: string; structured?: boolean; wrong?: boolean };
 /** A tool that the engine wants started. */
 type Wanted = { no: number; tool: string; with: Args };
 async function doing({ tool, with: args }: Wanted, o: Around, here: Here): Promise<Said> {
   try {
     const said = await (await work()).WORK[tool](args, o, here);
     if (typeof said === "string") return { text: said };
-    const data = JSON.stringify(said);
-    return { text: data, data };
+    return { text: JSON.stringify(said), structured: true };
   } catch (e) {
     return { text: String((e as Error)?.message ?? e), wrong: true }; // for the agent to read, so that it can try something else
   }
