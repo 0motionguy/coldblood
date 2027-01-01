@@ -47,3 +47,23 @@ test("robots.txt and sitemaps, taken apart", () => {
   );
   assert.equal(listed("<html></html>"), null);
 });
+
+test("only a page's own location counts, including on a prefixed sitemap", () => {
+  assert.deepEqual(
+    listed(`<?xml version="1.0"?>
+      <!-- <sitemapindex><sitemap><loc>https://example.org/old.xml</loc></sitemap></sitemapindex> -->
+      <s:urlset xmlns:s="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+        <s:url id="one"><image:image><image:loc>https://example.org/thumb</image:loc></image:image>
+          <s:loc >https://example.org/items?filter[tag]=ice&amp;lang=fr&#38;q=&#x96EA;</s:loc></s:url>
+        <s:url><s:loc><![CDATA[https://example.org/items?list[]=1&amp;raw=2]]></s:loc></s:url>
+      </s:urlset>`),
+    { index: false, urls: ["https://example.org/items?filter[tag]=ice&lang=fr&q=雪", "https://example.org/items?list[]=1&amp;raw=2"] },
+  );
+  assert.deepEqual(
+    listed(`<urlset><url/><loc>orphan</loc><url><extra><loc>child</loc></extra></url>
+      <url><loc>https://[::1]/</loc><loc>duplicate</loc></url><!-- <url><loc>comment</loc></url> --></urlset>`),
+    { index: false, urls: ["https://[::1]/"] },
+  );
+  assert.equal(listed("<html><!-- <urlset/> --></html>"), null);
+  assert.equal(listed("<urlsettings/>"), null);
+});
