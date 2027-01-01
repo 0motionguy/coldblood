@@ -112,7 +112,9 @@ test("a cold start leaves a measured visit time to settle, while a normal read k
         env: { ...process.env, STAND_IN: "cold", STAND_IN_LOG: log, COLDBLOOD_CHROME: process.execPath },
       });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(readFileSync(log, "utf8").includes("checked"), measure);
+    const calls = readFileSync(log, "utf8");
+    assert.equal(calls.match(/^wait (\d+)/m)?.[1], measure ? "20000" : "15000");
+    assert.equal(calls.includes("checked"), measure);
   }
 });
 
