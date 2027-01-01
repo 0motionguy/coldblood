@@ -1,0 +1,7 @@
+/// Where words stand in a program: one export, bytes in, numbers out. No capabilities: it cannot open files or the network.
+Package {
+    name: "places"
+    toolchain: "0.0.26"
+    caps: []
+    ffi: Ffi { symbols: ["places_find"] }
+}

@@ -1,0 +1,316 @@
+/// The document as it's rendered: which elements show, what they are, and shadow trees in place.
+namespace extract
+
+/// What an element means to extraction. Anything not listed is `Inline`, like an unknown element.
+@derive(Copy, Eq, Show)
+priv enum Tag {
+    Inline, Block, P, Heading, Hr, Br, Pre, Quote, Ol, Ul, Li, Dl, Dt, Dd, Figcaption, A, Em, Strong, Del, Code, Sub, Sup
+    Kbd, Q, Abbr, Ruby, Rt, Rp, Img, Media, Table, Caption, RowGroup, Tr, Cell, Summary, Dialog, Input, Button, Label
+    Skip, Svg, Math, Script, Mjx
+}
+
+/// The tag of every well-known element name, by atom number, so a lookup is one load.
+priv fn tag_table(doc: dom.Document) -> Vec<Tag> {
+    let t: Vec<Tag> = KNOWN_TAGS.to_vec()
+    // Names that aren't among the well-known atoms.
+    if doc.atoms.find("textarea") is .Some(a) { put_tag(mut t, a, .Skip) }
+    if doc.atoms.find("mjx-container") is .Some(a) { put_tag(mut t, a, .Mjx) }
+    if doc.atoms.find("math") is .Some(a) { put_tag(mut t, a, .Math) }
+    t
+}
+
+priv const KNOWN_TAGS: [Tag; 512] = known_tags()
+
+priv fn known_tags() -> [Tag; 512] {
+    let t: [Tag; 512] = [Tag.Inline; 512]
+    let blocks = [
+        base.atom.HTML, base.atom.BODY, base.atom.ARTICLE, base.atom.SECTION, base.atom.NAV, base.atom.ASIDE
+        base.atom.HGROUP, base.atom.HEADER, base.atom.FOOTER, base.atom.ADDRESS, base.atom.FIGURE, base.atom.MAIN
+        base.atom.SEARCH, base.atom.DIV, base.atom.FORM, base.atom.FIELDSET, base.atom.LEGEND, base.atom.DETAILS
+        base.atom.CENTER, base.atom.MULTICOL, base.atom.MARQUEE, base.atom.FRAMESET,
+    ]
+    for a in blocks { t[a.ix] = .Block }
+    let skips = [
+        base.atom.HEAD, base.atom.TITLE, base.atom.BASE, base.atom.LINK, base.atom.META, base.atom.STYLE
+        base.atom.TEMPLATE, base.atom.NOSCRIPT, base.atom.DATALIST, base.atom.SELECT,
+        base.atom.PROGRESS, base.atom.METER, base.atom.CANVAS, base.atom.PARAM, base.atom.SOURCE, base.atom.TRACK
+        base.atom.AREA, base.atom.COL, base.atom.COLGROUP, base.atom.NOFRAMES, base.atom.NOEMBED, base.atom.FRAME
+        base.atom.BGSOUND, base.atom.BASEFONT, base.atom.WBR,
+    ]
+    for a in skips { t[a.ix] = .Skip }
+    for a in [base.atom.H1, base.atom.H2, base.atom.H3, base.atom.H4, base.atom.H5, base.atom.H6] { t[a.ix] = .Heading }
+    for a in [base.atom.PRE, base.atom.LISTING, base.atom.XMP, base.atom.PLAINTEXT] { t[a.ix] = .Pre }
+    for a in [base.atom.UL, base.atom.MENU, base.atom.DIR] { t[a.ix] = .Ul }
+    for a in [base.atom.EM, base.atom.I, base.atom.CITE, base.atom.DFN, base.atom.VAR] { t[a.ix] = .Em }
+    for a in [base.atom.STRONG, base.atom.B] { t[a.ix] = .Strong }
+    for a in [base.atom.S, base.atom.DEL, base.atom.STRIKE] { t[a.ix] = .Del }
+    for a in [base.atom.CODE, base.atom.TT, base.atom.SAMP] { t[a.ix] = .Code }
+    for a in [base.atom.ABBR, base.atom.ACRONYM] { t[a.ix] = .Abbr }
+    for a in [base.atom.RT, base.atom.RTC] { t[a.ix] = .Rt }
+    for a in [base.atom.IFRAME, base.atom.EMBED, base.atom.OBJECT, base.atom.VIDEO, base.atom.AUDIO] { t[a.ix] = .Media }
+    for a in [base.atom.TBODY, base.atom.THEAD, base.atom.TFOOT] { t[a.ix] = .RowGroup }
+    for a in [base.atom.TD, base.atom.TH] { t[a.ix] = .Cell }
+    t[base.atom.P.ix] = .P
+    t[base.atom.HR.ix] = .Hr
+    t[base.atom.BR.ix] = .Br
+    t[base.atom.BLOCKQUOTE.ix] = .Quote
+    t[base.atom.OL.ix] = .Ol
+    t[base.atom.LI.ix] = .Li
+    t[base.atom.DL.ix] = .Dl
+    t[base.atom.DT.ix] = .Dt
+    t[base.atom.DD.ix] = .Dd
+    t[base.atom.FIGCAPTION.ix] = .Figcaption
+    t[base.atom.A.ix] = .A
+    t[base.atom.SUB.ix] = .Sub
+    t[base.atom.SUP.ix] = .Sup
+    t[base.atom.KBD.ix] = .Kbd
+    t[base.atom.Q.ix] = .Q
+    t[base.atom.RUBY.ix] = .Ruby
+    t[base.atom.RP.ix] = .Rp
+    t[base.atom.IMG.ix] = .Img
+    t[base.atom.TABLE.ix] = .Table
+    t[base.atom.CAPTION.ix] = .Caption
+    t[base.atom.TR.ix] = .Tr
+    t[base.atom.SUMMARY.ix] = .Summary
+    t[base.atom.DIALOG.ix] = .Dialog
+    t[base.atom.INPUT.ix] = .Input
+    t[base.atom.BUTTON.ix] = .Button
+    t[base.atom.LABEL.ix] = .Label
+    t[base.atom.SCRIPT.ix] = .Script
+    t
+}
+
+priv fn put_tag(mut t: Vec<Tag>, a: base.Atom, tag: Tag) {
+    while t.len() <= a.ix.to_u64() { t.push(.Inline) }
+    t[a.ix] = tag
+}
+
+@inline
+priv fn tag_of(tags: [Tag], n: dom.Node) -> Tag {
+    match n.ns {
+        .Html => if n.name.ix.to_u64() < tags.len() { tags[n.name.ix] } else { .Inline }
+        .Svg => .Svg
+        .MathMl => .Math
+        _ => .Inline
+    }
+}
+
+/// Children in the flattened tree. `slot` is the shadow slot that they were given to, if one shows them.
+@derive(Copy)
+priv struct Kids { first: base.NodeId, slot: base.NodeId }
+
+priv fn kids(doc: dom.Document, n: base.NodeId, known: [ClassFlag]) -> Kids {
+    let sh = doc.nodes[n.ix].shadow
+    if sh.is_some() && doc.nodes[n.ix].kind is .Element {
+        return Kids { first: doc.nodes[sh.ix].first, slot: base.NO_NODE }
+    }
+    if doc.nodes[n.ix].name == base.atom.SLOT && doc.nodes[n.ix].ns is .Html {
+        if known[n.ix].first.is_some() { return Kids { first: known[n.ix].first, slot: n } }
+    }
+    Kids { first: doc.nodes[n.ix].first, slot: base.NO_NODE }
+}
+
+@inline
+priv fn next_kid(doc: dom.Document, n: base.NodeId, slot: base.NodeId, known: [ClassFlag]) -> base.NodeId {
+    if slot.is_none() { doc.nodes[n.ix].next } else { known[n.ix].next }
+}
+
+/// The attribute's value, or "" when it's missing.
+@inline
+priv fn attr_or(doc: dom.Document, n: base.NodeId, name: base.Atom) -> view str {
+    if !doc.may_have(n, name) { return "" }
+    let attrs: [dom.Attr] = doc.attrs_of(n)
+    for i in 0..attrs.len() {
+        if attrs[i].name == name && attrs[i].ns is .None { return doc.say(attrs[i].value) }
+    }
+    ""
+}
+
+priv fn attribute(d: dom.Document, n: base.NodeId, key: str) -> view str from { d } {
+    if d.atoms.find(key) is .Some(a) { return attr_or(d, n, a) }
+    ""
+}
+
+/// Class names that mean something by convention: facts.blood has the names.
+priv const CF_HIDDEN: u8 = 1
+priv const CF_ICON: u8 = 2
+priv const CF_MATH_IMG: u8 = 4
+priv const CF_MATH_DISPLAY: u8 = 8
+
+/// What `class_flags` (facts.blood) found out about one node. `first` is the first child a slot shows, `next` the next child
+/// of a host for the same slot. `like`: the first element with the very same class attribute, itself when it is the first; what
+/// the names say is worked out once for all of them. `look` is what `class_look` says of them.
+@derive(Copy)
+priv struct ClassFlag { facts: u16 = 0, look: u16 = 0, first: base.NodeId = base.NO_NODE, next: base.NodeId = base.NO_NODE, like: base.NodeId = base.NO_NODE }
+
+@inline
+priv fn flags_of(_doc: dom.Document, n: base.NodeId, known: [ClassFlag], ignore_mathjax: bool = false) -> u8 {
+    let facts = known[n.ix].facts
+    let f = (facts >> LOOK_SHIFT & 15).to_u8()
+    if ignore_mathjax && facts & HIDDEN_CLASS == 0 { f & ~CF_HIDDEN } else { f }
+}
+
+/// Whether a declaration of the style `s` begins with `needle` (lower case), ignoring blanks. `--quick-add-mobile-display: none`, on every product of
+/// Shopify's current themes, hides nothing.
+priv fn has_decl(s: [u8], needle: [u8]) -> bool {
+    let i: u64 = 0
+    let fresh = true
+    while i < s.len() {
+        if !fresh || is_ws(s[i]) { if s[i] == ';' { fresh = true }; i += 1; continue }
+        fresh = s[i] == ';'
+        let j = i
+        let k: u64 = 0
+        while j < s.len() && k < needle.len() {
+            let c = lower(s[j])
+            if c == needle[k] {
+                k += 1
+            } else {
+                if !is_ws(c) || k == 0 { break }
+            }
+            j += 1
+        }
+        if k == needle.len() { return true }
+        i += 1
+    }
+    false
+}
+
+@inline
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// White space that collapses in HTML.
+@inline
+priv fn is_ws(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13 && c != 11) }
+
+/// How an element shows.
+@derive(Copy, Eq, Show)
+priv enum Vis {
+    Yes
+    /// Left out, but it stands between what is around it.
+    Mark
+    No
+}
+
+/// Letters and digits, not signs, arrows, emoji or the private areas that icon fonts use.
+priv fn has_words(s: str) -> bool {
+    for c in s.chars() {
+        let x: u32 = c
+        if (x >= '0' && x <= '9') || (x >= 'A' && x <= 'Z') || (x >= 'a' && x <= 'z') || (x >= 0xC0 && x != 0xD7 && x != 0xF7 && !(x >= 0x2000 && x < 0x2C00) && !(x >= 0x3000 && x < 0x3005) && !(x >= 0xE000 && x < 0xF900) && x < 0x1F000) { return true }
+    }
+    false
+}
+
+/// Whether a hidden box is the page: some sites hide everything until their script has run. It has a title, a main part, or the headings and prices of a
+/// list; or it is one of the goods of a shop, in a row with others. A hidden box without them stays hidden.
+priv fn holds_page(doc: dom.Document, n: base.NodeId) -> bool {
+    let at = n
+    let heads: u32 = 0
+    let prices: u32 = 0
+    for _ in 0..3000 {
+        if at.is_none() { break }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element && (x.name == base.atom.H1 || x.name == base.atom.MAIN || x.name == base.atom.ARTICLE) { return true }
+        if x.kind is .Element && (x.name == base.atom.H2 || x.name == base.atom.H3 || x.name == base.atom.H4) { heads += 1 }
+        if x.kind is .Text { let c = count_text(doc.say(x.text)); if c.facts > c.reach { prices += 1 } }
+        if heads > 2 && prices > 2 { return true }
+        at = doc.next_in(at, n)
+    }
+    prices > 0 && in_a_row(doc, n)
+}
+
+/// Whether three others of the same class stand beside it.
+priv fn in_a_row(doc: dom.Document, n: base.NodeId) -> bool {
+    let own: view str = attr_or(doc, n, base.atom.CLASS)
+    if own.is_empty() { return false }
+    let like: u32 = 0
+    for back in [true, false] {
+        let at = if back { doc.nodes[n.ix].prev } else { doc.nodes[n.ix].next }
+        for _ in 0..12 {
+            if at.is_none() || like > 2 { break }
+            if doc.nodes[at.ix].kind is .Element && attr_or(doc, at, base.atom.CLASS) == own { like += 1 }
+            at = if back { doc.nodes[at.ix].prev } else { doc.nodes[at.ix].next }
+        }
+    }
+    like > 2
+}
+
+/// A few words by themselves: no link, button, field or picture among them, as in a menu or a window.
+priv fn brief(doc: dom.Document, n: base.NodeId) -> bool {
+    let chars: u32 = 0
+    let at = doc.next_in(n, n)
+    for _ in 0..30 {
+        if at.is_none() { return chars > 0 }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element && (x.name == base.atom.A || x.name == base.atom.BUTTON || x.name == base.atom.INPUT || x.name == base.atom.FORM || x.name == base.atom.IMG || x.name == base.atom.SCRIPT || x.name == base.atom.STYLE) { return false }
+        if x.kind is .Text { chars += count_text(doc.say(x.text)).chars; if chars > 100 { return false } }
+        at = doc.next_in(at, n)
+    }
+    false
+}
+
+/// Whether a sentence stands in it: a text of ten words. Looks at the first 200 nodes.
+priv fn tells(doc: dom.Document, n: base.NodeId) -> bool {
+    let at = doc.next_in(n, n)
+    for _ in 0..200 {
+        if at.is_none() { return false }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element && (x.name == base.atom.SCRIPT || x.name == base.atom.STYLE) { at = doc.next_skipping(at, n); continue }
+        if x.kind is .Text && count_text(doc.say(x.text)).words >= 10 { return true }
+        at = doc.next_in(at, n)
+    }
+    false
+}
+
+/// Written for screen readers and part of the page all the same: a box with paragraphs of its own. Some lists keep the description of every
+/// entry so, the page shows it after a click. "Opens in a new window" and a price said once more stand in no paragraph. Looks at the first 40 nodes.
+priv fn spoken(doc: dom.Document, n: base.NodeId) -> bool {
+    let inside = false
+    let at = doc.next_in(n, n)
+    for _ in 0..40 {
+        if at.is_none() { return false }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element && (x.name == base.atom.A || x.name == base.atom.BUTTON || x.name == base.atom.INPUT || x.name == base.atom.FORM || x.name == base.atom.NAV) { return false }
+        if x.kind is .Element && x.name == base.atom.P { inside = true }
+        if inside && x.kind is .Text && count_text(doc.say(x.text)).words >= 4 { return true }
+        at = doc.next_in(at, n)
+    }
+    false
+}
+
+/// The closed part of an accordion or a tab: something opens it, and it says more than it links, unlike a menu. Looks at the first 400 nodes.
+priv fn folded(doc: dom.Document, n: base.NodeId, facts: u16) -> bool {
+    if facts & OPENS == 0 { return false }
+    let role: view str = attr_or(doc, n, base.atom.ROLE)
+    if role == "dialog" || role == "alertdialog" || role == "menu" || role == "alert" || role == "tooltip" || doc.nodes[n.ix].name == base.atom.NAV { return false }
+    let plain: u32 = 0
+    let linked: u32 = 0
+    let at = doc.next_in(n, n)
+    for _ in 0..400 {
+        if at.is_none() { break }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element {
+            if x.name == base.atom.SCRIPT || x.name == base.atom.STYLE { at = doc.next_skipping(at, n); continue }
+            if x.name == base.atom.FORM || attr_or(doc, at, base.atom.ROLE) == "dialog" { return false }
+            if x.name == base.atom.A || x.name == base.atom.BUTTON { linked += count_text(doc.text_content(at)).chars; at = doc.next_skipping(at, n); continue }
+        } else if x.kind is .Text { plain += count_text(doc.say(x.text)).chars }
+        at = doc.next_in(at, n)
+    }
+    // The forms to download in a tab are links, too.
+    plain > 0 && plain >= linked || linked > 0 && role == "tabpanel"
+}
+
+/// Whether `n` is rendered, as far as its attributes say.
+priv fn shows(doc: dom.Document, n: base.NodeId, tag: Tag, known: [ClassFlag]) -> Vis {
+    let f = known[n.ix].facts
+    if f & ~(SAYS | PICTURES) == 0 { return .Yes }
+    // Closed, not absent: the answer under a question, the tab beside the open one.
+    if f & STREAMED != 0 { return .Yes }
+    if f & HIDDEN_ATTR != 0 { return if folded(doc, n, f) { .Yes } else { .No } }
+    // Only where a visitor doesn't see it either (seen_anyway).
+    let aria = f & ARIA_HIDDEN != 0
+    if aria && !(tag is .Block | .P | .Table | .Ul | .Ol | .Pre | .Quote | .Heading) { return .Mark }
+    // MathJax 3 has this class on the container that holds the formula itself; other hidden or icon names still count there.
+    if flags_of(doc, n, known, tag is .Mjx) & (CF_ICON | CF_HIDDEN) != 0 { return .No }
+    if aria { .Mark } else if f & STYLED_OUT != 0 && !folded(doc, n, f) { .No } else { .Yes }
+}
+

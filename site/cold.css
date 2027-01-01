@@ -1,0 +1,377 @@
+/* Hallmark · macrostructure: custom · theme: custom · idea: "a frozen bloodstream: every cell is a page, one blade cuts the whole page, data comes out as ice" · vibe: "black ice, wet blood, one blade of light" · paper: blue black · accent: blood · display: Sofia Sans Extra Condensed 900 · body: Commit Mono · hero: the stream across the whole screen, the headline cut by the same blade · posture: red is the living half of the picture, ice the other · axes: dark/grotesk-heavy/warm */
+/* Hallmark · waive 64 · the material is code, data and commands; the body is set in the face they are written in · mono carries the page because it is what comes out of the tool */
+/* Hallmark · waive 38iii · the headlines are cut in two by the blade that stands in the picture · the colour changes where the blade is, not at a word */
+
+@font-face { font-family: "Sofia Sans Extra Condensed"; src: url("fonts/sofia-sans-extra-condensed-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("fonts/commit-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("fonts/commit-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  --color-black: oklch(0.115 0.012 255);
+  --color-veil: oklch(0.115 0.012 255 / 0.93);
+  --color-dusk: oklch(0.115 0.012 255 / 0.72);
+  --color-clear: oklch(0.115 0.012 255 / 0);
+  --color-clot: oklch(0.155 0.055 20 / 0.95);
+  --color-ice: oklch(0.965 0.017 220);
+  --color-thaw: oklch(0.82 0.05 225);
+  --color-line: oklch(0.80 0.055 225 / 0.32);
+  --color-blood: oklch(0.55 0.222 23);
+  --color-vein: oklch(0.70 0.18 22);
+  --font-display: "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif;
+  --font-body: "Commit Mono", "Consolas", monospace;
+  --space-1: 0.5rem; --space-2: 1rem; --space-3: 1.5rem; --space-4: 2.5rem; --space-5: 4rem;
+  --edge: max(clamp(1.25rem, 2.9vw, 3.5rem), env(safe-area-inset-left), calc(50% - 57.5rem));
+  --text-small: 0.875rem; --text-body: 1rem; --text-lead: 1.125rem;
+  --text-head: clamp(3.5rem, min(8.4vw, 15.5svh), 9.5rem);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: clip; background: var(--color-black); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; scroll-behavior: smooth; color-scheme: dark; }
+body { overflow-x: clip; margin: 0; background: var(--color-black); color: var(--color-ice); font: 400 var(--text-body) / 1.6 var(--font-body); }
+::selection { background: var(--color-blood); color: var(--color-ice); }
+h1, h2, h3, p, pre, ul, ol, dl, dd { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1, h2 { font: 900 var(--text-head) / 0.86 var(--font-display); text-transform: uppercase; letter-spacing: -0.008em; word-spacing: 0.06em; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h3 { font-size: var(--text-small); font-weight: 400; color: var(--color-thaw); line-height: 1.5; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; border-radius: 0; text-align: start; touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.cmd code { -webkit-user-select: text; user-select: text; } /* a command can also be marked by hand */
+code, pre { font: inherit; }
+:focus-visible { outline: 2px solid var(--color-ice); outline-offset: 3px; }
+.skip { position: fixed; inset-inline-start: var(--edge); top: 0; translate: 0 -120%; z-index: 5; background: var(--color-ice); color: var(--color-black); padding: var(--space-1) var(--space-2); }
+.skip:focus { translate: 0 0; }
+
+#stream { touch-action: pan-y; position: fixed; inset: 0; width: 100%; height: 100svh; display: block; z-index: 0; }
+.names { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: clip; opacity: 0; transition: opacity 90ms ease-out; }
+.names.on { opacity: 1; transition-duration: 240ms; }
+.names span { position: absolute; left: 0; top: 0; font-size: 0.8125rem; line-height: 1; white-space: pre; color: var(--color-ice); padding: 0.25rem 0.375rem; background: var(--color-veil); }
+.names .near { z-index: 1; font-size: var(--text-small); padding: var(--space-1); background: var(--color-ice); color: var(--color-black); }
+/* a line hangs from a cell, and at its end stands which page it is */
+.tags span { padding: 0 var(--space-1) 0 0; background: none; transition: opacity 120ms ease-out; }
+.tags span::after { content: ""; position: absolute; right: 0; bottom: 0; width: 1px; height: calc(var(--long) + 0.8125rem); background: var(--color-line); }
+.bar { position: fixed; inset: 0 0 auto; z-index: 3; display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: max(var(--space-2), env(safe-area-inset-top)) var(--edge) var(--space-2); }
+.bar::before { content: ""; position: absolute; inset: 0 0 -1.75rem; z-index: -1; pointer-events: none; background: linear-gradient(var(--color-veil), var(--color-dusk) 55%, var(--color-clear)); }
+.mark { font: 900 1.875rem / 1 var(--font-display); text-transform: uppercase; }
+.bar nav { display: flex; gap: clamp(0.25rem, 1.4vw, 1.25rem); font-size: var(--text-small); }
+.bar nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-1); }
+.bar nav a[aria-current] { color: var(--color-vein); }
+
+main { position: relative; z-index: 2; pointer-events: none; }
+main :is(a, button, pre, .slab) { pointer-events: auto; }
+section { position: relative; min-height: 100svh; padding: 5.5rem var(--edge) max(clamp(1.25rem, 3.6svh, 2.25rem), env(safe-area-inset-bottom)); display: flex; }
+.low { width: 100%; align-self: flex-end; }
+
+/* one blade: what lies left of it is still blood, what lies right of it is ice. The two halves of a headline are made by cold.js; without the picture it stays whole */
+.live :is(h1, h2)[data-cut] { position: relative; }
+[data-cut] > :is(.a, .b) { display: block; }
+.a { color: var(--living, var(--color-blood)); transition: color 420ms ease-out; }
+.b { position: absolute; inset: 0; clip-path: inset(0 100% 0 0); translate: 0.045em -0.085em; } /* (until the blade is there all is blood) */
+
+h1 { font-size: min(12.1vw, 27svh, 14.25rem); line-height: 0.82; white-space: nowrap; color: var(--color-blood); }
+.live h1 { color: var(--color-ice); }
+html:not(.live) #again { display: none; } /* (without the picture there is no race to run, its end is told) */
+.fold { display: none; }
+.row { display: grid; grid-template-columns: minmax(0, 41fr) minmax(0, 30fr) auto; align-items: end; gap: var(--space-3) var(--space-5); margin-top: clamp(var(--space-2), 3svh, 1.75rem); }
+.lede { font-size: var(--text-lead); line-height: 1.5; max-width: 40ch; }
+.rate { padding-inline-start: var(--space-4); }
+.rate:has(b:empty) { visibility: hidden; }
+.rate b { display: block; min-height: 0.86em; font: 900 clamp(3.25rem, 9.5svh, 5.5rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; }
+.rate span { font-size: var(--text-small); }
+.cmd { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 3.25rem; padding-inline: var(--space-2); max-width: 100%; background: var(--color-veil); box-shadow: inset 0 0 0 1px var(--color-line); }
+.cmd code { overflow-wrap: anywhere; }
+.cmd i { font-style: normal; color: var(--color-vein); }
+.said { font-size: var(--text-small); color: var(--color-thaw); min-width: 3.6em; text-align: end; }
+/* logos stand in one colour, the colour of the words beside them */
+[data-icon], .logo svg { display: block; width: 1.125rem; height: 1.125rem; fill: currentColor; }
+[data-icon="blood"] { color: var(--color-vein); } /* (but Blood's own drop) */
+.logo { font-style: normal; }
+.logo:empty { display: none; }
+.do { display: grid; justify-items: start; }
+.strip { display: flex; flex-wrap: wrap; align-items: center; margin-inline-start: calc(-1 * var(--space-1)); margin-block-end: -0.75rem; font-size: var(--text-small); color: var(--color-thaw); }
+.strip a { display: inline-flex; align-items: center; gap: 0.625em; min-width: 2.75rem; min-height: 2.75rem; padding-inline: var(--space-1); justify-content: center; }
+.strip a:has(span) { position: relative; }
+.strip span { position: absolute; bottom: 100%; left: 50%; translate: -50% 0.5rem; padding: 0.125rem 0.375rem; font-size: 0.8125rem; line-height: 1.4; white-space: nowrap; background: var(--color-ice); color: var(--color-black); opacity: 0; pointer-events: none; transition: opacity 120ms linear; }
+.strip a:focus-visible span { opacity: 1; }
+.cmd:active, .go:active, .tabs button:active, .bodies button:active { translate: 0 2px; }
+
+.side { align-self: flex-end; max-width: 36rem; margin-inline-start: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); justify-items: start; }
+.side p { max-width: 58ch; }
+@media (max-height: 60rem) { .side { gap: var(--space-2); } }
+.facts { display: flex; gap: var(--space-4); }
+.facts dt { font-size: var(--text-small); color: var(--color-thaw); white-space: nowrap; }
+.facts > div { display: flex; flex-direction: column-reverse; }
+.facts dd { font: 900 clamp(2.75rem, 7.5svh, 4.25rem) / 0.9 var(--font-display); font-variant-numeric: tabular-nums; }
+.facts.less { gap: var(--space-3); margin-top: 0.25rem; }
+.facts.less dd { font-size: 2rem; }
+.facts.less > :not(:first-child) dd { color: var(--color-thaw); }
+.beside p { max-width: none; margin-top: 0.375rem; font-size: var(--text-small); line-height: 1.5; color: var(--color-thaw); }
+
+.wide { width: 100%; align-self: flex-end; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.tabs button { min-height: 2.75rem; padding-inline: var(--space-2); font-size: var(--text-small); background: var(--color-veil); box-shadow: inset 0 0 0 1px var(--color-line); }
+.tabs button[aria-pressed="true"] { background: var(--color-blood); box-shadow: none; }
+.slab { --rest: 38%; position: relative; height: min(42svh, 30rem); font-size: var(--text-small); line-height: 1.65; }
+.slab pre { position: absolute; inset: 0; padding: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+#in { color: var(--color-vein); background: var(--color-clot); overflow: clip; clip-path: polygon(0 0, 38% 0, 34% 100%, 0 100%); }
+#in span { display: block; max-width: 74ch; }
+#in span[hidden] { display: none; }
+#out { padding-inline-start: calc(var(--rest) + 2.25rem); overflow: hidden; scrollbar-color: var(--color-line) transparent; background: var(--color-veil); clip-path: polygon(38% 0, 100% 0, 100% 100%, 34% 100%); }
+#out:focus { overflow: auto; } /* only a text one has clicked into takes the wheel, else the page would stick here */
+#out b { color: var(--color-vein); font-weight: 700; }
+#out em { font-style: normal; font-weight: 700; }
+#out i { font-style: normal; color: var(--color-thaw); } /* the head of a table */
+.sizes .more { color: var(--color-ice); text-decoration: underline; text-underline-offset: 0.3em; }
+.slab:has(#out:focus) + .under .more { display: none; }
+.edge, .grip { display: none; }
+.live :is(.edge, .grip) { display: block; }
+.edge { position: absolute; inset: 0; pointer-events: none; background: var(--color-ice); }
+.grip { position: absolute; z-index: 1; left: 0; top: 50%; width: 2.75rem; height: 2.75rem; margin: -1.375rem; cursor: ew-resize; touch-action: none; pointer-events: auto; }
+.grip svg { display: block; fill: var(--color-ice); stroke: var(--color-black); stroke-width: 2; }
+.grip path + path { fill: none; }
+.under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: var(--space-1) var(--space-4); }
+.took { display: flex; align-items: flex-end; gap: var(--space-2); }
+.took span { font-size: var(--text-small); line-height: 1.5; white-space: pre-line; } /* (two lines stand beside the number and make nothing higher) */
+.took b { font: 900 clamp(2.75rem, 7.5svh, 4.25rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sizes { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); font-size: var(--text-small); }
+.sizes > span { color: var(--color-vein); }
+.sizes button { min-height: 2.75rem; }
+.sizes .said { min-width: 0; margin-inline-start: 0.5ch; text-decoration: underline; text-underline-offset: 0.3em; }
+
+/* a site as a body: the frozen vessel is its spine, what was found in it stands out of that as ribs (cold.js puts each to its place) */
+#autopsy .wide { align-self: stretch; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: var(--space-1); }
+.head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: var(--space-1) var(--space-4); }
+.head p { max-width: 64ch; font-size: var(--text-small); }
+.run { display: grid; gap: 2px; }
+.run .tabs { flex-wrap: nowrap; margin-inline-end: 0; }
+.run .tabs button { flex: 1; }
+.bodies { display: flex; margin-top: var(--space-1); }
+.bodies button { flex: 1 0 auto; min-height: 2.75rem; padding-inline: 0.42em; font: 900 min(1.375rem, 1.52vw) / 1 var(--font-display); text-transform: uppercase; text-align: center; background: var(--color-veil); box-shadow: inset 0 -1px var(--color-line); }
+.bodies button[aria-pressed="true"] { background: var(--color-blood); }
+.finds { position: relative; }
+.finds dt { color: var(--color-thaw); font-size: var(--text-small); }
+.finds dd { display: contents; }
+.finds button { font: 900 1.5rem / 1.3 var(--font-display); text-transform: uppercase; }
+.ribs { pointer-events: auto; }
+.ribs :is(dt, button) { position: absolute; left: 0; top: 0; height: 1.06em; margin-top: -0.53em; line-height: 1.06; padding-inline: var(--space-3) 0.3em; transform-origin: 0 50%; white-space: nowrap; opacity: 0; transition: rotate 640ms var(--ease-out), opacity 140ms linear; } /* (the colour changes at once, as the bar behind it does: a name in between cannot be read) */
+.ribs .open { opacity: 1; }
+.finds button.plain { text-transform: none; } /* an address is written as it is */
+.ribs button svg { position: absolute; left: 0; top: calc(50% - 0.5625rem); width: 1.125rem; height: 1.125rem; fill: currentColor; transition: rotate 640ms var(--ease-out); } /* (upright, however the rib stands) */
+.finds:not(.ribs) button svg { display: inline-block; width: 0.75em; height: 0.75em; margin-inline-end: 0.35em; fill: currentColor; vertical-align: -0.03em; }
+.ribs button:not(:has(svg))::before { content: ""; position: absolute; left: 0; top: calc(50% - 1px); width: 1.15rem; height: 2px; background: currentColor; }
+.ribs button[aria-pressed="true"] { z-index: 1; background: var(--color-ice); color: var(--color-black); }
+/* without room for that the spine stands upright and the names are written straight */
+.finds:not(.ribs) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 3rem; align-content: start; padding-block: var(--space-1); background: var(--color-veil); }
+.finds:not(.ribs)::before { content: ""; position: absolute; inset: 0 auto 0 calc(50% - 2px); width: 4px; background: linear-gradient(var(--color-blood), var(--color-thaw) 22%, var(--color-ice)); }
+.finds:not(.ribs) dt { position: relative; grid-column: 1 / -1; justify-self: center; padding: 0.25rem var(--space-1); background: var(--color-black); }
+.finds:not(.ribs) button { position: relative; min-height: 2.75rem; line-height: 0.95; padding-inline: 0.375rem; }
+.finds:not(.ribs) button::before { content: ""; position: absolute; top: calc(50% - 1px); width: 1.3rem; height: 2px; background: var(--color-line); }
+.finds:not(.ribs) button:nth-child(odd) { justify-self: end; text-align: end; }
+.finds:not(.ribs) button:nth-child(odd)::before { left: 100%; }
+.finds:not(.ribs) button:nth-child(even)::before { right: 100%; }
+.finds:not(.ribs) button[aria-pressed="true"] { background: var(--color-ice); color: var(--color-black); }
+.proof { width: max-content; max-width: 100%; min-height: 3.75rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-small); }
+.proof { transition: opacity 260ms ease-out; }
+.proof.waits { opacity: 0; transition-duration: 90ms; }
+.proof .logo { align-self: center; }
+.proof .logo svg { width: clamp(1.875rem, 4.6svh, 2.75rem); height: clamp(1.875rem, 4.6svh, 2.75rem); }
+.head p { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-2); }
+.head .logo svg { width: 3rem; height: 3rem; }
+.head .logo:empty + span { grid-column: 1 / -1; }
+.proof strong { font: 900 clamp(2.5rem, 6.4svh, 3.75rem) / 1 var(--font-display); text-transform: uppercase; }
+.proof.plain strong { text-transform: none; }
+.proof span { color: var(--color-thaw); }
+.proof code { color: var(--color-vein); overflow-wrap: anywhere; }
+
+/* the threads of this computer as lanes, from one side of the window to the other */
+.cores { display: block; width: 100vw; height: clamp(8rem, 31svh, 21rem); margin-inline: calc(50% - 50vw); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: var(--space-3) var(--space-5); }
+.told { display: grid; gap: var(--space-2); justify-items: start; }
+.told p { max-width: 60ch; }
+.go { min-height: 3.25rem; padding-inline: var(--space-3); background: var(--color-ice); color: var(--color-black); font-weight: 700; white-space: nowrap; }
+.go[disabled] { background: var(--color-blood); color: var(--color-ice); cursor: wait; }
+.means { width: 100%; }
+.means > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); box-shadow: inset 0 1px var(--color-line); }
+.means dt { font-size: var(--text-small); }
+.means dd { font: 900 clamp(1.875rem, 5svh, 2.75rem) / 1.1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.start { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: var(--space-2) var(--space-4); }
+.clock { display: grid; justify-items: end; }
+.clock b { font: 900 clamp(3.25rem, 9.5svh, 5.5rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; }
+.clock span { min-width: 22ch; font-size: var(--text-small); white-space: nowrap; text-align: end; } /* (as wide as the longest: the headline beside it must not move) */
+.field { display: grid; gap: clamp(0.375rem, 1.15svh, 1rem); margin-top: var(--space-1); }
+.field li { display: grid; grid-template-columns: 10rem 7.5rem minmax(0, 1fr) 4rem 3.75rem; align-items: center; column-gap: var(--space-2); }
+.field li:not(.us) > strong { color: var(--color-thaw); }
+.field li:not(.us) > strong { font-weight: 400; }
+.field code { white-space: nowrap; font-weight: 400; font-size: var(--text-small); color: var(--color-thaw); letter-spacing: -0.02em; }
+.field span { display: flex; align-items: center; gap: 0.5em; color: var(--color-thaw); font-size: var(--text-small); }
+.field span svg { width: 0.875rem; height: 0.875rem; flex: none; }
+.field li > b { font: 900 1.875rem / 1 var(--font-display); font-variant-numeric: tabular-nums; text-align: end; color: var(--color-thaw); }
+.field li > b.first { color: var(--color-ice); }
+.field .us > b { font-size: 2.75rem; line-height: 0.68; }
+.field time { font-size: var(--text-small); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.field time.on { color: var(--color-thaw); } /* (still running) */
+.field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
+.field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; }
+.field.home small { opacity: 1; transition-duration: 320ms; }
+/* the race is over: one page through all nine readers, a thread from cell to cell, and at its end which page it is */
+.rows { position: relative; }
+#thread { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-ice); stroke-width: 1.5; stroke-dasharray: 1; }
+.which { width: max-content; max-width: 100%; min-height: calc(1.4em + 0.5rem); padding: 0.25rem var(--space-1); font-size: var(--text-small); line-height: 1.4; overflow-wrap: anywhere; background: var(--color-ice); color: var(--color-black); }
+.which:empty { visibility: hidden; }
+.which b { font-weight: 700; }
+.claim, .how { text-wrap: pretty; }
+.how { font-size: var(--text-small); max-width: 118ch; color: var(--color-thaw); }
+.how a { text-decoration: underline; text-underline-offset: 0.3em; }
+
+#cold .low { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.agents :focus-visible span { opacity: 1; }
+.sealed { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); }
+.sealed p { max-width: 58ch; }
+.sealed a { text-decoration: underline; text-underline-offset: 0.3em; }
+.source { max-width: 100%; padding: var(--space-1) var(--space-2); background: var(--color-ice); color: var(--color-black); font-weight: 700; line-height: 1.4; white-space: pre-wrap; }
+.source span { display: inline-block; }
+.lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: var(--space-2) var(--space-3); }
+:is(.lines, .wired) h3 { margin-bottom: 0.25rem; }
+:is(.lines, .wired) .cmd { width: 100%; }
+/* the agents: blood runs out of the command along a vein and into each of them; the name of one stands over it under the hand */
+.wired .cmd { padding-block: 0.375rem; }
+.wired code { white-space: nowrap; }
+.wired { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr); align-items: end; gap: var(--space-2) var(--space-3); }
+.agents { position: relative; display: flex; justify-content: space-between; pointer-events: auto; }
+.agents::before { content: ""; position: absolute; inset: auto 0 0 calc(-1 * var(--space-3)); height: 2px; background: var(--color-blood); transform-origin: 0 50%; transition: scale 1000ms cubic-bezier(0.3, 0.1, 0.3, 1); }
+.agents li { position: relative; }
+.agents button { display: grid; place-items: center; min-width: 1.875rem; height: 3.25rem; padding-block-end: 0.375rem; }
+.agents li::after { content: ""; position: absolute; bottom: 0; left: calc(50% - 1px); width: 2px; height: 0.4375rem; background: var(--color-blood); transform-origin: 50% 100%; transition: scale 160ms ease-out calc(var(--i, 0) * 40ms + 60ms); }
+.agents button:active svg { scale: 0.9; }
+/* one of them alone: the vein ends there */
+.agents.one::before { scale: var(--to) 1; transition-duration: 420ms; }
+.agents.one li::after { scale: 1 0; transition-delay: 0ms; }
+.agents.one li:has([aria-pressed="true"])::after { scale: 1 1; transition-delay: 320ms; }
+.agents.one button:not([aria-pressed="true"]) svg { color: var(--color-line); transition-delay: 0ms; }
+.agents svg { width: 1.625rem; height: 1.625rem; transition: translate 160ms var(--ease-out), color 260ms ease-out calc(var(--i, 0) * 40ms + 140ms); }
+.staged section:not(.front) .agents::before { scale: 0 1; }
+.staged section:not(.front) .agents li::after { scale: 1 0; }
+.staged section:not(.front) .agents svg { color: var(--color-line); }
+.agents span { position: absolute; bottom: 100%; left: 50%; translate: -50% 0.375rem; padding: 0.125rem 0.375rem; font-size: 0.8125rem; line-height: 1.4; white-space: nowrap; background: var(--color-ice); color: var(--color-black); opacity: 0; pointer-events: none; transition: opacity 120ms linear; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--space-4); font-size: var(--text-small); color: var(--color-thaw); }
+footer nav { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
+footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: underline; text-underline-offset: 0.3em; }
+.drop { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; background: var(--color-blood); font: 900 var(--text-head) / 0.86 var(--font-display); text-transform: uppercase; }
+.drop[hidden] { display: none; }
+
+@media (hover: hover) and (pointer: fine) {
+  .cmd:hover, .tabs button:hover, .bodies button:hover { background: var(--color-ice); color: var(--color-black); }
+  .cmd:hover :is(i, .said) { color: inherit; }
+  .bar nav a:hover, footer a:hover { color: var(--color-ice); text-decoration: underline; text-underline-offset: 0.35em; }
+  .agents button:hover svg { translate: 0 -0.25rem; }
+  .agents.one button:hover svg { color: var(--color-ice); }
+  .agents button:hover span { opacity: 1; }
+  .strip a:hover { color: var(--color-ice); }
+  .strip a:hover span { opacity: 1; }
+  .go:hover:not([disabled]) { background: var(--color-blood); color: var(--color-ice); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { /* (the hand on the command lets it run once more) */
+  .wired:has(.cmd:hover) .agents:not(.one)::before { animation: feed 1000ms cubic-bezier(0.3, 0.1, 0.3, 1); }
+  .wired:has(.cmd:hover) .agents:not(.one) svg { animation: drink 320ms ease-out calc(var(--i) * 40ms + 140ms) backwards; }
+}
+@keyframes feed { from { scale: 0 1; } }
+@keyframes drink { from { color: var(--color-line); } }
+/* on a big screen everything grows together */
+@media (min-width: 121rem) { html { font-size: max(1rem, min(calc(100vw / 120), calc(100svh / 67.5))); } }
+/* no room for the names of the veins beside the text */
+@media (max-width: 64rem), (max-height: 38rem) {
+  .names:not(.tags) span:not(.near) { display: none; }
+  .head { grid-template-columns: minmax(0, 1fr) auto; }
+  .head h2 { grid-column: 1 / -1; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin-inline-end: calc(-1 * var(--edge)); }
+  .tabs button { flex: none; }
+}
+/* none for ribs (the same line stands in cold.js) */
+@media (max-width: 62rem), (max-height: 38rem) {
+  .bodies { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin-inline-end: calc(-1 * var(--edge)); }
+  .bodies button { flex: none; font-size: 1.5rem; padding-inline: 0.75rem; }
+  .proof { position: sticky; bottom: 0; z-index: 1; width: 100%; padding-block: var(--space-1); background: var(--color-black); }
+}
+@media (max-width: 60rem) {
+  .row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .rate { padding: 0; }
+  :is(.lines, .wired) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .split { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .start { grid-template-columns: minmax(0, 1fr) auto; }
+  .start h2 { grid-column: 1 / -1; }
+  .clock { display: contents; } /* (the number beside the button, what it counts below both: the longest of its words are wider than the room beside the button) */
+  .clock b { justify-self: start; }
+  .clock span { grid-column: 1 / -1; grid-row: 3; min-width: 0; margin-top: calc(-0.5 * var(--space-1)); text-align: start; }
+  .field li { grid-template-columns: auto 1fr auto auto; row-gap: 0.25rem; }
+  .field i { grid-row: 2; grid-column: 1 / -1; }
+  .field li > :is(strong, span, b, time) { position: relative; z-index: 1; background: var(--color-black); } /* (the thread passes behind the words) */
+}
+@media (max-width: 75rem) { .wired { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 48rem) { .agents { flex-wrap: wrap; justify-content: start; gap: 0 var(--space-1); } .agents::before, .agents li::after { display: none; } .agents button { min-width: 2.75rem; } } /* (they stand in several rows) */
+@media (max-width: 40rem) {
+  :root { --text-head: clamp(3.25rem, 17.5vw, 5rem); --text-lead: 1rem; }
+  .bar nav a:not(:last-child):not(:nth-last-child(2)) { display: none; }
+  h1 { font-size: 22vw; }
+  .fold { display: inline; }
+  .cmd { width: 100%; font-size: var(--text-small); }
+  .wired code { white-space: normal; line-height: 1.35; }
+  .wired code span { white-space: nowrap; }
+  .facts { justify-self: stretch; justify-content: space-between; gap: var(--space-1); }
+  .facts dd { font-size: 2.75rem; }
+  .slab { height: 37svh; font-size: 0.75rem; }
+  #out { padding-inline: calc(var(--rest) + 1.125rem) var(--space-1); }
+  .source { padding-inline: var(--space-1); font-size: 0.8125rem; }
+  .head { grid-template-columns: minmax(0, 1fr); }
+  .finds:not(.ribs) button { font-size: 1.375rem; }
+  .field i { aspect-ratio: 64 / 8; }
+  .field code { display: block; line-height: 1.1; } /* (beside the name there is no room for it) */
+  .which { min-height: calc(2.8em + 0.5rem); }
+  .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
+  .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
+}
+@media (max-width: 23.5rem) { .field span { gap: 0; font-size: 0; } } /* (the narrowest phones: the language is its icon) */
+@media (max-width: 88rem) { :is(.lines, .wired) .cmd { font-size: var(--text-small); } }
+/* a laptop with a low window: two screens would be a hand higher than it */
+@media (max-height: 50rem) and (min-width: 62.01rem) {
+  .field { gap: 0.3125rem; }
+  .how { max-width: none; }
+}
+@media (max-height: 44rem) and (min-width: 62.01rem) {
+  .field { gap: 0.25rem; }
+  #race .wide, #cold .low { gap: 0.625rem; }
+}
+/* a phone held sideways: the first screen has to hold what the high one holds */
+@media (max-height: 30rem) and (min-width: 40.01rem) {
+  :root { --text-head: clamp(3rem, 19svh, 5rem); --text-lead: 0.8125rem; }
+  section { padding-top: 3.75rem; }
+  .bar { padding-block: 0.25rem; }
+  h1 { font-size: min(11vw, 21svh); }
+  .row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); margin-top: var(--space-1); }
+  .lede { grid-row: 1 / 3; max-width: 60ch; }
+  .rate, .row .do { grid-column: 2; }
+  .rate b { font-size: 2.5rem; }
+  .slab { height: 52svh; }
+  .field { gap: 0.375rem; }
+  .field li { grid-template-columns: 8.5rem minmax(0, 1fr) 3.25rem 3.25rem; }
+  .field li span { display: none; }
+  .field code { display: block; line-height: 1; }
+  .field i { grid-row: auto; grid-column: auto; }
+}
+/* Change of scene: the old text goes, the camera flies alone, the new text comes. It hangs on the scrolling itself, so it goes back the way it came. (A browser without
+   this scrolls as ever; one movement for both ways: two on the same text would fight over it) */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .staged section { view-timeline: --scene block; }
+    .staged section > div { animation: scene linear both; animation-timeline: --scene; }
+  }
+}
+@keyframes scene {
+  entry 0% { opacity: 0; translate: 0 -78svh; }
+  entry 58% { opacity: 0; }
+  entry 100%, exit 0% { opacity: 1; translate: 0 0; }
+  exit 34% { opacity: 0; }
+  exit 100% { opacity: 0; translate: 0 78svh; }
+}
+/* (what has gone and what is still to come lie unseen over what is there now: only the screen in front takes the hand) */
+.staged section:not(.front) :is(a, button, pre, .slab, .grip, .ribs, .field i) { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } #again { display: none; } .names, .ribs :is(dt, button) { transition: none; } }

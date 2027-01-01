@@ -1,0 +1,47 @@
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "{{SITE}}/#website",
+      "url": "{{SITE}}/",
+      "name": "Coldblood",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "{{SITE}}/#coldblood",
+      "name": "Coldblood",
+      "url": "{{SITE}}/",
+      "description": "Cuts web pages, PDFs and Office files down to clean Markdown, crawls whole websites, and tells what a website is built with. It runs on your own computer, without a key. Command line, library and MCP server; the reader is written in Blood and sealed as WebAssembly.",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Windows, macOS, Linux",
+      "softwareRequirements": "Node.js 22 or newer",
+      "license": "https://opensource.org/license/mit",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": [
+        "Web pages, PDFs, Word, Excel and PowerPoint files as clean Markdown",
+        "Crawls a whole website and obeys robots.txt",
+        "Tells what a website is built with, and where each finding was seen",
+        "Reads the programs of a website and tells what they talk to: data addresses, WebSockets, libraries, caching",
+        "Finds who stands behind a website",
+        "MCP server for AI agents, over standard input and output"
+      ],
+      "image": "{{SITE}}/card.jpg",
+      "installUrl": "https://www.npmjs.com/package/coldblood",
+      "softwareHelp": { "@type": "CreativeWork", "url": "https://github.com/0motionguy/coldblood#readme" },
+      "sameAs": ["https://github.com/0motionguy/coldblood", "https://www.npmjs.com/package/coldblood"],
+      "isPartOf": { "@id": "{{SITE}}/#website" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Coldblood",
+      "codeRepository": "https://github.com/0motionguy/coldblood",
+      "programmingLanguage": ["Blood", "TypeScript"],
+      "runtimePlatform": "Node.js",
+      "license": "https://opensource.org/license/mit",
+      "targetProduct": { "@id": "{{SITE}}/#coldblood" }
+    }
+  ]
+}

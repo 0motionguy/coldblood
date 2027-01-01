@@ -1,0 +1,361 @@
+/// How a sign is written down, so that anybody can read one and add one.
+///
+/// Plain text stands for itself. `(a|b|)` is one of the texts between the bars, here also none. `{path:0-60}` is a run of letters of one kind, as long as
+/// it goes, and shorter where what follows needs it; `{small}` is one such letter and `{word:1-}` one or more. `{edge}` is the place where a word begins.
+/// In front of it all: `~` when capitals count as small letters, `^` when nothing may stand before, `{blank}` when a blank has to. At the end: `$` when
+/// nothing may follow. `{bar}`, `{left}` and `{brace}` are the signs | ( and { themselves.
+///
+/// Of several places the first one counts, and there the first text that fits: what a regular expression would find. A run is never longer than its
+/// pattern says, so a page made for it costs a fixed number of steps a letter.
+namespace site
+
+/// A line of the list that is not written like this.
+@derive(Copy)
+pub struct Unreadable {}
+
+/// Letters of one kind. The last two are everything but the signs that end a tag, or an attribute. A version is more than a number: it is told behind the name.
+@derive(Copy, Eq)
+pub enum Kind { Word, Dash, Path, File, Version, Number, Digit, Hex, Code, Small, Open, Quoted }
+
+priv fn kind_of(name: str) -> Kind fails { Unreadable } {
+    if name == "word" { .Word }
+    else if name == "dash" { .Dash }
+    else if name == "path" { .Path }
+    else if name == "file" { .File }
+    else if name == "version" { .Version }
+    else if name == "number" { .Number }
+    else if name == "digit" { .Digit }
+    else if name == "hex" { .Hex }
+    else if name == "code" { .Code }
+    else if name == "small" { .Small }
+    else if name == "open" { .Open }
+    else if name == "quoted" { .Quoted }
+    else { fail Unreadable {} }
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn word(c: u8) -> bool { digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+pub fn Kind.has(k: Kind, c: u8) -> bool {
+    match k {
+        .Word => word(c),
+        .Dash => word(c) || c == '-',
+        .Path => word(c) || c == '-' || c == '.' || c == '/',
+        .File => word(c) || c == '-' || c == '.' || c == '/' || c == '@',
+        .Version | .Number => digit(c) || c == '.',
+        .Digit => digit(c),
+        .Hex => digit(c) || (c >= 'a' && c <= 'f'),
+        .Code => digit(c) || (c >= 'A' && c <= 'Z'),
+        .Small => c >= 'a' && c <= 'z',
+        .Open => c != '<' && c != '>',
+        .Quoted => c != '<' && c != '>' && c != '"',
+    }
+}
+
+pub enum Step {
+    Text { words: Vec<u8> }
+    OneOf { texts: Vec<Vec<u8>> }
+    Run { kind: Kind, least: u64, most: u64 }
+    Edge
+}
+
+pub struct Form {
+    steps: Vec<Step>
+    /// For every step, the letters that the rest behind it can begin with; none when that can be anything.
+    next: Vec<Vec<u8>>
+    fold: bool
+    begins: bool
+    ends: bool
+    blank: bool
+}
+
+/// A piece of a text; `to` is 0 while there is none.
+@derive(Copy)
+pub struct Span { from: u64 = 0, to: u64 = 0 }
+
+/// The forms a pattern stands for. A group in front of the first run is written out, so that each form begins with letters of its own.
+pub fn forms_of(pattern: str, fold: bool) -> Vec<Form> fails { Unreadable } {
+    let out: Vec<Form> = []
+    for one in spelled(pattern)? {
+        let f = form(one, fold)?
+        out.push(f)
+    }
+    out
+}
+
+priv fn spelled(pattern: str) -> Vec<str> fails { Unreadable } {
+    let p: [u8] = pattern
+    let from: u64 = if pattern.starts_with("{blank}") { 7 } else { 0 }
+    let open = std.bytes.find_byte(p, from, p.len(), '(')
+    if open == p.len() || std.bytes.find_byte(p, from, p.len(), '{') < open { return [pattern.clone()] }
+    let close = std.bytes.find_byte(p, open, p.len(), ')')
+    if close == p.len() { fail Unreadable {} }
+    let out: Vec<str> = []
+    let choices = pattern[open + 1..close].clone()
+    for option in choices.split("|") {
+        for whole in spelled("${pattern[..open]}${option}${pattern[close + 1..]}")? { out.push(whole.clone()) }
+    }
+    out
+}
+
+/// The sign a word in braces stands for, 0 when it is none of them.
+priv fn sign_named(name: str) -> u8 { if name == "bar" { '|' } else if name == "left" { '(' } else if name == "brace" { '{' } else { 0 } }
+
+priv fn form(text: str, fold: bool) -> Form fails { Unreadable } {
+    let p: [u8] = text
+    let f = Form { steps: [], next: [], fold, begins: false, ends: false, blank: false }
+    let at: u64 = 0
+    let to = p.len()
+    if at < to && p[at] == '~' { f.fold = true; at += 1 }
+    if at < to && p[at] == '^' { f.begins = true; at += 1 }
+    if text[at..].starts_with("{blank}") { f.blank = true; at += 7 }
+    if to > at && p[to - 1] == '$' { f.ends = true; to -= 1 }
+    let words: Vec<u8> = []
+    while at < to {
+        let c = p[at]
+        if c != '{' && c != '(' { words.push(c); at += 1; continue }
+        let shut: u8 = if c == '{' { '}' } else { ')' }
+        let end = std.bytes.find_byte(p, at, to, shut)
+        if end == to { fail Unreadable {} }
+        let inside = text[at + 1..end].clone()
+        at = end + 1
+        let plain: u8 = if c == '{' { sign_named(inside) } else { 0 }
+        if plain != 0 { words.push(plain); continue }
+        if words.len() > 0 { f.steps.push(.Text { words: std.mem.take(mut words) }) }
+        if c == '(' {
+            let texts: Vec<Vec<u8>> = []
+            for t in inside.split("|") { texts.push(std.bytes.of_str(t)) }
+            f.steps.push(.OneOf { texts })
+        } else if inside == "edge" {
+            f.steps.push(.Edge)
+        } else {
+            let step = run(inside)?
+            f.steps.push(step)
+        }
+    }
+    if words.len() > 0 { f.steps.push(.Text { words }) }
+    if f.steps.is_empty() { fail Unreadable {} }
+    for i in 0..f.steps.len() {
+        let n = firsts(f, i + 1)
+        f.next.push(n)
+    }
+    f
+}
+
+/// "path:0-60", "word:1-" or "small".
+priv fn run(text: str) -> Step fails { Unreadable } {
+    let p: [u8] = text
+    let colon = std.bytes.find_byte(p, 0, p.len(), ':')
+    let kind = kind_of(text[..colon])?
+    if colon == p.len() { return .Run { kind, least: 1, most: 1 } }
+    let dash = std.bytes.find_byte(p, colon, p.len(), '-')
+    if dash == p.len() { fail Unreadable {} }
+    let least = number(p[colon + 1..dash])?
+    let most = if dash + 1 == p.len() { std.u64.MAX } else { number(p[dash + 1..])? }
+    if most < least { fail Unreadable {} }
+    .Run { kind, least, most }
+}
+
+priv fn number(d: [u8]) -> u64 fails { Unreadable } {
+    if d.len() == 0 || d.len() > 6 { fail Unreadable {} }
+    let x: u64 = 0
+    for i in 0..d.len() {
+        if !digit(d[i]) { fail Unreadable {} }
+        x = x * 10 + (d[i] - '0').to_u64()
+    }
+    x
+}
+
+/// The letters that the steps from `from` on can begin with.
+priv fn firsts(f: Form, from: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in from..f.steps.len() {
+        match f.steps[i] {
+            .Edge => { continue }
+            .Text { words } => { first(mut out, words[0], f.fold) }
+            .OneOf { texts } => {
+                for t in texts {
+                    if t.len() == 0 { return [] }
+                    first(mut out, t[0], f.fold)
+                }
+            }
+            .Run { .. } => { return [] }
+        }
+        return out
+    }
+    out
+}
+
+priv fn first(mut out: Vec<u8>, c: u8, fold: bool) {
+    out.push(c)
+    if fold && c >= 'a' && c <= 'z' { out.push(c - 32) }
+}
+
+/// Whether these letters stand at `at`.
+priv fn here(words: [u8], d: [u8], at: u64, fold: bool) -> bool {
+    if words.len() > d.len() - at { return false }
+    for i in 0..words.len() {
+        let c = d[at + i]
+        if c != words[i] && !(fold && c >= 'A' && c <= 'Z' && c + 32 == words[i]) { return false }
+    }
+    true
+}
+
+/// How many letters a byte of UTF-8 begins, as JavaScript counts them: none inside a letter, two for the ones beyond U+FFFF.
+priv fn letters_of(c: u8) -> u64 { if c & 0xC0 == 0x80 { 0 } else if c >= 0xF0 { 2 } else { 1 } }
+
+/// Where the text that begins at `at` and fits the steps from `i` on ends. `told`: the last run of a version in it, or with `any` the last run at all.
+priv fn fits(f: Form, i: u64, d: [u8], at: u64, any: bool, mut told: Span) -> Option<u64> {
+    if i == f.steps.len() { return if f.ends && at < d.len() { .None } else { .Some(at) } }
+    match f.steps[i] {
+        .Text { words } => if here(words, d, at, f.fold) { fits(f, i + 1, d, at + words.len(), any, mut told) } else { .None },
+        .OneOf { texts } => {
+            for t in texts {
+                if !here(t, d, at, f.fold) { continue }
+                if fits(f, i + 1, d, at + t.len(), any, mut told) is .Some(end) { return .Some(end) }
+            }
+            .None
+        }
+        .Edge => if at > 0 && Kind.Dash.has(d[at - 1]) { .None } else { fits(f, i + 1, d, at, any, mut told) },
+        .Run { kind, least, most } => {
+            let end = at
+            let n: u64 = 0
+            while end < d.len() && kind.has(d[end]) {
+                let more = letters_of(d[end])
+                if n + more > most { break }
+                n += more
+                end += 1
+            }
+            if n < least { return .None }
+            let next: [u8] = f.next[i]
+            loop {
+                if next.len() == 0 || (end < d.len() && among(next, d[end])) {
+                    if fits(f, i + 1, d, end, any, mut told) is .Some(whole) {
+                        if told.to == 0 && end > at && (any || kind is .Version) { told = Span { from: at, to: end } }
+                        return .Some(whole)
+                    }
+                }
+                if end == at { return .None }
+                // One letter less.
+                end -= 1
+                while d[end] & 0xC0 == 0x80 { end -= 1 }
+                let less = letters_of(d[end])
+                if n < least + less { return .None }
+                n -= less
+            }
+        }
+    }
+}
+
+priv fn among(few: [u8], c: u8) -> bool {
+    for i in 0..few.len() { if few[i] == c { return true } }
+    false
+}
+
+/// A version without the dots around it, nothing when no digit is left: "3.7.1." out of jquery-3.7.1.min.js.
+priv fn version_in(d: [u8], told: Span) -> str {
+    let from = told.from
+    let to = told.to
+    while from < to && d[from] == '.' { from += 1 }
+    while to > from && d[to - 1] == '.' { to -= 1 }
+    std.text.from_utf8_lossy(d[from..to])
+}
+
+/// Whether the form stands anywhere in a short text, and the version that it tells there.
+pub fn Form.in_text(f: Form, d: [u8]) -> Option<str> {
+    let last = if f.begins { 0 } else { d.len() }
+    for at in 0..last + 1 {
+        let told = Span {}
+        if fits(f, 0, d, at, false, mut told).is_some() { return .Some(version_in(d, told)) }
+    }
+    .None
+}
+
+/// How many bytes the blank at `at` has, as JavaScript knows blanks; 0 when there is none.
+pub fn blank_at(d: [u8], at: u64) -> u64 {
+    let c = d[at]
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 0xC2 { return 0 }
+    if c == 0xC2 { return if at + 1 < d.len() && d[at + 1] == 0xA0 { 2 } else { 0 } }
+    if at + 2 >= d.len() { return 0 }
+    let b = d[at + 1]
+    let e = d[at + 2]
+    if c == 0xE2 && ((b == 0x80 && (e <= 0x8A || e == 0xA8 || e == 0xA9 || e == 0xAF)) || (b == 0x81 && e == 0x9F)) { return 3 }
+    if (c == 0xE1 && b == 0x9A && e == 0x80) || (c == 0xE3 && b == 0x80 && e == 0x80) || (c == 0xEF && b == 0xBB && e == 0xBF) { return 3 }
+    0
+}
+
+priv fn blank_before(d: [u8], at: u64) -> bool {
+    for n in 1..4u64 { if at >= n && blank_at(d, at - n) == n { return true } }
+    false
+}
+
+/// On one line and not longer than `most` letters, with "…" for the rest.
+pub fn short(text: str, most: u64) -> str {
+    let d: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(128)
+    let n: u64 = 0
+    // Where the letters end that stay when there are too many.
+    let cut: u64 = 0
+    let blank = false
+    let at: u64 = 0
+    while at < d.len() && n <= most {
+        let skip = blank_at(d, at)
+        if skip > 0 { blank = out.len() > 0; at += skip; continue }
+        if blank {
+            blank = false
+            out.push_byte(' ')
+            n += 1
+            if n < most { cut = out.len() }
+        }
+        let from = at
+        n += letters_of(d[at])
+        at += 1
+        while at < d.len() && d[at] & 0xC0 == 0x80 { at += 1 }
+        out.push_bytes(d[from..at])
+        if n < most { cut = out.len() }
+    }
+    if n > most {
+        out.truncate(cut)
+        out.push_str("…")
+    }
+    out.into_str_lossy()
+}
+
+/// What a pattern finds in a text, and the version it tells, for the tests.
+priv fn found(pattern: str, text: str) -> str fails { Unreadable } {
+    let d: [u8] = text
+    for f in forms_of(pattern, false)? {
+        for at in 0..d.len() + 1 {
+            let told = Span {}
+            if fits(f, 0, d, at, false, mut told) is .Some(end) { return "${std.text.from_utf8_lossy(d[at..end])}|${version_in(d, told)}" }
+        }
+    }
+    "-"
+}
+
+test "a pattern says what a regular expression would" {
+    assert found("/_next/static/{path:0-60}", "x /_next/static/a/b-c.js?v")? == "/_next/static/a/b-c.js|"
+    assert found("~jquery{file:0-30}.js", "a/jQuery-3.7.1.min.js.map")? == "jQuery-3.7.1.min.js|"
+    assert found("class=\"{quoted:0-400}{edge}(sm|md|lg):{small}{dash:0-}", "<p class=\"a lg:b md:flex-1 asm:x\">")? == "class=\"a lg:b md:flex-1|"
+    assert found("ng-version=\"{version:1-12}\"", "ng-version=\"17.0.1\"")? == "ng-version=\"17.0.1\"|17.0.1"
+    assert found("ng-version=\"{version:1-12}\"", "ng-version=\"\"")? == "-"
+    assert found("{word:2-2}x", "abcx")? == "bcx|"
+    assert found("~jquery(-|@|/){version:3-12}", "/jQuery-3.7.1.min.js")? == "jQuery-3.7.1.|3.7.1"
+    assert found("{number:1-}s", "0.25s")? == "0.25s|"
+    assert found("a{bar}b{left}c{brace}", "xa|b(c{y")? == "a|b(c{|"
+}
+
+test "what is not written like this is refused" {
+    for bad in ["{path:0-60", "a(b|c", "{nothing}", "{path:9-1}", "{path:x-1}", "^"] {
+        assert (try forms_of(bad, false)).ok().is_none()
+    }
+}
+
+test "on one line, and cut where it is too long" {
+    assert short("  a \n\t b  ", 110) == "a b"
+    assert short("abcdef", 6) == "abcdef"
+    assert short("abcdefg", 6) == "abcde…"
+    assert short("abcdef  ", 6) == "abcdef"
+    assert short("äöüäöüä", 6) == "äöüäö…"
+}

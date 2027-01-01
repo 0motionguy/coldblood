@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.0motionguy/coldblood",
+  "title": "Coldblood",
+  "description": "Web pages, PDFs, Office files as clean Markdown, and what a site is built with. Local, no key.",
+  "version": "0.1.0",
+  "websiteUrl": "https://coldblood.dev",
+  "repository": { "url": "https://github.com/0motionguy/coldblood", "source": "github" },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "coldblood",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

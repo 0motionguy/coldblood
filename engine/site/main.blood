@@ -1,0 +1,63 @@
+/// What a website is built with, who stands behind it, and the two files that it writes for programs, called from JavaScript (src/autopsy.ts, src/contacts.ts,
+/// src/robots.ts). Needs nothing from its host: no files, no network, no clock.
+///
+/// The question stands in the first `bytes` bytes of `buffer`, and the answer is written over it: by then the question has been read, and one buffer serves
+/// both ways. Each export tells the length of its answer; when that is more than `buffer` holds, the question is untouched and the caller asks again with a
+/// larger one.
+namespace site
+
+/// Reads the list of signs in (table.blood). The host keeps the number it gets and hands it back with every question; 0 when a line cannot be read.
+@export("site_new")
+pub fn site_new(list: [u8]) -> u64 {
+    let text = std.bytes.to_str(list) ?? return 0
+    let .Some(s) = (try Signs.new(text)).ok() else { return 0 }
+    std.hot.box_new<Signs>(s)
+}
+
+/// The signs that stand in a page, UTF-8, or with `plain` in a text that is none and counts as a whole (say in signs.blood).
+@export("site_in")
+pub fn site_in(table: u64, mut buffer: [u8], bytes: u32, plain: u32) -> u32 {
+    let text = std.hot.with_box<Signs, std.bytes.Bytes>(table, { s => say(buffer[..bytes], if plain != 0 { s.scan(buffer[..bytes]) } else { s.scan_page(buffer[..bytes]) }) })
+    give(text, mut buffer)
+}
+
+/// The findings, out of those signs, the headers, the cookies and the name records (Signs.tell); "null" when the question is not JSON.
+@export("site_tell")
+pub fn site_tell(table: u64, mut buffer: [u8], bytes: u32) -> u32 {
+    let asked = std.json.Value.parse_bytes(buffer[..bytes]) ?? return give("null", mut buffer)
+    let text = std.hot.with_box<Signs, std.bytes.Bytes>(table, { s => s.tell(asked) })
+    give(text, mut buffer)
+}
+
+/// robots.txt, taken apart (files.blood).
+@export("site_robots")
+pub fn site_robots(mut buffer: [u8], bytes: u32) -> u32 {
+    let text = robots(buffer[..bytes])
+    give(text, mut buffer)
+}
+
+/// The addresses of a sitemap; "null" when it is none (files.blood).
+@export("site_sitemap")
+pub fn site_sitemap(mut buffer: [u8], bytes: u32) -> u32 {
+    let text = sitemap(buffer[..bytes])
+    give(text, mut buffer)
+}
+
+/// Who stands behind a website, as this page says it (contacts.blood); `text`: the same page as Markdown.
+@export("site_contacts")
+pub fn site_contacts(mut buffer: [u8], bytes: u32, text: [u8]) -> u32 {
+    let answer = who(buffer[..bytes], text)
+    give(answer, mut buffer)
+}
+
+/// What the head or the foot of a page says that the page does not (foot.blood); `known`: what is told already.
+@export("site_foot")
+pub fn site_foot(mut buffer: [u8], bytes: u32, known: [u8]) -> u32 {
+    let answer = foot(buffer[..bytes], known)
+    give(answer, mut buffer)
+}
+
+priv fn give(text: [u8], mut out: [u8]) -> u32 {
+    if text.len() <= out.len() { let _ = out.copy_bytes(text) }
+    text.len().to_u32()
+}

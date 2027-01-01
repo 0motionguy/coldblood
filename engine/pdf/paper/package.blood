@@ -1,0 +1,7 @@
+/// What stands on a page of paper, as Markdown. This package is Coldblood's; it only asks the engine beside it for the words of a page and their places.
+Package {
+    name: "paper"
+    src: "."
+    caps: []
+    deps: [Dep { name: "bpypdf", caps: [] }]
+}

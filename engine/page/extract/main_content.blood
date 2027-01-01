@@ -1,0 +1,1898 @@
+/// Which part of a page is its content. One pass counts what stands under every element, the counts pick the main block, and
+/// clutter inside it is marked. The word lists and the weights follow Defuddle (MIT, Copyright (c) 2025 Steph Ango).
+namespace extract
+
+/// What stands under one element.
+@derive(Copy)
+priv struct Count {
+    words: u32 = 0
+    chars: u32 = 0
+    linked: u32 = 0
+    commas: u32 = 0
+    paras: u32 = 0
+    items: u32 = 0
+    links: u32 = 0
+    lists: u32 = 0
+    heads: u32 = 0
+    head_words: u32 = 0
+    /// Words inside h2, h3 and h4, and how many there are.
+    subs: u32 = 0
+    sub_words: u32 = 0
+    imgs: u32 = 0
+    pres: u32 = 0
+    tables: u32 = 0
+    figures: u32 = 0
+    h1: u32 = 0
+    /// Headings that announce something else than content, and page titles.
+    navheads: u32 = 0
+    /// Headings that are links.
+    away: u32 = 0
+    titles: u32 = 0
+    social: u32 = 0
+    /// Words that stand in sentences: in texts of ten words and more.
+    said: u32 = 0
+    /// Bytes on buttons that are no links, and boxes to tick or to fill in.
+    pressed: u32 = 0
+    fields: u32 = 0
+    /// Prices, phone numbers and addresses to write to; and times of the day.
+    facts: u32 = 0
+    times: u32 = 0
+    /// Of the facts, those one reaches somebody with.
+    reach: u32 = 0
+    /// Texts of posts, on a page that is a thread.
+    posts: u32 = 0
+    /// Nodes in the subtree, with the element itself.
+    size: u32 = 1
+}
+
+/// One shown node: which, the place of the element around it, where its count stands, and what it is.
+@derive(Copy)
+priv struct Spot { node: base.NodeId, up: u32, count: u32, tag: Tag, what: What = .Element }
+
+@derive(Copy, Eq)
+priv enum What { Element, Text, Other }
+
+/// The shown nodes in document order. A subtree is the stretch [i, i + size).
+priv struct Plan {
+    at: Vec<Spot> = []
+    /// The first belongs to all blank texts.
+    n: Vec<Count> = []
+    gone: Vec<bool> = []
+    /// Consent notices, which stand in no list above.
+    cut: Vec<base.NodeId> = []
+    top: u32 = 0
+    /// The page is read as a browser without scripts shows it, and with the page itself when that is hidden until a script has run.
+    scriptless: bool = false
+    loose: bool = false
+    listing: bool = false
+    /// Some shops, all on Odoo among them, make every product a <form> with its name, its picture and the button to buy it.
+    goods_forms: bool = false
+    /// The places of the <body>, the main part and all forms, and of all elements that a name or a tag makes a candidate for the content.
+    body: u32 = 0xffff_ffff
+    main: u32 = 0xffff_ffff
+    forms: Vec<u32> = []
+    marked: Vec<u32> = []
+}
+
+const NO_PLACE: u32 = 0xffff_ffff
+
+/// Many words looked for at once: every word sits in a chain by its first two bytes, counted from 1. Made when this is compiled.
+priv struct Words { text: [u8; 512], from: [u16; 40], to: [u16; 40], next: [u8; 40], head: [u8; 256] }
+
+@inline
+priv fn slot2(a: u8, b: u8) -> u64 { ((a.to_u32() * 33 + b.to_u32()) & 255).to_u64() }
+
+priv fn word_list(words: str) -> Words {
+    let w = Words { text: [0; 512], from: [0; 40], to: [0; 40], next: [0; 40], head: [0; 256] }
+    let list: [u8] = words
+    let k: u64 = 0
+    let at: u64 = 0
+    while at < list.len() {
+        let end = at
+        while end < list.len() && list[end] != '|' { w.text[end] = list[end]; end += 1 }
+        w.from[k] = at.to_u16()
+        w.to[k] = end.to_u16()
+        let h = slot2(list[at], list[at + 1])
+        w.next[k] = w.head[h]
+        w.head[h] = (k + 1).to_u8()
+        k += 1
+        at = end + 1
+    }
+    w
+}
+
+@inline
+priv fn wordish(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c >= 128 }
+
+/// Bits of the words found in `s`, which is lower case. `whole`: only as words of their own. `all` stops at the first otherwise.
+priv fn find_words(w: Words, s: [u8], whole: bool, all: bool) -> u64 {
+    let bits: u64 = 0
+    if s.len() < 2 { return 0 }
+    for i in 0..s.len() - 1 {
+        let k = w.head[slot2(s[i], s[i + 1])].to_u64()
+        while k != 0 {
+            let a = w.from[k - 1].to_u64()
+            let n = w.to[k - 1].to_u64() - a
+            if i + n <= s.len() && same_bytes(w.text, a, s, i, n) && (!whole || ((i == 0 || !wordish(s[i - 1])) && (i + n == s.len() || !wordish(s[i + n])))) {
+                bits |= 1u64 << (k - 1)
+                if !all { return bits }
+            }
+            k = w.next[k - 1].to_u64()
+        }
+    }
+    bits
+}
+
+@inline
+priv fn same_bytes(a: [u8], i: u64, b: [u8], j: u64, n: u64) -> bool {
+    for x in 0..n { if a[i + x] != b[j + x] { return false } }
+    true
+}
+
+const CLUTTER: str = "a-statement|activitypub|actioncall|adcontainer|addcomment|addtoany|advert|adlayout|ad-tldr|ad-placement|adplacehold|ads-container|_ad_|adblock_|adunit|after_content|after_main_article|afterpost|allterms|-alert-|alert-box|_archive|around-the-web|aroundpages|article-author|article-badges|article-banner|article-bottom|article-category|article-card|article-citation|article-continues|article__copy|article_date|article-date|article-end|articleheader|article_header|article-header|article__header|article__hero|article__info|article-info|article-meta|article_meta|article__meta|articlename|article-subject|article_subject|article-snippet|article-separator|article--share|article-share|article--topics|article-tools|articletags|article-tags|articletitle|article-title|article_title|articletopics|article-topics|article-actions|article--lede|articlewell|associated-people|ambient-video__button|audio-card|beyondwords|about-author|author-bio|author-box|author-info|author_info|authorm|author-mini-bio|author-name|author-publish-info|authored-by|avatar|back-to-top|backlink_container|backlinks-section|bio-block|biobox|blog-pager|bookmark-|-bookmark|bottominfo|bottomnav|bottom-of-article|bottom-wrapper|brand-bar|bcrumb|breadcrumb|brdcrumb|crumbs|bubblewrapper|button-wrapper|buttons-container|btn-|-btn|byline|captcha|card-text|card-media|card-post|carouselcontainer|carousel-container|cat_header|cat-overlay|catlinks|_categories|card-author|card-content|chapter-list|collections|comments|commentbox|comment-button|commentcomp|comment-content|comment-count|comment-form|comment-number|comment-respond|comment-thread|comment-wrap|complementary|consent|contact-|contactus|content-card|copycontent|copy-tooltip|content-topics|contentpromo|context-bar|context-widget|core-collateral|cover-image|cover-photo|cover-wrap|created-date|creative-commons_|c-subscribe|_cta|-cta|cta-|cta_|current-issue|custom-list-number|dateline|dateheader|date-header|date-pub|disclaimer|disclosure|discussion|discuss_|-dismiss|disqus|donate|donation|dropdown|editorial_contact|editorial-contact|elementor-shortcode|eletters|emailsignup|emoji-bar|engagement-widget|enhancement-|entry-categories|entry-date|entry-title|entry-utility|-error|error-|eyebrow|expand-reduce|external-anchor|externallinkembedwrapper|extra-services|extra-title|facebook|fancy-box|favorite|featured-content|feature_feed|feedback|feed-links|field-site-sections|filed|fixheader|floating-vid|follower|footer|footnote-back|footnoteback|form-group|for-you|frontmatter|further-reading|fullbleedheader|gallery-count|gated-popup|gh-feed|gist-meta|goog-|graph-view|hamburger|hawk-|header-pattern|hide-for-print|hide-print|hidden-print|hidden-sidenote|hidden-accessibility|home-link|icon-sidebar|inarticle-ad|infoline|inline-topic|instacartintegration|interlude|interaction|itemendrow|intro-date|invisible|jp-no-solution|jp-relatedposts|jswarning|js-warning|jumplink|jump-to-|keepreading|keep-reading|keep_reading|keyword_wrap|kicker|labstab|-labels|language-name|lastupdated|latest-content|-ledes-|-license|license-|lightbox-popup|like-button|link-box|links-grid|links-title|listing-dynamic-terms|list-tags|live-blog-header-live-label|listinks|loading|loa-info|ltx_role_refnum|ltx_tag_bibitem|ltx_error|masthead|marketing|media-card|media-inquiry|-menu|menu-|metadata|meta-bottom|meta-date|meta-row|might-like|minibio|mod-paywall|_modal|-modal|more-|morenews|morestories|more_wrapper|most-read|move-helper|mw-editsection|mw-cite-backlink|mw-indicators|mw-jump-link|nav-|nav_|navcontainer|navigation-post|next-|next_prev|no-script|newsgallery|news-story-title|newsletter_|newsletterbanner|newslettercontainer|newsletter-form|newsletter-signup|newslettersignup|newsletterwidget|newsletterwrapper|not-found|notessection|nomobile|noprint|onward-journey|open-slideshow|originally-published|osano-cm|other-blogs|outline-view|pagefoot|pagehead|page-header|page-title|paywall_message|-partners|permission-|plea|popular|popup_links|pop_stories|pop-up|post__author|post-author|post-bottom|post__category|postcomment|postdate|post-date|post_date|post-details|post-feeds|postinfo|post-info|post_info|post-inline-date|post-links|postlist|post_list|post_meta|post-meta|postmeta|post_more|postnavi|post-navigation|postpath|post-preview|postsnippet|post_snippet|post-snippet|post-subject|posttax|post-tax|post_tax|posttag|post-tag|post_time|posttitle|post-title|post_title|post__title|post-ufi-button|prev-post|prevnext|prev_next|prev-next|previousnext|press-inquiries|print-none|print-header|print:hidden|privacy-notice|privacy-settings|profile|promo_article|promo-bar|promo-box|pubdate|pub_date|pub-date|publish_date|publish-date|publication-date|publicationname|qr-code|qr_code|quick_up|_rail|ratingscontainer|ratingssection|reactions|read_also|readmore|read-next|read_next|read_time|read-time|reading_time|reading-time|reading-list|recent-|recentpost|recent_post|recommend|redirectedfrom|recirc|register|-relance|relevant|relposts|reversefootnote|rightcol|_rss|rss-link|rubricwrapper|scroll_to|scroll-to|_search|-search|section-nav|series-banner|share-box|sharedaddy|share-icons|sharelinks|share-links|share-post|share-print|share-section|share-text|sharing_|shariff-|shortcode-id|show-for-print|sidebartitle|sidebar-content|sidebar-element|sidebar-wrapper|sideitems|sidebar-author|sidebar-item|side-box|sign-in-gate|similar-|similar_|similars-|site-index|site-header|siteheader|site-name|site-wordpress|skip-content|skip-to-content|skip-link|-slider|slug-wrap|social-author|social-button|social-shar|social-date|speechify-ignore|speedbump|sponsor|springercitation|_stats|sticky-social|story-date|story-navigation|storyreadtime|storysmall|storypublishdate|subject-label|submenu|-subscribe-|subscriber-drive|subscription-|_tags|tags__item|tag_list|tag-list|tag-module|takeaways|taxonomy|table-of-contents|tblc|tabs-|terminaltout|time-rubric|timestamp|time-read|time-to-read|tip_off|-ticker|tiptout|-tout-|toc-container|toggle-caption|tooltip-content|topbar|subnavbar|topic-authors|topic-list|topic-subnav|top-wrapper|tree-item|trending|trust-feat|trust-badge|trust-project|chakra-badge|twiblock|u-hide|upsell|vid_carousel|viewbottom|view-language|yarpp-related|welcomebox|widget_pages|window__widget|w-form-done|w-form-fail|cookie-law|cookie_law|-comment-|-comment "
+priv const NAV: Words = word_list("advertisement|all rights reserved|banner|cookie|comments|copyright|follow me|follow us|footer|header|homepage|login|menu|more articles|more like this|most read|nav|navigation|newsletter|popular|privacy|recommended|register|related|responses|share|sidebar|sign in|sign up|signup|social|sponsored|subscribe|terms|trending")
+
+
+/// What is counted in one text.
+@derive(Copy)
+priv struct Tally { words: u32 = 0, chars: u32 = 0, commas: u32 = 0, times: u32 = 0, facts: u8 = 0, reach: u8 = 0 }
+
+/// Words and commas in a text, sixteen bytes at a time. Scripts without spaces count a word for every six bytes.
+priv fn tally(s: [u8]) -> Tally { tally_in(s, 0, s.len()) }
+
+/// The same for `all[from..to]`: what stands behind it is read along and not counted.
+@overflow(wrap)
+priv fn tally_in(all: [u8], from: u64, to: u64) -> Tally {
+    let c = Tally {}
+    let wide: u32 = 0
+    let odd: u32 = 0
+    // Whether the byte before belongs to a word.
+    let inside: u32 = 0
+    let i = from
+    while i < to {
+        let own: u32 = if i + 16 <= to { 0xFFFF } else { (1u32 << (to - i).to_u32()) - 1 }
+        let v = if i + 16 <= all.len() { std.simd.u8x16.load(all, i) } else { std.simd.u8x16.load_tail(all[..to], i, ' ') }
+        // Blank as `is_ws` has it: a space, or 9 to 13 but not 11.
+        let blank = (v == std.simd.u8x16.splat(' ')) | (std.simd.u8x16.in_range(v, 9, 13) & (v != std.simd.u8x16.splat(11)))
+        let ink = ~blank.bitmask() & own
+        if ink != 0 {
+            c.chars += ink.popcount()
+            c.words += (ink & ~(ink << 1 | inside)).popcount()
+            c.commas += ((v == std.simd.u8x16.splat(',')).bitmask() & own).popcount()
+            wide += ((v >= std.simd.u8x16.splat(0xe3)).bitmask() & own).popcount()
+            odd |= (std.simd.u8x16.in_range(v, '0', '9') | (v == std.simd.u8x16.splat('$')) | (v == std.simd.u8x16.splat(0xc2)) | (v == std.simd.u8x16.splat(0xe2))).bitmask() & own
+        }
+        inside = ink >> 15
+        i += 16
+    }
+    if c.chars == 0 { return c }
+    if wide > c.words { c.words = wide / 2 + c.words }
+    if odd > 0 { note_facts(all[from..to], mut c) }
+    // The currency in a box of its own, behind its number: "Ft".
+    else if c.words == 1 && c.chars <= 6 {
+        let a = from
+        while is_ws(all[a]) { a += 1 }
+        if money(all, a, a + c.chars.to_u64()) { c.facts = 1 }
+    }
+    c
+}
+
+@inline(always)
+priv fn counted(t: Tally) -> Count {
+    Count { words: t.words, chars: t.chars, commas: t.commas, said: if t.words >= 10 { t.words } else { 0 }, facts: t.facts.to_u32(), times: t.times, reach: t.reach.to_u32() }
+}
+
+priv fn count_text(s: [u8]) -> Count { counted(tally(s)) }
+
+@inline
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// A price, a phone number, a time: what people come to a page for.
+priv fn note_facts(s: [u8], mut c: Tally) {
+    let n = s.len()
+    let any = false
+    let sign = false
+    // The number that is running, with the blanks, dots and brackets inside a phone number.
+    let run: u32 = 0
+    let from: u64 = 0
+    let gap: u32 = 0
+    let i: u64 = 0
+    while i < n {
+        // Outside of a number only a digit or a sign of money counts: on to the next, sixteen letters at a time.
+        if run == 0 {
+            while i + 16 <= n {
+                let v = std.simd.u8x16.load(s, i)
+                let m = (std.simd.u8x16.in_range(v, '0', '9') | (v == std.simd.u8x16.splat('$')) | (v == std.simd.u8x16.splat(0xc2)) | (v == std.simd.u8x16.splat(0xe2))).bitmask()
+                if m != 0 { i += m.trailing_zeros().to_u64(); break }
+                i += 16
+            }
+            if i == n { break }
+        }
+        let b = s[i]
+        if digit(b) {
+            any = true
+            if !sign && (i == 0 || !digit(s[i - 1])) { sign = money_before(s, i) }
+            if !sign && (i + 1 == n || !digit(s[i + 1])) { sign = money_after(s, i + 1) }
+            if run == 0 { from = i }
+            run += 1
+            gap = 0
+            let next = if i + 1 < n { s[i + 1] } else { ' ' }
+            if next == ':' && i + 3 < n && digit(s[i + 2]) && digit(s[i + 3]) { c.times += 1 }
+            // 09.00 - 21.00
+            if next == '.' && run < 3 && i + 3 < n && s[i + 3] == '0' && (s[i + 2] == '0' || s[i + 2] == '3') && goes_on(s, i + 4) { c.times += 2 }
+            // 9am, 9 pm, 17 Uhr, 12h30
+            let j = i + 1
+            if j < n && s[j] == ' ' { j += 1 }
+            if j < n && !digit(next) {
+                let x = lower(s[j])
+                let y = if j + 1 < n { lower(s[j + 1]) } else { ' ' }
+                let z = if j + 2 < n { lower(s[j + 2]) } else { ' ' }
+                if (x == 'a' || x == 'p') && ((y == 'm' && !(z >= 'a' && z <= 'z')) || (y == '.' && z == 'm')) { c.times += 1 }
+                // "ab 18 Uhr" is a time of opening by itself.
+                if x == 'u' && y == 'h' && z == 'r' { c.times += 2 }
+                if x == 'h' && j == i + 1 && !(y >= 'a' && y <= 'z') { c.times += 1 }
+            }
+        } else {
+            if b == '$' { let j = i + 1; if j < n && s[j] == ' ' { j += 1 }; if j >= n || digit(s[j]) { sign = true } }
+            // £ ¥, and the signs from ₠ to ₿ with € and ₹ among them
+            if b == 0xc2 && i + 1 < n && (s[i + 1] == 0xa3 || s[i + 1] == 0xa5) { sign = true }
+            if b == 0xe2 && i + 2 < n && s[i + 1] == 0x82 && s[i + 2] >= 0xa0 && s[i + 2] < 0xc0 { sign = true }
+            if run > 0 {
+                gap += 1
+                if !(b == ' ' || b == '-' || b == '.' || b == '(' || b == ')' || b == '/') || gap > 3 {
+                    if phone(s, from, run) { c.facts = 1; c.reach = 1 }
+                    run = 0
+                }
+            }
+        }
+        i += 1
+    }
+    if run > 0 && phone(s, from, run) { c.facts = 1; c.reach = 1 }
+    if sign && (any || c.chars <= 6) || c.chars <= 14 && amount(s) { c.facts = 1 }
+}
+
+/// Nothing but a number with two decimals, as 5,50 or 23,094.00: many menus write their prices without a currency, and shops put it in a box of its own.
+priv fn amount(s: [u8]) -> bool {
+    let i: u64 = 0
+    let n = s.len()
+    while i < n && is_ws(s[i]) { i += 1 }
+    while n > i && (is_ws(s[n - 1]) || s[n - 1] == '*') { n -= 1 }
+    if n < i + 4 || !digit(s[i]) || !digit(s[n - 1]) || !digit(s[n - 2]) || !(s[n - 3] == '.' || s[n - 3] == ',') { return false }
+    // Up to the decimals only digits, in groups of three when there is a mark between them.
+    let run: u32 = 0
+    let marked = false
+    for k in i..n - 3 {
+        if digit(s[k]) { run += 1; if run > (if marked { 3 } else { 6 }) { return false } }
+        else if s[k] == ',' || s[k] == '.' || s[k] == '\'' || s[k] == ' ' { if run == 0 || run > 3 || marked && run != 3 { return false }; marked = true; run = 0 }
+        else { return false }
+    }
+    !marked || run == 3
+}
+
+/// Money that is written in letters, beside its number: "1699,00 zł", "85,- kr", "CHF 24.50".
+const MONEY: [str; 75] = [
+    "zł", "kr", "kč", "chf", "eur", "usd", "gbp", "aud", "nzd", "cad", "sgd", "hkd", "pln", "sek", "nok", "dkk", "czk", "huf", "ft", "ron", "lei", "aed", "inr", "thb", "myr", "rm", "zar", "rp", "rs"
+    "ksh", "kes", "ngn", "ghs", "tsh", "tzs", "ush", "ugx", "rwf", "fcfa", "cfa", "xof", "xaf", "mad", "dh", "dhs", "egp", "tnd", "sar", "qar", "kwd", "bhd", "omr", "ils", "tl", "rub", "руб", "uah", "грн", "bgn", "лв", "rsd", "isk"
+    "mxn", "ars", "clp", "brl", "uyu", "idr", "php", "pkr", "lkr", "bdt", "krw", "jpy", "vnd",
+]
+
+/// The same as numbers, each word its letters, in a table with room between them.
+priv const MONEY_TABLE: [u64; 256] = money_table()
+
+priv fn money_table() -> [u64; 256] {
+    let t: [u64; 256] = [0; 256]
+    for w in MONEY {
+        let key = word_key(w, 0, w.len())
+        let at = money_slot(key)
+        while t[at] != 0 { at = (at + 1) & 255 }
+        t[at] = key
+    }
+    t
+}
+
+@inline
+@overflow(wrap)
+priv fn money_slot(key: u64) -> u64 { (key * 0x9E37_79B9_7F4A_7C15) >> 56 }
+
+/// At most eight letters as a number, capitals of ASCII as small ones.
+@inline
+@overflow(wrap)
+priv fn word_key(s: [u8], from: u64, to: u64) -> u64 {
+    let key: u64 = 0
+    for i in from..to { key = key << 8 | lower(s[i]).to_u64() }
+    key
+}
+
+priv fn money(s: [u8], from: u64, to: u64) -> bool {
+    if to < from + 2 || to > from + 6 { return false }
+    let key = word_key(s, from, to)
+    let at = money_slot(key)
+    while MONEY_TABLE[at] != 0 {
+        if MONEY_TABLE[at] == key { return true }
+        at = (at + 1) & 255
+    }
+    false
+}
+
+priv fn money_after(s: [u8], from: u64) -> bool {
+    let j = from
+    while j < s.len() && j < from + 5 && (s[j] == ' ' || s[j] == ',' || s[j] == '.' || s[j] == '-' || s[j] == 0xc2 || s[j] == 0xa0) { j += 1 }
+    let k = j
+    while k < s.len() && k < j + 7 && wordish(lower(s[k])) { k += 1 }
+    money(s, j, k)
+}
+
+priv fn money_before(s: [u8], to: u64) -> bool {
+    let k = to
+    while k > 0 && k + 3 > to && (s[k - 1] == ' ' || s[k - 1] == '.' || s[k - 1] == 0xa0 || s[k - 1] == 0xc2) { k -= 1 }
+    let j = k
+    while j > 0 && j + 7 > k && wordish(lower(s[j - 1])) { j -= 1 }
+    // South Africa's rand is one letter: "R 1,299.00", "R899".
+    money(s, j, k) || k == j + 1 && s[j] == 'R' && to + 1 < s.len() && (digit(s[to + 1]) || s[to + 1] == ',' || s[to + 1] == '.')
+}
+
+/// Whether a dash and another number follow.
+priv fn goes_on(s: [u8], from: u64) -> bool {
+    let j = from
+    while j < s.len() && s[j] == ' ' { j += 1 }
+    if j < s.len() && s[j] == '-' { j += 1 } else if j + 2 < s.len() && s[j] == 0xe2 && s[j + 1] == 0x80 && (s[j + 2] == 0x93 || s[j + 2] == 0x94) { j += 3 } else { return false }
+    while j < s.len() && s[j] == ' ' { j += 1 }
+    j < s.len() && digit(s[j])
+}
+
+/// Nine to fifteen digits that do not begin like a date.
+priv fn phone(s: [u8], from: u64, digits: u32) -> bool {
+    if digits < 9 || digits > 15 { return false }
+    !(from + 4 < s.len() && ((s[from] == '1' && s[from + 1] == '9') || (s[from] == '2' && s[from + 1] == '0')) && digit(s[from + 2]) && digit(s[from + 3]) && !digit(s[from + 4]))
+}
+
+/// `add` for a text.
+@inline
+@overflow(wrap)
+priv fn add_text(mut a: Count, b: Tally) {
+    a.size += 1
+    if b.words == 0 { return }
+    a.words += b.words
+    a.chars += b.chars
+    a.commas += b.commas
+    if b.words >= 10 { a.said += b.words }
+    a.facts += b.facts.to_u32()
+    a.times += b.times
+    a.reach += b.reach.to_u32()
+}
+
+/// `add` for two in one list, `n[i]` to `n[u]`. In place: a copy of so large a struct is a call.
+@inline
+@overflow(wrap)
+priv fn add_up(mut n: [Count], u: u64, i: u64) {
+    n[u].words += n[i].words
+    n[u].chars += n[i].chars
+    n[u].linked += n[i].linked
+    n[u].commas += n[i].commas
+    n[u].paras += n[i].paras
+    n[u].items += n[i].items
+    n[u].links += n[i].links
+    n[u].lists += n[i].lists
+    n[u].heads += n[i].heads
+    n[u].head_words += n[i].head_words
+    n[u].subs += n[i].subs
+    n[u].sub_words += n[i].sub_words
+    n[u].imgs += n[i].imgs
+    n[u].pres += n[i].pres
+    n[u].tables += n[i].tables
+    n[u].figures += n[i].figures
+    n[u].h1 += n[i].h1
+    n[u].navheads += n[i].navheads
+    n[u].away += n[i].away
+    n[u].titles += n[i].titles
+    n[u].social += n[i].social
+    n[u].said += n[i].said
+    n[u].pressed += n[i].pressed
+    n[u].fields += n[i].fields
+    n[u].facts += n[i].facts
+    n[u].times += n[i].times
+    n[u].reach += n[i].reach
+    n[u].posts += n[i].posts
+    n[u].size += n[i].size
+}
+
+/// No sum can grow past the number of bytes and nodes of the page.
+@inline
+@overflow(wrap)
+priv fn add(mut a: Count, b: Count) {
+    a.words += b.words
+    a.chars += b.chars
+    a.linked += b.linked
+    a.commas += b.commas
+    a.paras += b.paras
+    a.items += b.items
+    a.links += b.links
+    a.lists += b.lists
+    a.heads += b.heads
+    a.head_words += b.head_words
+    a.subs += b.subs
+    a.sub_words += b.sub_words
+    a.imgs += b.imgs
+    a.pres += b.pres
+    a.tables += b.tables
+    a.figures += b.figures
+    a.h1 += b.h1
+    a.navheads += b.navheads
+    a.away += b.away
+    a.titles += b.titles
+    a.social += b.social
+    a.said += b.said
+    a.pressed += b.pressed
+    a.fields += b.fields
+    a.facts += b.facts
+    a.times += b.times
+    a.reach += b.reach
+    a.posts += b.posts
+    a.size += b.size
+}
+
+priv fn lowered(s: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for b in s { out.push_byte(lower(b)) }
+    out
+}
+
+@inline
+priv fn has_upper(s: [u8]) -> bool {
+    let i: u64 = 0
+    while i + 16 <= s.len() {
+        if std.simd.u8x16.in_range(std.simd.u8x16.load(s, i), 'A', 'Z').bitmask() != 0 { return true }
+        i += 16
+    }
+    while i < s.len() { if s[i] >= 'A' && s[i] <= 'Z' { return true }; i += 1 }
+    false
+}
+
+/// Bytes and nodes `low_text` may go through for one page: blocks in blocks read the same text at every level. No page of WCXB's
+/// 1,497 notices a tenth of it. Past it blocks count as without words, so they stay.
+priv const TEXT_WORK: u64 = 20_000_000
+
+/// `block_text` where it is asked once a page or for a few bytes.
+priv fn low_text(p: Plan, d: dom.Document, i: u32, most: u64) -> std.bytes.Bytes {
+    let work = std.u64.MAX
+    block_text(p, d, i, most, mut work)
+}
+
+/// The text of a subtree in lower case, blanks collapsed, at most `most` bytes.
+priv fn block_text(p: Plan, d: dom.Document, i: u32, most: u64, mut work: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(std.num.min(most, 240) + 16)
+    if work == 0 { return out }
+    // Whether something other than a blank came last.
+    let word = false
+    let end = i + p.n[p.at[i].count].size
+    let k = i
+    // At most one node a byte: nested empty boxes hold nothing, however many there are.
+    let steps: u64 = 0
+    while k < end && out.len() < most && steps < most {
+        steps += 1
+        if p.gone[k] { k += p.n[p.at[k].count].size; continue }
+        let x: view dom.Node = d.nodes[p.at[k].node.ix]
+        if x.kind is .Text | .CData {
+            let t: [u8] = d.say(x.text)
+            for b in t {
+                if !is_ws(b) { out.push_byte(lower(b)); word = true } else if word { out.push_byte(' '); word = false }
+            }
+            work = work.saturating_sub(t.len())
+        } else if word && !(p.at[k].tag is .Inline | .Em | .Strong | .A) { out.push_byte(' '); word = false }
+        k += 1
+    }
+    work = work.saturating_sub(steps)
+    while out.len() > 0 && out.byte(out.len() - 1) == ' ' { out.truncate(out.len() - 1) }
+    out
+}
+
+/// A link to somebody's place in a social network, and not to a form there for sharing; in capitals or not. One walk over the address: most have none of the names.
+priv fn social_link(b: [u8]) -> bool {
+    let short = false
+    let face = false
+    for i in 4..b.len() {
+        if b[i] != '/' || b[i - 4] != '.' { continue }
+        if low_at(b, i - 3, b"com") {
+            if named(b, i - 4, b"instagram") || named(b, i - 4, b"linkedin") && (low_at(b, i + 1, b"in/") || low_at(b, i + 1, b"company/")) { return true }
+            if named(b, i - 4, b"twitter") || named(b, i - 4, b"//x") { short = true }
+            if named(b, i - 4, b"facebook") { face = true }
+        } else if low_at(b, i - 3, b"net") && named(b, i - 4, b"threads") { return true }
+    }
+    if !short && !face { return false }
+    for i in 0..b.len() { if b[i] == '/' && (low_at(b, i, b"/share") || short && low_at(b, i, b"/intent")) { return false } }
+    true
+}
+
+/// Whether `word` ends at `end`.
+@inline
+priv fn named(b: [u8], end: u64, word: [u8]) -> bool { end >= word.len() && low_at(b, end - word.len(), word) }
+
+test "links to social networks" {
+    for yes in ["https://www.linkedin.com/in/x", "https://linkedin.com/company/x", "http://instagram.com/x", "https://www.threads.net/@x", "https://twitter.com/x", "//x.com/x", "https://www.facebook.com/x", "/out?to=https://instagram.com/x"] { assert social_link(yes) }
+    for no in ["", "/", "https://linkedin.com/shareArticle", "https://twitter.com/intent/tweet", "https://x.com/share?u=", "https://max.com/x", "https://facebook.com/sharer/", "https://facebook.com", "https://example.com/a.net/b"] { assert !social_link(no) }
+}
+
+/// A link that opens something on this page.
+priv fn stays_here(to: [u8]) -> bool { to.len() == 0 || to[0] == '#' || low_at(to, 0, b"javascript:") }
+
+/// Whether one of `names` is the whole id or one of the classes.
+priv fn has_name(cls: [u8], id: [u8], names: [str]) -> bool {
+    let own = std.bytes.to_str(id) ?? ""
+    for w in names { if own == w || has_token(cls, w) { return true } }
+    false
+}
+
+/// The boxes of consent tools: first those the tools write themselves, `CONSENT_MADE` of them, then names a page's author gives.
+priv const CONSENT: [str; 42] = ["onetrust-consent-sdk", "onetrust-banner-sdk", "onetrust-pc-sdk", "cybotcookiebotdialog", "usercentrics-root", "didomi-host", "qc-cmp2-container", "cmplz-cookiebanner-container", "cookie-law-info-bar", "cky-consent-container", "moove_gdpr_cookie_info_bar", "moove_gdpr_cookie_modal", "wpconsent-root", "consent_blackbar",
+    "cky-modal", "cky-preference-center", "cookie-information-template-wrapper", "coioverlay", "coi-banner-wrapper", "cli-modal", "clisettingspopup", "cmplz-cookiebanner", "fs-cc-banner_component", "fs-cc-prefs_component", "consent-banner-root", "sm-cookie-consent", "iubenda-cs-banner", "tarteaucitronroot",
+    "cookie-banner", "cookie-notice", "cookie-consent", "cookie-bar", "cookie-popup", "cookie-modal", "cookie_banner", "cookiebanner", "cookieconsent", "cookie-consent-banner", "consent-banner", "gdpr-banner", "cc-window", "privacy-settings-root"]
+priv const CONSENT_LENGTHS: [u32; 128] = lengths(CONSENT)
+const CONSENT_MADE: u64 = 28
+
+/// The notice of a consent tool, by a whole name: `has-cookie-banner` on the page's own box says that a notice exists, not that this is it.
+/// A name is a hint, not proof: what holds the main part, an article or the title is the page, and so is what holds most of the text.
+priv fn consent_box(d: dom.Document, n: base.NodeId, names: Names) -> bool {
+    // Asked for every box of a page: most are done here.
+    if names.consent.to_u64() == CONSENT.len() && d.nodes[n.ix].id == base.NO_ATOM { return false }
+    let k2 = ""
+    let id = attr_lower(d, n, base.atom.ID, mut k2)
+    let k = std.num.min(names.consent.to_u64(), first_token(id, CONSENT, CONSENT_LENGTHS))
+    // Boxes the tools write themselves can be longer than a short page. The other names are given by the page's author.
+    let made = k < CONSENT_MADE || id.starts_with("sp_message_container")
+    if !made && k == CONSENT.len() { return false }
+    let chars: u64 = 0
+    let steps: u64 = 0
+    let at = d.next_in(n, n)
+    while at.is_some() {
+        let x: view dom.Node = d.nodes[at.ix]
+        steps += 1
+        if steps > 3000 { return false }
+        if x.kind is .Element {
+            if x.name == base.atom.MAIN || x.name == base.atom.ARTICLE || x.name == base.atom.H1 { return false }
+            if x.name == base.atom.SCRIPT || x.name == base.atom.STYLE { at = d.next_skipping(at, n); continue }
+        } else if x.kind is .Text { chars += count_text(d.say(x.text)).chars.to_u64() }
+        at = d.next_in(at, n)
+    }
+    if made || chars < 200 { return true }
+    let all: u64 = 0
+    for i in 0..std.num.min(d.nodes.len(), 20_000) {
+        let x: view dom.Node = d.nodes[i]
+        if !(x.kind is .Text) || x.parent.is_none() { continue }
+        let u = d.nodes[x.parent.ix].name
+        if u != base.atom.SCRIPT && u != base.atom.STYLE && u != base.atom.NOSCRIPT && u != base.atom.TEMPLATE && u != base.atom.TITLE { all += count_text(d.say(x.text)).chars.to_u64() }
+        if all > chars * 2 { return true }
+    }
+    false
+}
+
+/// Notes what will be asked for by its name. Most elements have neither a name nor a tag for it.
+@inline
+priv fn note_spot(mut p: Plan, d: dom.Document, n: base.NodeId, i: u32, own: Names) {
+    let x: view dom.Node = d.nodes[n.ix]
+    if !(x.kind is .Element) { return }
+    let role: view str = attr_or(d, n, base.atom.ROLE)
+    if p.main == NO_PLACE && (x.name == base.atom.MAIN || role == "main") { p.main = i }
+    if x.ns is .Html {
+        if x.name == base.atom.BODY && p.body == NO_PLACE { p.body = i }
+        if x.name == base.atom.FORM { p.forms.push(i) }
+    }
+    if own.entry < 3 || own.body < 8 || own.is & ARTICLE_BODY != 0 || x.id != base.NO_ATOM || x.name == base.atom.ARTICLE || x.name == base.atom.MAIN || x.name == base.atom.BODY || !role.is_empty() { p.marked.push(i) }
+}
+
+/// A text at the end of the plan.
+@inline
+priv fn put_text_in(mut p: Plan, n: base.NodeId, up: u32, t: Tally) {
+    let count = if t.chars == 0 { 0 } else { p.n.len().to_u32() }
+    if t.chars != 0 { p.n.push(counted(t)) }
+    p.at.push(Spot { node: n, up, count, tag: .Inline, what: .Text })
+    p.gone.push(false)
+}
+
+/// The shown nodes, in order: straight down the tree, as nearly every page can be read.
+@overflow(wrap)
+priv fn lay_out_plain(mut p: Plan, d: dom.Document, root: base.NodeId, tags: [Tag], f: Known, loose: bool) {
+    let known: [ClassFlag] = f.flags
+    let at = root
+    // The element around, by its place.
+    let up = NO_PLACE
+    loop {
+        if at.is_none() {
+            if up == NO_PLACE { return }
+            let done = p.at[up].node
+            up = p.at[up].up
+            if up == NO_PLACE { return }
+            at = d.nodes[done.ix].next
+            continue
+        }
+        let n = at
+        let x: view dom.Node = d.nodes[n.ix]
+        at = if up == NO_PLACE { base.NO_NODE } else { x.next }
+        if x.kind is .Text | .CData {
+            put_text_in(mut p, n, up, f.texts[n.ix])
+            continue
+        }
+        let tag: Tag = .Inline
+        if x.kind is .Element {
+            tag = tag_of(tags, x)
+            if tag is .Skip | .Script | .Rp && x.name != base.atom.AREA { continue }
+            if tag is .Dialog && !d.has_attr(n, base.atom.OPEN) { continue }
+            let v = shows(d, n, tag, known)
+            if loose && v is .No && holds_page(d, n) { v = .Yes }
+            if v is .No | .Mark { continue }
+        } else if !(x.kind is .Document | .Fragment) { continue }
+        // Not counted at all: a long cookie notice would pass for the longest text of a shop page.
+        if tag is .Block && consent_box(d, n, f.names[n.ix]) { p.cut.push(n); continue }
+        let i = p.at.len().to_u32()
+        p.at.push(Spot { node: n, up, count: p.n.len().to_u32(), tag, what: if x.kind is .Element { .Element } else { .Other } })
+        p.gone.push(false)
+        p.n.push(Count {})
+        note_spot(mut p, d, n, i, f.names[n.ix])
+        up = i
+        at = x.first
+    }
+}
+
+/// The same for a page with shadow trees, whose slots show what stands elsewhere.
+priv fn lay_out_shadows(mut p: Plan, d: dom.Document, root: base.NodeId, tags: [Tag], f: Known, loose: bool) {
+    let known: [ClassFlag] = f.flags
+    let stack: Vec<u32> = []
+    let r = Reader { at: root, loose }
+    while read_event(mut r, d, tags, known) is .Some(e) {
+        if e.leave { stack.truncate(stack.len() - 1); continue }
+        let x: view dom.Node = d.nodes[e.n.ix]
+        if e.tag is .Block && consent_box(d, e.n, f.names[e.n.ix]) {
+            p.cut.push(e.n)
+            r.stack.truncate(r.stack.len() - 1)
+            r.slot = e.slot
+            r.at = if r.stack.len() > 0 { next_kid(d, e.n, e.slot, known) } else { base.NO_NODE }
+            continue
+        }
+        let up = if stack.len() == 0 { NO_PLACE } else { stack[stack.len() - 1] }
+        if x.kind is .Text | .CData { put_text_in(mut p, e.n, up, f.texts[e.n.ix]); continue }
+        let i = p.at.len().to_u32()
+        stack.push(i)
+        p.at.push(Spot { node: e.n, up, count: p.n.len().to_u32(), tag: e.tag, what: if x.kind is .Element { .Element } else { .Other } })
+        p.gone.push(false)
+        p.n.push(Count {})
+        note_spot(mut p, d, e.n, i, f.names[e.n.ix])
+    }
+}
+
+/// Lay the shown nodes out in order and count.
+@overflow(wrap)
+priv fn survey(d: dom.Document, root: base.NodeId, tags: [Tag], f: Known, loose: bool, mut work: u64) -> Plan {
+    let most = d.nodes.len()
+    let p = Plan { at: Vec.with_capacity(most), n: Vec.with_capacity(most / 2 + 64), gone: Vec.with_capacity(most) }
+    p.n.push(Count {})
+    if d.shadows == 0 { lay_out_plain(mut p, d, root, tags, f, loose) } else { lay_out_shadows(mut p, d, root, tags, f, loose) }
+    let i = p.at.len()
+    while i > 0 {
+        i -= 1
+        // Most nodes are texts, most of those are blank, and none of them has more than this.
+        if p.at[i].what is .Text {
+            let u = p.at[i].up
+            if u == NO_PLACE { continue }
+            if p.at[i].count == 0 { p.n[p.at[u].count].size += 1 } else { add_text(mut p.n[p.at[u].count], f.texts[p.at[i].node.ix]) }
+            continue
+        }
+        match p.at[i].tag {
+            .A => {
+                let to: [u8] = attr_or(d, p.at[i].node, base.atom.HREF)
+                p.n[p.at[i].count].links += 1
+                p.n[p.at[i].count].linked = p.n[p.at[i].count].chars
+                p.n[p.at[i].count].pressed = 0
+                p.n[p.at[i].count].away = if stays_here(to) { 0 } else { p.n[p.at[i].count].heads }
+                if social_link(to) { p.n[p.at[i].count].social += 1 }
+                if p.n[p.at[i].count].words > 0 && (low_at(to, 0, b"tel:") || low_at(to, 0, b"mailto:")) { p.n[p.at[i].count].facts += 1; p.n[p.at[i].count].reach += 1 }
+            }
+            .Button => p.n[p.at[i].count].pressed = p.n[p.at[i].count].chars - p.n[p.at[i].count].linked
+            .Input => {
+                let kept = ""
+                if attr_lower(d, p.at[i].node, base.atom.TYPE, mut kept) != "hidden" { p.n[p.at[i].count].fields += 1 }
+            }
+            .P => p.n[p.at[i].count].paras += 1
+            .Li => p.n[p.at[i].count].items += 1
+            .Ul | .Ol => p.n[p.at[i].count].lists += 1
+            .Img => p.n[p.at[i].count].imgs += 1
+            .Pre => p.n[p.at[i].count].pres += 1
+            .Table => p.n[p.at[i].count].tables += 1
+            .Figcaption => p.n[p.at[i].count].figures += 1
+            .Heading => {
+                let c = p.n[p.at[i].count]
+                c.heads += 1
+                c.head_words = c.words
+                c.away = 0
+                if c.linked * 10 > c.chars * 7 {
+                    // The question over an answer is often a link that opens it: `href="#answer-3"`.
+                    let to = NO_PLACE
+                    for x in i + 1..i + std.num.min(c.size.to_u64(), 20) { if to == NO_PLACE && p.at[x].tag is .A { to = x.to_u32() } }
+                    if to == NO_PLACE || !stays_here(attr_or(d, p.at[to].node, base.atom.HREF)) { c.away = 1 }
+                }
+                let name = d.nodes[p.at[i].node.ix].name
+                if name == base.atom.H1 { c.h1 += 1 }
+                if name == base.atom.H2 || name == base.atom.H3 || name == base.atom.H4 { c.subs += 1; c.sub_words += c.words }
+                if c.words > 0 {
+                    if find_words(NAV, block_text(p, d, i.to_u32(), 400, mut work), false, false) != 0 { c.navheads += 1 }
+                    else if name == base.atom.H1 { c.titles += 1 }
+                }
+                p.n[p.at[i].count] = c
+            }
+            _ => {}
+        }
+        if f.forum && p.n[p.at[i].count].posts == 0 && p.n[p.at[i].count].words > 0 && post_text(d, p.at[i].node, f.names[p.at[i].node.ix]) { p.n[p.at[i].count].posts = 1 }
+        let u = p.at[i].up
+        if u != NO_PLACE { add_up(mut p.n, p.at[u].count.to_u64(), p.at[i].count.to_u64()) }
+    }
+    p
+}
+
+/// An attribute in lower case: the page's own bytes when they are, as nearly always, else a copy kept in `own`.
+priv fn attr_lower(d: dom.Document, n: base.NodeId, a: base.Atom, mut own: str) -> view str from { d, own } {
+    let v: view str = attr_or(d, n, a)
+    if !has_upper(v) { return v }
+    own = std.text.ascii_lower_str(base.own(v))
+    own
+}
+
+priv fn attr_low(d: dom.Document, n: base.NodeId, a: base.Atom) -> std.bytes.Bytes { lowered(attr_or(d, n, a)) }
+
+/// What someone wrote in a thread, as the forum programs mark it.
+priv fn post_text(d: dom.Document, n: base.NodeId, names: Names) -> bool {
+    let x: view dom.Node = d.nodes[n.ix]
+    if !(x.kind is .Element) { return false }
+    if x.name == base.atom.ARTICLE || names.is & POST_TEXT != 0 || attr_or(d, n, base.atom.ITEMPROP) == "text" { return true }
+    let kept = ""
+    let id = attr_lower(d, n, base.atom.ID, mut kept)
+    id.len() > 0 && name_of(id, true).is & POST_TEXT != 0
+}
+
+/// Whether `token` is one of the blank-separated names in `s`.
+priv fn has_token(s: [u8], name: str) -> bool {
+    let token: [u8] = name
+    let n = token.len()
+    if n == 0 || s.len() < n { return false }
+    let first = token[0]
+    for i in 0..s.len() - n + 1 {
+        if s[i] == first && (i == 0 || is_ws(s[i - 1])) && (i + n == s.len() || is_ws(s[i + n])) && same_bytes(token, 0, s, i, n) { return true }
+    }
+    false
+}
+
+/// For a list of names: by first byte, a bit for every length that occurs. Most classes are ruled out by it.
+priv fn lengths(names: [str]) -> [u32; 128] {
+    let t: [u32; 128] = [0; 128]
+    for i in 0..names.len() {
+        let b: [u8] = names[i]
+        t[b[0] & 127] |= 1u32 << (b.len().to_u32() & 31)
+    }
+    t
+}
+
+/// What is worked out once for a page and asked for by everything after.
+priv struct Known {
+    flags: Vec<ClassFlag>
+    /// By node: what its class says, and what stands in its text.
+    names: Vec<Names>
+    texts: Vec<Tally>
+    /// It is a thread; it says itself that it is an article.
+    forum: bool
+    article: bool
+    /// In the order of the page: what may open a box, what is hidden by an attribute or a style, links with a name that is only said.
+    openers: Vec<u32> = []
+    hidden: Vec<u32> = []
+    labelled: Vec<u32> = []
+    /// `tag_table`.
+    tags: Vec<Tag>
+}
+
+priv fn know(d: dom.Document, url: str) -> Known {
+    let n = d.nodes.len()
+    let f = Known { flags: Vec.filled<ClassFlag>(n, ClassFlag {}), names: Vec.filled<Names>(n, Names {}), texts: Vec.filled<Tally>(n, Tally {}), forum: is_forum(d, url), article: false, tags: tag_table(d) }
+    look_over(mut f, d)
+    f
+}
+
+/// The place in `names` of the first name that is one of the blank-separated names in `s`, or the length of `names`.
+priv fn first_token(s: [u8], names: [str], lens: [u32; 128]) -> u64 {
+    let best = names.len()
+    let i: u64 = 0
+    while i < s.len() {
+        while i < s.len() && is_ws(s[i]) { i += 1 }
+        let a = i
+        while i < s.len() && !is_ws(s[i]) { i += 1 }
+        if i == a || (lens[s[a] & 127] >> ((i - a).to_u32() & 31)) & 1 == 0 { continue }
+        for k in 0..best { let t: [u8] = names[k]; if t == s[a..i] { best = k; break } }
+    }
+    best
+}
+
+priv const ENTRY_1: [str; 3] = ["post-content", "post-body", "article-content"]
+priv const ENTRY_5: [str; 8] = ["js-article-content", "article_post", "article-wrapper", "entry-content", "content-article", "instapaper_body", "post", "markdown-body"]
+priv const ENTRY_1_LENGTHS: [u32; 128] = lengths(ENTRY_1)
+priv const ENTRY_5_LENGTHS: [u32; 128] = lengths(ENTRY_5)
+
+/// How surely an element is made to hold the content: lower is surer, 99 is not at all.
+priv fn entry_rank(d: dom.Document, n: base.NodeId, names: Names) -> u32 {
+    let name = d.nodes[n.ix].name
+    if d.nodes[n.ix].attrs_len == 0 { return if name == base.atom.ARTICLE { 13 } else if name == base.atom.MAIN { 15 } else if name == base.atom.BODY { 19 } else { 99 } }
+    let id: view str = attr_or(d, n, base.atom.ID)
+    let role: view str = attr_or(d, n, base.atom.ROLE)
+    if in_any_case(id, "post") { return 0 }
+    if names.entry < 3 { return 1 + names.entry.to_u32() }
+    if in_any_case(id, "article-content") { return 4 }
+    if names.body < 8 { return 5 + names.body.to_u32() }
+    if name == base.atom.ARTICLE { return 13 }
+    if in_any_case(role, "article") { return 14 }
+    if name == base.atom.MAIN { return 15 }
+    if in_any_case(role, "main") { return 16 }
+    if names.is & ARTICLE_BODY != 0 { return 17 }
+    if in_any_case(id, "content") { return 18 }
+    if name == base.atom.BODY { return 19 }
+    99
+}
+
+/// Whether `s` is this word, in capitals or not.
+@inline
+priv fn in_any_case(s: [u8], word: [u8]) -> bool {
+    if s.len() != word.len() { return false }
+    for i in 0..s.len() { if lower(s[i]) != word[i] { return false } }
+    true
+}
+
+priv fn content_score(p: Plan, i: u32, names: Names) -> f64 {
+    let c: view Count = p.n[p.at[i].count]
+    let s = c.words.to_f64() + c.paras.to_f64() * 10.0 + c.commas.to_f64()
+    if names.is & SCORED != 0 { s += 15.0 }
+    s -= c.tables.to_f64() * 5.0
+    let density = if c.chars == 0 { 0.0 } else { c.linked.to_f64() / c.chars.to_f64() }
+    if density > 0.5 { density = 0.5 }
+    s * (1.0 - density)
+}
+
+@inline
+priv fn holds(p: Plan, a: u32, b: u32) -> bool { b >= a && b < a + p.n[p.at[a].count].size }
+
+@derive(Copy)
+priv struct Candidate { at: u32, rank: u32, score: f64 }
+
+/// The block that holds the content.
+priv fn find_top(d: dom.Document, p: Plan, names: [Names]) -> u32 {
+    let list: Vec<Candidate> = []
+    for at in p.marked {
+        let own = names[p.at[at].node.ix]
+        let rank = entry_rank(d, p.at[at].node, own)
+        // Choosing compares every pair: the first few hundred are plenty, and a page of 100,000 <article> stays cheap.
+        if rank == 99 || (list.len() >= 400 && rank < 15) || list.len() >= 800 { continue }
+        list.push(Candidate { at, rank, score: (24 - rank).to_f64() * 40.0 + content_score(p, at, own) })
+    }
+    if list.len() == 0 { return 0 }
+    let top = list[0]
+    for c in list { if c.score > top.score { top = c } }
+    if list.len() == 1 && top.rank == 19 {
+        let cell = table_cell(d, p, top.at, names)
+        if cell != NO_PLACE { return cell }
+    }
+    let best = top
+    // Best first, as the more specific block inside the best one wins.
+    let done: Vec<bool> = Vec.filled<bool>(list.len(), false)
+    for _ in 0..list.len() {
+        let k = list.len()
+        for j in 0..list.len() { if !done[j] && (k == list.len() || list[j].score > list[k].score) { k = j } }
+        done[k] = true
+        let c = list[k]
+        if c.rank >= best.rank || !holds(p, best.at, c.at) || c.at == best.at || p.n[p.at[c.at].count].words <= 50 { continue }
+        let peers: u32 = 0
+        for o in list { if o.rank == c.rank && holds(p, top.at, o.at) { peers += 1 } }
+        if peers > 1 { continue }
+        best = c
+    }
+    best.at
+}
+
+/// Pages laid out with tables: the cell with most of the text.
+priv fn table_cell(d: dom.Document, p: Plan, body: u32, names: [Names]) -> u32 {
+    let best = NO_PLACE
+    let high: f64 = 50.0
+    for i in 0..p.at.len() {
+        if !(p.at[i].tag is .Cell) || d.nodes[p.at[i].node.ix].name != base.atom.TD { continue }
+        let s = content_score(p, i.to_u32(), names[p.at[i].node.ix])
+        if s > high { high = s; best = i.to_u32() }
+    }
+    if best != NO_PLACE && p.n[p.at[best].count].words * 2 >= p.n[p.at[body].count].words { best } else { NO_PLACE }
+}
+
+/// Whether at least `tenths` of the text stands on links and buttons.
+@inline
+@overflow(wrap)
+priv fn acts(c: Count, tenths: u64) -> bool { (c.linked + c.pressed).to_u64() * 10 >= c.chars.to_u64() * tenths }
+
+/// Sentences, with few links and nothing to fill in: text to read, wherever it stands.
+@overflow(wrap)
+priv fn to_read(c: Count) -> bool { c.said >= 15 && c.said * 10 >= c.words * 6 && c.fields == 0 && !acts(c, 3) }
+
+/// A <header> with a menu in it, and no title of the page.
+priv fn site_head(c: Count) -> bool { c.links > 8 && c.h1 == 0 && c.links * 10 > c.words }
+
+/// A <form> with a heading or a picture, and a link: one of the goods, when there are three such forms.
+priv fn goods_form(d: dom.Document, p: Plan, i: u32) -> bool {
+    let c: view Count = p.n[p.at[i].count]
+    c.words > 0 && c.links > 0 && c.heads + c.imgs > 0 && c.heads < 4 && d.is_element(p.at[i].node, base.atom.FORM)
+}
+
+/// What stands beside the content by its tag or role, unless it holds text to read.
+priv fn tagged_clutter(d: dom.Document, p: Plan, i: u32, names: Names, mut work: u64) -> bool {
+    let n = p.at[i].node
+    let name = d.nodes[n.ix].name
+    let c: view Count = p.n[p.at[i].count]
+    if name == base.atom.FORM { return c.posts == 0 && (c.facts == 0 || prose(c) < 200) && c.said < 60 && !(p.goods_forms && goods_form(d, p, i)) }
+    if name == base.atom.NAV { return true }
+    // The foot of an article may hold its questions and answers; the foot of the site doesn't.
+    if name == base.atom.FOOTER && !in_card(d, p, i) && !(d.nodes[p.at[p.top].node.ix].name == base.atom.ARTICLE || d.nodes[p.at[p.top].node.ix].name == base.atom.MAIN) { return true }
+    if name == base.atom.FOOTER || name == base.atom.DIALOG { return !to_read(c) || shows_clutter(d, p, i, mut work) }
+    if name == base.atom.FIELDSET || name == base.atom.LABEL { return c.words <= 4 || controls(c) }
+    if name == base.atom.ASIDE {
+        // Beside a paragraph it belongs to the text; a list without links, as of ingredients, does anywhere.
+        let near = c.items > 2 && c.links == 0
+        for x in [d.nodes[n.ix].prev, d.nodes[n.ix].next] {
+            let y = x
+            while y.is_some() && !(d.nodes[y.ix].kind is .Element) { y = if x == d.nodes[n.ix].prev { d.nodes[y.ix].prev } else { d.nodes[y.ix].next } }
+            if y.is_some() { let a = d.nodes[y.ix].name; if a == base.atom.P || a == base.atom.UL || a == base.atom.OL || a == base.atom.H2 || a == base.atom.H3 || a == base.atom.H4 || a == base.atom.BLOCKQUOTE || a == base.atom.PRE || a == base.atom.FIGURE { near = true } }
+        }
+        return names.is & CALLOUT == 0 && (!near || c.links * 8 > c.words || c.fields > 0 || acts(c, 3) || shows_clutter(d, p, i, mut work))
+    }
+    if name == base.atom.HEADER { return site_head(c) || c.imgs == 0 && c.paras < 2 && c.said == 0 && c.heads <= c.h1 || c.said == 0 && names.is & PINNED != 0 }
+    let k1 = ""
+    let role = attr_lower(d, n, base.atom.ROLE, mut k1)
+    if role.is_empty() { return false }
+    if role == "dialog" || role == "alertdialog" || role == "complementary" { return !to_read(c) || shows_clutter(d, p, i, mut work) }
+    role == "banner" || role == "navigation" || role == "listbox" || role == "option"
+}
+
+/// Whether a box with the name of clutter shows that it is: `controls`, cards that lead elsewhere, a request for an address, replies to an article, or someone's profile.
+priv fn shows_clutter(d: dom.Document, p: Plan, i: u32, mut work: u64) -> bool {
+    let c: view Count = p.n[p.at[i].count]
+    if controls(c) { return true }
+    if c.facts > 0 { return false }
+    if c.links > 1 && acts(c, 4) || c.social > 0 && c.words <= 150 && acts(c, 2) { return true }
+    let t = std.bytes.to_str(block_text(p, d, i, 3000, mut work)) ?? ""
+    if c.words <= 80 && c.times == 0 && asks(t) || about_cookies(t, std.num.min(c.words, 400)) { return true }
+    for w in ["all rights reserved", "advertisement"] { if t.contains(w) && c.words <= 40 { return true } }
+    for w in ["about the author", "written by", "leave a comment", "leave a reply", "post a comment"] { if t.starts_with(w) { return true } }
+    if c.links > 1 || c.links > 0 && acts(c, 2) { for w in ["related", "you may also", "you might also", "you may like", "you might like", "more from", "read next", "read more", "read also", "recommended", "recent posts", "latest posts", "popular posts", "trending", "most read"] { if t.starts_with(w) { return true } } }
+    // Cards whose headings are links.
+    if c.away > 1 && c.away * 2 >= c.heads { return true }
+    // A row of comments: several boxes of one comment each, or more than one "Reply" to press.
+    let same: u32 = 0
+    let answers: u32 = 0
+    for x in i + 1..i + std.num.min(c.size, 400) {
+        if p.at[x].tag is .Block | .Li && attr_or(d, p.at[x].node, base.atom.CLASS).contains("comment") { same += 1 }
+        if p.n[p.at[x].count].size == 1 && p.n[p.at[x].count].words > 0 && p.n[p.at[x].count].words <= 3 && std.text.ascii_lower_str(base.own(d.text(p.at[x].node).trim_view())).starts_with("reply") { answers += 1 }
+        if same > 2 || answers > 1 { return true }
+    }
+    false
+}
+
+/// The label of a button, on something that is none.
+priv fn button_label(t: str) -> bool {
+    for w in LABELS { if t == w { return true } }
+    false
+}
+priv const LABELS: [str; 15] = ["share", "share this", "share this article", "share this post", "share this page", "share on", "share:", "toggle caption", "print", "print this page", "copy link", "previous article", "next article", "follow us", "follow us:"]
+/// `block_text` goes through as many nodes as letters are asked for.
+priv const LABEL_NODES: u32 = 40
+/// How many letters they have, blanks not counted, a bit for each number.
+priv const LABEL_LETTERS: u32 = label_letters()
+
+priv fn label_letters() -> u32 {
+    let bits: u32 = 0
+    for w in LABELS {
+        let b: [u8] = w
+        let n: u32 = 0
+        for c in b { if c != ' ' { n += 1 } }
+        bits |= 1u32 << n
+    }
+    bits
+}
+
+/// A button that is more than a button: the question over an answer that opens with a click, or a card one may press.
+priv fn button_tells(d: dom.Document, p: Plan, i: u32) -> bool {
+    let c: view Count = p.n[p.at[i].count]
+    if c.heads > 0 || c.paras > 0 || c.facts > 0 { return true }
+    if c.words > 3 && d.has_attr(p.at[i].node, base.atom.ARIA_EXPANDED) { return true }
+    c.words > 2 && c.words < 60 && (std.bytes.to_str(low_text(p, d, i, 600)) ?? "").ends_with("?")
+}
+
+/// Whether a button is a word of a text or of a table: "Plum, 5.06%", where a click on the name explains it; the name of a service before its price; the
+/// name of a tab, whose text comes along.
+priv fn in_text(d: dom.Document, p: Plan, i: u32) -> bool {
+    if p.n[p.at[i].count].words == 0 { return false }
+    if attr_or(d, p.at[i].node, base.atom.ROLE) == "tab" { return true }
+    let up = p.at[i].up
+    for _ in 0..3 {
+        if up == NO_PLACE { break }
+        if p.at[up].tag is .Cell { return true }
+        up = p.at[up].up
+    }
+    let next = d.nodes[p.at[i].node.ix].next
+    if next.is_some() && d.nodes[next.ix].kind is .Text {
+        let t: [u8] = d.text(next).trim_view()
+        if t.len() > 0 { return t.len() > 1 && (t[0] == ',' || wordish(t[0])) || t[0] == '$' }
+        next = d.nodes[next.ix].next
+    }
+    next.is_some() && d.nodes[next.ix].kind is .Element && opens_amount(d, next)
+}
+
+priv const AROUND_IDS: [str; 20] = ["header", "banner", "navigation", "sitesub", "categories", "date", "tags", "headline", "title", "articletag", "toc", "logo", "newsletter", "sidebar", "side-bar", "secondary", "copyright", "page-info", "rss", "feed"]
+priv const AROUND_LENGTHS: [u32; 128] = lengths(AROUND_IDS)
+
+/// Whether a link leads to the author of a text, or to a place on the page like its head, its content or its list of chapters.
+priv fn leads_beside(h: [u8]) -> bool {
+    for i in 0..h.len() {
+        if h[i] == '/' {
+            if low_at(h, i, b"/author") && (i + 7 == h.len() || h[i + 7] == '/' || h[i + 7] == '?') { return true }
+        } else if h[i] == '#' {
+            if low_at(h, i, b"#toc") || i == 0 && (low_at(h, 0, b"#main") || in_any_case(h, b"#top") || in_any_case(h, b"#content") || in_any_case(h, b"#site-content")) { return true }
+        }
+    }
+    false
+}
+
+/// Exact names of what stands around an article.
+priv fn exact_clutter(d: dom.Document, p: Plan, i: u32, names: Names, id: str) -> bool {
+    let n = p.at[i].node
+    let name = d.nodes[n.ix].name
+    let c: view Count = p.n[p.at[i].count]
+    if names.is & AROUND != 0 || name == base.atom.DIV && names.is & COVER != 0 { return true }
+    if id.len() > 0 {
+        let s: view str = id
+        // On a thread "comments" holds the thread.
+        if c.posts == 0 && (s == "comments" || s == "comment") { return true }
+        let b: [u8] = id
+        if (AROUND_LENGTHS[b[0] & 127] >> (b.len().to_u32() & 31)) & 1 != 0 { for t in AROUND_IDS { if s == t { return true } } }
+        if s.starts_with("ad-") || s.ends_with("-ad") { return true }
+    }
+    if name == base.atom.A {
+        let rel: [u8] = attr_or(d, n, base.atom.REL)
+        if in_any_case(rel, b"tag") || in_any_case(rel, b"sponsored") || leads_beside(attr_or(d, n, base.atom.HREF)) { return true }
+    }
+    let k4 = ""
+    let said = attr_lower(d, n, base.atom.ARIA_LABEL, mut k4)
+    if said.len() > 0 && (said == "dismiss" || said == "close" || said.contains("skip")) { return true }
+    false
+}
+
+/// Where `w` next stands in `s`, or the length of `s`.
+priv fn find_at(s: str, w: str, from: u64) -> u64 { s.find_from(w, from) catch { NotFound => s.len() } }
+
+/// What the id of the element at a place says, once it has been read.
+priv struct IdNames { at: u32 = NO_PLACE, names: Names = Names {} }
+
+priv fn id_names(mut own: IdNames, i: u32, id: str, forum: bool) -> Names {
+    if own.at != i { own.names = name_of(id, forum); own.at = i }
+    own.names
+}
+
+/// Attributes that name what an element is for.
+priv fn named_clutter(d: dom.Document, p: Plan, i: u32, names: Names, id: str, mut own: IdNames, forum: bool, probes: [base.Atom]) -> bool {
+    let n = p.at[i].node
+    if names.is & CLUTTERED != 0 { return true }
+    if p.at[i].tag is .Heading { return false }
+    for a in probes {
+        let kept = ""
+        let v = attr_lower(d, n, a, mut kept)
+        if v.len() > 0 && name_of(v, forum).is & CLUTTERED != 0 { return true }
+    }
+    if id.len() > 0 {
+        let cut = false
+        let bytes: [u8] = id
+        for b in bytes { if b == '-' || b == '_' || b == ':' || b == '.' || b == ' ' { cut = true } }
+        if cut { return id_names(mut own, i, id, forum).is & CLUTTERED != 0 }
+    }
+    false
+}
+
+/// What is left under an element once the marked parts are taken out.
+@overflow(wrap)
+priv fn left(p: Plan, i: u32) -> Count {
+    let c = Count { size: 0 }
+    let end = i + p.n[p.at[i].count].size
+    let k = i
+    while k < end {
+        if p.gone[k] { k += p.n[p.at[k].count].size; continue }
+        if p.n[p.at[k].count].size == 1 {
+            c.words += p.n[p.at[k].count].words
+            c.chars += p.n[p.at[k].count].chars
+            c.facts += p.n[p.at[k].count].facts
+        }
+        k += 1
+    }
+    c
+}
+
+/// A grid of cards: many headings and pictures, hardly a sentence for each.
+priv fn card_grid(c: Count) -> bool {
+    if c.words < 3 || c.words >= 500 || c.subs < 3 || c.imgs < 2 { return false }
+    c.words < c.sub_words + c.subs * 20
+}
+
+/// Whether a block reads as content, from its counts and names.
+priv fn likely(d: dom.Document, p: Plan, i: u32, names: Names, id: str, mut own: IdNames, forum: bool, mut work: u64) -> bool {
+    let c: view Count = p.n[p.at[i].count]
+    let kept = ""
+    let role = attr_lower(d, p.at[i].node, base.atom.ROLE, mut kept)
+    if role == "article" || role == "main" || role == "contentinfo" { return true }
+    if names.is & GOOD != 0 || id.len() > 0 && id_names(mut own, i, id, forum).is & GOOD != 0 { return true }
+    if c.pres > 0 || c.tables > 0 || c.figures > 0 { return true }
+    if c.heads == 1 && c.navheads == 0 && c.words > 0 && c.words <= 40 {
+        // Only a heading inside.
+        for k in i + 1..i + std.num.min(c.size, 500) { if p.at[k].tag is .Heading && p.n[p.at[k].count].words == c.words { return true } }
+    }
+    if c.words < 1000 && c.navheads > 0 && c.titles == 0 {
+        if c.words < 200 || c.links * 5 > c.words { return false }
+    }
+    if card_grid(c) { return false }
+    if c.words < 80 && c.social > 0 { return false }
+    let blocks = c.paras + c.items
+    if (c.words > 50 && blocks > 1) || c.words > 100 || (c.words > 30 && blocks > 0) { return true }
+    if c.words >= 10 && c.links * 10 < c.words {
+        let t = block_text(p, d, i, 4000, mut work)
+        for b in t.view_of() { if b == '.' || b == '?' || b == '!' { return true } }
+    }
+    false
+}
+
+/// Below zero when a block that doesn't read as content is clutter.
+priv fn block_score(d: dom.Document, p: Plan, i: u32, names: Names, id: str, mut own: IdNames, forum: bool, mut work: u64) -> i64 {
+    let c: view Count = p.n[p.at[i].count]
+    if c.words < 3 { return 0 }
+    let s: i64 = c.commas.to_i64()
+    let bits = find_words(NAV, block_text(p, d, i, 6000, mut work), true, true)
+    while bits != 0 { bits = bits & (bits - 1); s -= 10 }
+    if c.links * 2 > c.words { s -= 15 }
+    if c.links > 1 && c.words < 80 && c.linked.to_u64() * 10 > c.chars.to_u64() * 8 { s -= 15 }
+    if c.lists > 0 && c.links > c.lists * 3 { s -= 10 }
+    if c.words < 80 && c.social > 0 { s -= 15 }
+    if card_grid(c) { s -= 15 }
+    let marks = names.bad
+    if id.len() > 0 { marks |= id_names(mut own, i, id, forum).bad }
+    while marks != 0 { marks = marks & (marks - 1); s -= 8 }
+    s
+}
+
+/// A heading that opens a list of other pages. Everything after it goes.
+priv fn opens_related(t: str) -> bool {
+    for w in ["further reading", "see also", "explore more", "about the author", "about author", "read next", "read more", "read also", "more from", "more articles", "more posts", "more like this", "more to read", "more to explore", "related", "leave a comment", "leave a reply", "add a comment", "post a comment", "discussion about this post"] { if t == w { return true } }
+    for w in ["related post", "related article", "related content", "related stories", "related read", "you might also", "you may also", "you might like", "you may like", "you might enjoy", "you may enjoy", "more from ", "latest news", "latest post", "latest article", "latest stories", "recommended for you", "recommended articles", "recommended reading", "recent posts", "recent articles", "popular posts", "trending now", "keep reading"] { if t.starts_with(w) { return true } }
+    false
+}
+
+/// Mark what follows a heading like "Related posts" near the end of the content.
+priv fn cut_tail(mut p: Plan, d: dom.Document, forum: bool, mut work: u64) {
+    let top = p.top
+    let end = top + p.n[p.at[top].count].size
+    let all = left(p, top).words
+    if all < 100 { return }
+    let before: u32 = 0
+    let k = top + 1
+    while k < end {
+        if p.gone[k] { k += p.n[p.at[k].count].size; continue }
+        let c: view Count = p.n[p.at[k].count]
+        // "Read more: <a>that article</a>" in a paragraph of its own is a line, not a heading.
+        let title = p.at[k].tag is .Heading || (p.at[k].tag is .P | .Strong && c.words <= 6 && !(p.at[p.at[k].up].tag is .P && p.n[p.at[p.at[k].up].count].words > c.words))
+        if title && c.words > 0 && c.words <= 12 && before * 2 > all {
+            let t = block_text(p, d, k, 200, mut work)
+            if opens_related(std.bytes.to_str(t) ?? "") {
+                // Up to the outermost block that begins with this heading.
+                let at = k
+                while p.at[at].up != top && p.at[at].up != NO_PLACE && k - at < 500 {
+                    let u = p.at[at].up
+                    let lead: u32 = 0
+                    for x in u + 1..at { if p.n[p.at[x].count].size == 1 && !p.gone[x] { lead += p.n[p.at[x].count].words } }
+                    if lead > 3 { break }
+                    at = u
+                }
+                let host = p.at[at].up
+                let stop = host + p.n[p.at[host].count].size
+                let rest = Count {}
+                let y = at
+                while y < stop { if !p.gone[y] { add(mut rest, p.n[p.at[y].count]) }; y += p.n[p.at[y].count].size }
+                // "See also" over text of the page's own stays; over links, cards or replies it goes.
+                let cards = rest.away > 1 && rest.away * 2 >= rest.heads
+                // These say themselves that the article is over.
+                let over = false
+                if !forum { for w in ["about the author", "about author", "leave a comment", "leave a reply", "add a comment", "post a comment"] { if (std.bytes.to_str(t) ?? "") == w { over = true } } }
+                if !cards && !over && (!acts(rest, 2) && !(rest.imgs > 1 || rest.fields > 1) || !acts(rest, 1) && rest.fields < 2 && rest.said > 80) { before += c.words; k += c.size; continue }
+                let x = at
+                while x < stop { p.gone[x] = true; x += p.n[p.at[x].count].size }
+                k = stop
+                continue
+            }
+        }
+        if c.size == 1 { before += c.words }
+        k += 1
+    }
+}
+
+/// Take out of a quote what stands further up already; who said it stays. True when nothing of it would be left.
+priv fn repeats(mut p: Plan, q: Prints, said: Set<u64>, i: u32) -> bool {
+    let end = i + std.num.min(p.n[p.at[i].count].size, 300)
+    for k in i + 1..end {
+        if p.n[p.at[k].count].size == 1 && p.n[p.at[k].count].words >= 5 && said.contains(print_of(q, k.to_u64(), k.to_u64() + 1)) {
+            if p.at[k].up == i { return true }
+            p.gone[p.at[k].up] = true
+        }
+    }
+    false
+}
+
+/// Mark the clutter inside the chosen block. `named`: also by the names in class, id and test attributes. `scored`: also by what stands inside.
+/// A name never takes text by itself; it only confirms what the box shows.
+@overflow(wrap)
+priv fn sweep(mut p: Plan, d: dom.Document, f: Known, named: bool, scored: bool, probes: [base.Atom], mut work: u64) {
+    let top = p.top
+    let end = top + p.n[p.at[top].count].size
+    for k in top..end { p.gone[k] = false }
+    let whole = prose(p.n[p.at[top].count])
+    let post_end: u32 = 0
+    let said: Set<u64> = Set.new()
+    let seen: Map<u64, u32> = Map.new()
+    let q = if f.forum { prints(d, p, top.to_u64(), end.to_u64()) } else { Prints {} }
+    let own = IdNames {}
+    // Where the posts stand, when they are marked.
+    let first: u32 = 0
+    let last: u32 = end
+    if f.forum && p.n[p.at[top].count].posts > 0 {
+        first = NO_PLACE
+        for i in top + 1..end { if p.n[p.at[i].count].posts == 1 && post_text(d, p.at[i].node, f.names[p.at[i].node.ix]) { if first == NO_PLACE { first = i }; last = i + p.n[p.at[i].count].size } }
+        if first == NO_PLACE { first = 0; last = end }
+    }
+    let k = top + 1
+    while k < end {
+        if p.gone[k] { k += p.n[p.at[k].count].size; continue }
+        let n = p.at[k].node
+        if !(p.at[k].what is .Element) {
+            if f.forum && p.n[p.at[k].count].words >= 5 && said.len() < 20_000 { said.insert(print_of(q, k.to_u64(), k.to_u64() + 1)) }
+            k += 1
+            continue
+        }
+        let tag = p.at[k].tag
+        if tag is .Pre | .Code | .Math | .Mjx | .Svg { k += p.n[p.at[k].count].size; continue }
+        if tag is .Cell | .Tr | .RowGroup { k += 1; continue }
+        let k2 = ""
+        let names = f.names[n.ix]
+        let id = attr_lower(d, n, base.atom.ID, mut k2)
+        let drop = false
+        // NodeBB sends the post that is answered along with every answer. Sentences: the box about an author stands beside each of their posts.
+        if f.forum && tag is .Block && p.n[p.at[k].count].words >= 12 && (p.n[p.at[k].count].posts > 0 || p.n[p.at[k].count].said * 2 > p.n[p.at[k].count].words) && seen.len() < 20_000 {
+            let h = print_of(q, k.to_u64(), (k + p.n[p.at[k].count].size).to_u64())
+            if seen.lookup(h) is .Some(ended) { if ended <= k { p.gone[k] = true; k += p.n[p.at[k].count].size; continue } } else { seen.insert(h, k + p.n[p.at[k].count].size) }
+        }
+        // The innermost box of a post is its text, down to the last word.
+        if p.n[p.at[k].count].posts == 1 && post_text(d, n, names) { post_end = k + p.n[p.at[k].count].size }
+        if f.forum && p.n[p.at[k].count].posts == 0 && (tag is .Quote || names.is & QUOTED != 0) && repeats(mut p, q, said, k) { drop = true }
+        else if tag is .Button {
+            // In a line of text a button is a word like any other.
+            let u = p.at[k].up
+            drop = !(p.at[u].tag is .P | .Li | .Cell | .Heading | .Inline) && p.n[p.at[k].count].imgs == 0 && !button_tells(d, p, k) && !in_text(d, p, k)
+        } else if tagged_clutter(d, p, k, names, mut work) || names.is & POST_STAT != 0 { drop = true }
+        else if p.n[p.at[k].count].words > 0 && p.n[p.at[k].count].words <= 3 && (p.n[p.at[k].count].size > LABEL_NODES || p.n[p.at[k].count].chars < 32 && (LABEL_LETTERS >> p.n[p.at[k].count].chars) & 1 != 0) && tag is .Block | .Inline | .A && !(p.at[p.at[k].up].tag is .P | .Li | .Cell | .Heading) && button_label(std.bytes.to_str(block_text(p, d, k, LABEL_NODES.to_u64(), mut work)) ?? "") { drop = true }
+        // "You may also like" and cards under it, without any name.
+        else if !f.forum && tag is .Block && p.n[p.at[k].count].words > 8 && leads_away(p.n[p.at[k].count]) && opens_others(std.bytes.to_str(block_text(p, d, k, 40, mut work)) ?? "") { drop = true }
+        else if (p.n[p.at[k].count].words > 0 || p.n[p.at[k].count].links > 0) && (!(tag is .Heading) || d.nodes[n.ix].name == base.atom.H1 && p.n[p.at[top].count].h1 == 1) && (exact_clutter(d, p, k, names, id) || named && p.n[p.at[k].count].pres == 0 && named_clutter(d, p, k, names, id, mut own, f.forum, probes)) {
+            let c: view Count = p.n[p.at[k].count]
+            let u = p.at[k].up
+            // The words of a heading, whatever the link around them is called.
+            if p.at[u].tag is .Heading && c.words * 2 > p.n[p.at[u].count].words {}
+            // In a thread: links and buttons, what stands beside the text of a post about its author, and what stands before the first post and behind the last.
+            else if f.forum {
+                drop = c.posts == 0 && (controls(c) || acts(c, 4) && c.times == 0 || c.fields > 0 && c.said < 15 || c.imgs > 0 && c.words <= 3 || names.is & POST_SIDE != 0 || c.h1 == 0 && (k < first || k >= last)
+                    || c.words <= 80 && asks(std.bytes.to_str(block_text(p, d, k, 1000, mut work)) ?? ""))
+            }
+            else { drop = shows_clutter(d, p, k, mut work) }
+        }
+        // Not a box with a post in it: a reply is as short as its author pleased, and "Like", "Quote" and "Report" are links beside it. Not a title
+        // either: on the front page of a blog it is a link to its post, in a box called "blog-header".
+        else if scored && (acts(p.n[p.at[k].count], 3) || p.n[p.at[k].count].fields > 1) && !(p.n[p.at[k].count].heads == 1 && p.n[p.at[k].count].links == 1 && p.n[p.at[k].count].words > 2) && p.n[p.at[k].count].posts == 0 && p.n[p.at[k].count].facts == 0 && k >= post_end && d.nodes[n.ix].name.ix.to_u64() <= base.KNOWN_ATOMS.len() && block_name(d.nodes[n.ix].name) && !likely(d, p, k, names, id, mut own, f.forum, mut work) && block_score(d, p, k, names, id, mut own, f.forum, mut work) < 0 { drop = true }
+        // Whatever it is called, a block with most of the prose is not clutter.
+        if drop && prose(p.n[p.at[k].count]) * 2 > whole && !(d.nodes[n.ix].name == base.atom.NAV || d.nodes[n.ix].name == base.atom.FOOTER) { drop = false }
+        if drop { p.gone[k] = true; k += p.n[p.at[k].count].size } else { k += 1 }
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn prose(c: Count) -> u32 { c.chars - c.linked }
+
+@inline
+priv fn block_name(a: base.Atom) -> bool {
+    a == base.atom.DIV || a == base.atom.SECTION || a == base.atom.ARTICLE || a == base.atom.MAIN || a == base.atom.ASIDE || a == base.atom.HEADER || a == base.atom.FOOTER || a == base.atom.NAV
+}
+
+/// Whether the page's data says it is an article.
+priv fn says_article(d: dom.Document, at: base.NodeId) -> bool {
+    let x: view dom.Node = d.nodes[at.ix]
+    if x.name == base.atom.META {
+        if attr_or(d, at, base.atom.CONTENT) != "article" { return false }
+        let .Some(prop) = d.atoms.find("property") else { return false }
+        return attr_or(d, at, prop) == "og:type" && stands_in_page(d, at)
+    }
+    if attr_or(d, at, base.atom.TYPE) != "application/ld+json" { return false }
+    let t = d.text_content(at)
+    let b: [u8] = t
+    let from: u64 = 0
+    loop {
+        let k = find_at(t, "\"@type\"", from)
+        if k >= b.len() { return false }
+        let j = k + 7
+        while j < b.len() && (is_ws(b[j]) || b[j] == ':' || b[j] == '[') { j += 1 }
+        for w in ["\"NewsArticle\"", "\"Article\"", "\"BlogPosting\"", "\"TechArticle\"", "\"Report\""] {
+            let want: [u8] = w
+            if j + want.len() <= b.len() && same_bytes(want, 0, b, j, want.len()) { return stands_in_page(d, at) }
+        }
+        from = k + 7
+    }
+}
+
+/// Not in a <template> and not taken out again.
+priv fn stands_in_page(d: dom.Document, n: base.NodeId) -> bool {
+    let at = n
+    while at.is_some() { if at == d.root { return true }; at = d.nodes[at.ix].parent }
+    false
+}
+
+/// Whether the address belongs to one piece: a part of its path is a title ("best-red-shoes") or has a number.
+priv fn titled(url: str) -> bool {
+    let b: [u8] = url
+    let i = find_at(url, "://", 0)
+    i = if i == b.len() { 0 } else { find_at(url, "/", i + 3) }
+    let words: u64 = 0
+    let run: u64 = 0
+    let digits: u64 = 0
+    while i < b.len() && b[i] != '?' && b[i] != '#' {
+        let c = b[i]
+        if c == '/' { words = 0; run = 0; digits = 0 } else if c == '-' || c == '_' { run = 0; digits = 0 } else {
+            if run == 0 { words += 1 }
+            run += 1
+            digits = if c >= '0' && c <= '9' { digits + 1 } else { 0 }
+            if words > 1 || digits > 3 { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+/// In the name of a box around the content: not for the reader of this page.
+priv const NOT_OURS: Words = word_list("comment|comments|respond|footer|newsletter|cookie|cookies|consent|modal|popup|promo|banner|widget|sidebar|related|recommendations|author|bio|share|social|disclaimer|legal")
+
+/// Mostly links, buttons or boxes to tick, with no price, phone number or time among them. Cards are links too, but a menu has more links than headings,
+/// and under half of its words stand in them: a post whose name, picture and number of comments are links is no menu.
+@overflow(wrap)
+priv fn controls(c: Count) -> bool {
+    if c.words == 0 { return true }
+    if c.facts + c.times > 0 { return false }
+    if c.fields > 2 && c.words <= c.fields * 6 { return true }
+    (c.linked + c.pressed).to_u64() * 10 >= c.chars.to_u64() * 6 && !(c.heads > 0 && (c.links <= c.heads * 2 || c.head_words * 2 >= c.words))
+}
+
+/// A heading that opens a section about other things than this page. Whole phrases: "People who should get the vaccine" is this page's own.
+priv fn opens_others(t: str) -> bool {
+    for w in [
+        "similar items", "similar products", "similar listings", "similar homes", "similar jobs", "similar articles", "similar posts", "related products", "related items", "related searches", "related links", "related topics"
+        "related categories", "related jobs", "related questions", "related articles", "related posts", "related content", "related stories", "related reading", "you may like", "you might like", "you may also like", "you might also like"
+        "you may also be interested", "you may be interested", "you might be interested", "you may enjoy", "you might enjoy", "you may also enjoy", "you might also enjoy", "customers who bought", "customers who viewed", "customers also", "people who bought", "people who viewed", "people also", "shoppers also", "others also", "also bought", "also viewed"
+        "recently viewed", "your recently", "recommended for you", "recommended products", "recommended items", "recommended articles", "recommended reading", "sponsored", "explore related", "frequently bought", "more from", "more like this", "more to love", "more to explore", "more to read", "more products"
+        "more items", "more articles", "more posts", "more stories", "other products", "other items", "other customers", "shop the look", "complete the look", "complete your look", "complete the set", "pairs well with", "compare similar", "compare with similar", "inspired by your", "keep reading", "read next",
+    ] { if t.starts_with(w) { return true } }
+    false
+}
+
+/// Such a section leads elsewhere: links or cards, not text of its own.
+@overflow(wrap)
+priv fn leads_away(c: Count) -> bool { c.links > 1 && (c.imgs > 1 || acts(c, 4) && (c.said * 2 < c.words || c.away > 1)) }
+
+/// How often `w` stands in `t`.
+priv fn times_in(t: str, w: str) -> u32 {
+    let n: u32 = 0
+    let at = find_at(t, w, 0)
+    while at < t.len() { n += 1; at = find_at(t, w, at + w.len()) }
+    n
+}
+
+/// The settings of a consent tool, however long: every other line is about cookies, and none about baking.
+priv fn about_cookies(t: str, words: u32) -> bool {
+    let n = times_in(t, "cookie")
+    n > 2 && n * 40 >= words && (t.contains("consent") || t.contains("necessary cookies") || t.contains("cookies are necessary") || t.contains("cookie settings") || t.contains("cookies settings") || t.contains("cookie preferences") || t.contains("accept all"))
+}
+
+/// The words of a box that asks for an address to write to, for an account, or for leave to set cookies.
+priv fn asks(t: str) -> bool {
+    if (t.contains("create your account") || t.contains("create an account")) && (t.contains("by continuing") || t.contains("log in") || t.contains("sign in")) { return true }
+    if t.contains("cookie") || t.contains("consent") { for w in ["we use cookies", "uses cookies", "use of cookies", "cookie policy", "cookie settings", "cookie preferences", "accept all", "accept cookies", "privacy policy", "reject", "your consent"] { if t.contains(w) { return true } } }
+    if t.contains("newsletter") || t.contains("subscribe") || t.contains("sign up") || t.contains("signup") || t.contains("mailing list") { return t.contains("email") || t.contains("e-mail") || t.contains("inbox") || t.contains("newsletter") }
+    false
+}
+
+/// A label that only sends one on.
+priv fn sends_on(t: str) -> bool {
+    let b: [u8] = t
+    let n = b.len()
+    while n > 0 && !(b[n - 1] >= 'a' && b[n - 1] <= 'z') { n -= 1 }
+    if n == 0 || (SENDS_LENGTHS[b[0] & 127] >> (n.to_u32() & 31)) & 1 == 0 { return false }
+    let s: view str = t[0..n]
+    for w in SENDS { if s == w { return true } }
+    false
+}
+priv const SENDS_LENGTHS: [u32; 128] = lengths(SENDS)
+priv const SENDS: [str; 34] = [
+        "learn more", "read more", "view all", "view more", "view detail", "view details", "see all", "see more", "see details", "shop now", "shop all", "show all", "show more", "show less", "find out more", "discover more", "add to cart", "add to bag"
+        "add to basket", "add to wishlist", "add to compare", "compare", "buy now", "quick view", "quick shop", "quick add", "quick look", "select options", "choose options", "skip to content", "skip to main content", "load more", "close", "wishlist",
+]
+
+/// A fingerprint of all words before each node from the place `from` on, to compare the text of two boxes in one step.
+priv struct Prints { from: u64 = 0, sum: Vec<u64> = [], words: Vec<u32> = [] }
+
+const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15
+
+@overflow(wrap)
+priv fn prints(d: dom.Document, p: Plan, from: u64, to: u64) -> Prints {
+    let out = Prints { from, sum: Vec.with_capacity(to - from + 1), words: Vec.with_capacity(to - from + 1) }
+    let sum: u64 = 0
+    let words: u32 = 0
+    for i in from..to {
+        out.sum.push(sum)
+        out.words.push(words)
+        // (a blank text has the first count of all, and an element has more below it, or no words)
+        if p.at[i].count == 0 || !(p.at[i].what is .Text) || p.n[p.at[i].count].words == 0 { continue }
+        let t: [u8] = d.bytes(d.nodes[p.at[i].node.ix].text)
+        let h: u64 = 0
+        let part: u64 = 0
+        let long: u32 = 0
+        for b in t {
+            if !is_ws(b) {
+                part = part << 8 | lower(b).to_u64()
+                long += 1
+                if long & 7 == 0 { h = (h ^ part) * 0xD6E8_FEB8_6659_FD93; h ^= h >> 32; part = 0 }
+            } else if long != 0 {
+                sum = sum * SPREAD + word_print(h, part, long)
+                words += 1
+                h = 0
+                part = 0
+                long = 0
+            }
+        }
+        if long != 0 { sum = sum * SPREAD + word_print(h, part, long); words += 1 }
+    }
+    out.sum.push(sum)
+    out.words.push(words)
+    out
+}
+
+@inline
+@overflow(wrap)
+priv fn word_print(h: u64, part: u64, long: u32) -> u64 {
+    let x = (h ^ part) * 0xD6E8_FEB8_6659_FD93
+    x ^= x >> 32
+    (x + long.to_u64()) * 0x9FB2_1C65_1E98_DF25 | 1
+}
+
+/// How many words stand before a place.
+priv fn words_before(q: Prints, at: u64) -> u32 { q.words[at - q.from] }
+
+@overflow(wrap)
+priv fn print_of(q: Prints, from: u64, to: u64) -> u64 {
+    let n = q.words[to - q.from] - q.words[from - q.from]
+    let pow: u64 = 1
+    let b: u64 = SPREAD
+    while n > 0 { if n & 1 == 1 { pow = pow * b }; b = b * b; n = n >> 1 }
+    q.sum[to - q.from] - q.sum[from - q.from] * pow
+}
+
+/// Whether a page is something to choose from rather than something to read: few of its words stand in sentences, or its address names no single piece.
+priv fn choosy(p: Plan, at: u32, url: str) -> bool { p.n[p.at[at].count].said.to_u64() * 100 < p.n[p.at[at].count].words.to_u64() * 65 || !titled(url) }
+
+/// The boxes that a page may show twice, once for wide screens and once for phones.
+@inline
+priv fn twin_box(a: base.Atom, tag: Tag) -> bool { a == base.atom.DIV || a == base.atom.SECTION || a == base.atom.ARTICLE || a == base.atom.HEADER || tag is .Ul | .Table }
+
+/// Whether two of them that do not hold each other have as many letters. Without such a pair nothing stands there twice, and no fingerprints are taken.
+@overflow(wrap)
+priv fn twins(d: dom.Document, p: Plan, top: u32) -> bool {
+    let sizes = Vec.filled<u32>(1024, 0)
+    let ends = Vec.filled<u32>(1024, 0)
+    let many: u32 = 0
+    for k in top + 1..top + p.n[p.at[top].count].size {
+        let c: view Count = p.n[p.at[k].count]
+        if c.words < 12 || !(p.at[k].what is .Element) || !twin_box(d.nodes[p.at[k].node.ix].name, p.at[k].tag) { continue }
+        let at = ((c.chars * 0x9E37_79B1) >> 22).to_u64()
+        while sizes[at] != 0 && sizes[at] != c.chars { at = (at + 1) & 1023 }
+        if sizes[at] != 0 { if ends[at] <= k { return true }; continue }
+        sizes[at] = c.chars
+        ends[at] = k + c.size
+        many += 1
+        if many > 700 { return true }
+    }
+    false
+}
+
+/// Whether the prices of a page stand outside the text chosen: a shop that says a few words about its books above them.
+priv fn goods_beside(p: Plan, body: u32) -> bool {
+    let all = p.n[p.at[body].count].facts - p.n[p.at[body].count].reach
+    let inside = p.n[p.at[p.top].count].facts - p.n[p.at[p.top].count].reach
+    all >= 6 && all > inside * 4
+}
+
+/// Shops, services, lists and front pages: many small boxes are the content. Keep the main part, and take out what shows that it is furniture:
+/// what one works the page with, what leads to other pages, and what stands there twice side by side. Whatever is in doubt stays.
+@overflow(wrap)
+priv fn plan_boxes(mut p: Plan, d: dom.Document, f: Known, body: u32, read: u32) {
+    let main = p.main
+    let top = body
+    // Most of the page, or most of what is neither the head nor the foot of the site; `take_around` fetches sentences from outside.
+    if main != NO_PLACE && p.n[p.at[main].count].words > 0 && (p.n[p.at[main].count].chars * 2 > p.n[p.at[body].count].chars || prose(p.n[p.at[main].count]) * 2 > prose(p.n[p.at[body].count]) || p.n[p.at[main].count].chars.to_u64() * 10 >= chars_beside(p, d, body, main) * 15) { top = main }
+    // A box made for the text, when it has nearly all of it.
+    if read > top && holds(p, top, read) && p.n[p.at[read].count].said.to_u64() * 10 >= p.n[p.at[top].count].said.to_u64() * 8 && prose(p.n[p.at[read].count]).to_u64() * 10 >= prose(p.n[p.at[top].count]).to_u64() * 7 { top = read }
+    p.top = top
+    let whole = prose(p.n[p.at[top].count])
+    let q = if twins(d, p, top) { prints(d, p, top.to_u64(), (top + p.n[p.at[top].count].size).to_u64()) } else { Prints {} }
+    let seen: Map<u64, u32> = Map.new()
+    let boxes = Boxes { bits: Vec.filled<u16>(d.nodes.len(), 0), text: std.bytes.Bytes.with_capacity(256) }
+    let end = top + p.n[p.at[top].count].size
+    let title = NO_PLACE
+    for i in top..end { if p.at[i].tag is .Heading && p.n[p.at[i].count].h1 > 0 && p.n[p.at[i].count].words > 0 { title = i; break } }
+    // Boxes with a heading that went because of their name.
+    let doubt: Vec<u32> = []
+    let head: u32 = 0
+    let foot: u32 = 0
+    let k = top + 1
+    while k < end {
+        if !(p.at[k].what is .Element) { k += 1; continue }
+        let n = p.at[k].node
+        let c: view Count = p.n[p.at[k].count]
+        let a = d.nodes[n.ix].name
+        let tag = p.at[k].tag
+        let own = a.ix.to_u64() > base.KNOWN_ATOMS.len() && tag is .Inline
+        if !(own || block_name(a) || tag is .P | .Ul | .Ol | .Li | .A | .Dl | .Table | .Heading | .Button | .Label || a == base.atom.SPAN || a == base.atom.FORM || a == base.atom.FIELDSET || a == base.atom.DIALOG || a == base.atom.DETAILS) { k += 1; continue }
+        let k0 = ""
+        let role: [u8] = attr_lower(d, n, base.atom.ROLE, mut k0)
+        let works = controls(c)
+        let window = a == base.atom.DIALOG || role == b"dialog" || role == b"alertdialog"
+        let tagged = a == base.atom.NAV || role.len() > 0 && has_name(b"", role, ["navigation", "contentinfo", "banner", "search", "menu", "menubar", "toolbar", "tooltip", "listbox", "option"])
+        let drop = tagged
+        if drop {}
+        // The foot of a card names its author and its date. A window that opens over the page may hold the description of the goods.
+        else if a == base.atom.FOOTER {
+            drop = works || !in_card(d, p, k)
+            if drop && c.times > 1 { foot = k + c.size; k += 1; continue }
+        }
+        // Of the foot of the site the opening hours stay.
+        else if k < foot && c.words > 0 {
+            if c.times == 0 { if a_day(d, p, k) { k += c.size; continue }; drop = true } else if hours(c) { k += c.size; continue } else { k += 1; continue }
+        }
+        else if window { drop = !to_read(c) || c.said < 40 ||asks(std.bytes.to_str(low_text(p, d, k, 2000)) ?? "") }
+        else if a == base.atom.HEADER {
+            drop = c.links > 5 && c.linked * 2 > c.chars && c.facts + c.times == 0
+            if !drop && site_head(c) { head = k + c.size; k += 1; continue }
+        }
+        // In the head of the site only a phone number, an address to write to or the opening hours are for the reader.
+        else if k < head && c.words > 0 {
+            if c.reach + c.times == 0 { drop = true } else if c.words > 12 { k += 1; continue }
+        }
+        else if a == base.atom.FORM { drop = prose(c) < 1500 && c.imgs < 3 && c.facts + c.times == 0 && c.said < 60 && !(p.goods_forms && goods_form(d, p, k)) }
+        else if a == base.atom.ASIDE || a == base.atom.FIELDSET || role == b"complementary" { drop = works }
+        else if tag is .Button {
+            let u = p.at[p.at[k].up].tag
+            drop = !(u is .P | .Li | .Cell | .Heading | .Inline) && !button_tells(d, p, k) && !in_text(d, p, k)
+            if !drop { k += 1; continue }
+        }
+        // The names of the parts of the page, on tabs that open them.
+        if c.links > 1 && c.linked == c.chars && tabs(d, p, k) { k += c.size; continue }
+        // A row of links and nothing else above the title: the menu of a site that has no word for it.
+        if !drop && title != NO_PLACE && k + c.size <= title && c.links > 3 && c.said == 0 && c.facts + c.times == 0 && (c.linked + c.pressed).to_u64() * 10 >= c.chars.to_u64() * 9 && c.imgs * 2 < c.links { drop = tag is .Block | .Ul | .Ol }
+        if !drop && (c.links > 1 || works || c.words <= 80) {
+            let names = box_names(d, f, n, mut boxes)
+            // One link in a box called "menu-item-name" is an entry, not a menu; so is one with a second link around its picture.
+            if works {
+                let few = c.links > 0 && c.links < 5 && c.fields == 0 && (names & B_TRIGGER != 0 || said_links(p, k) == 1)
+                drop = names & (if few { B_SINGLE } else { B_FURNITURE | B_CONTROLS }) != 0
+                // Pictures with names under them are goods that slide past, not a menu: class="slider slider-nav-push" on every shop made with Flatsome.
+                if drop && c.imgs > 2 && c.imgs * 4 >= c.links && c.words > c.imgs * 2 { drop = names & B_OTHERS != 0 }
+                if drop && c.heads > 0 && c.links <= c.heads * 5 && c.head_words * 5 >= c.words && names & B_CHOICES == 0 && doubt.len() < 2000 { doubt.push(k) }
+            }
+            // Links to "$50 to $100" and "Canon (12)": choices, not wares, which have pictures or headings.
+            if !drop && c.imgs == 0 && c.links > 1 && (c.linked + c.pressed).to_u64() * 10 >= c.chars.to_u64() * 8 && c.links > c.heads * 2 { drop = names & B_CHOICES != 0 }
+            if !drop && c.facts + c.times == 0 && c.words <= 80 && names & B_MAIL != 0 { drop = asks(std.bytes.to_str(low_text(p, d, k, 1000)) ?? "") }
+        }
+        if !drop && c.words > 0 && c.words <= 4 && c.size < 12 && c.linked + c.pressed == c.chars && !(tag is .Heading | .Li) { drop = sends_on(std.bytes.to_str(low_text(p, d, k, 40)) ?? "") }
+        if !drop && c.words > 8 && leads_away(c) && (a == base.atom.DIV || a == base.atom.SECTION || a == base.atom.ARTICLE || a == base.atom.ASIDE || tag is .Ul) { drop = opens_others(std.bytes.to_str(low_text(p, d, k, 40)) ?? "") }
+        if !drop && q.sum.len() > 0 && c.words >= 12 && twin_box(a, tag) && seen.len() < 20_000 {
+            let h = print_of(q, k.to_u64(), (k + c.size).to_u64())
+            if seen.lookup(h) is .Some(first) { drop = first <= k && second_copy(p, d, q, first, k) } else { seen.insert(h, k + c.size) }
+        }
+        // Whatever it is called, what holds the main part, most of the text or most of the headings is not furniture.
+        if drop && main != NO_PLACE && holds(p, k, main) { drop = false }
+        if drop && !(a == base.atom.NAV || a == base.atom.FOOTER) && (prose(c) * 2 > whole || (c.subs > 5 && c.subs * 2 > p.n[p.at[top].count].subs)) { drop = false }
+        if drop { p.gone[k] = true; k += c.size } else { k += 1 }
+    }
+    // Three boxes of one name, each with a heading of its own, are the products, posts or courses the page is about.
+    let count: Map<str, u32> = Map.new()
+    for x in doubt { let s = base.own(attr_or(d, p.at[x].node, base.atom.CLASS)); let was = count.lookup(s) ?? 0; count.insert(move s, was + 1) }
+    for x in doubt { if (count.lookup(attr_or(d, p.at[x].node, base.atom.CLASS)) ?? 0) > 2 { p.gone[x] = false } }
+}
+
+/// Whether a box is a row of tabs, or holds one and nothing else.
+priv fn tabs(d: dom.Document, p: Plan, i: u32) -> bool {
+    for x in i..i + std.num.min(p.n[p.at[i].count].size, 8) { if p.n[p.at[x].count].chars == p.n[p.at[i].count].chars && attr_or(d, p.at[x].node, base.atom.ROLE) == "tablist" { return true } }
+    false
+}
+
+/// Links with words on them under a small box.
+priv fn said_links(p: Plan, i: u32) -> u32 {
+    let n: u32 = 0
+    for x in i..i + std.num.min(p.n[p.at[i].count].size, 60) { if p.at[x].tag is .A && p.n[p.at[x].count].words > 0 { n += 1 } }
+    n
+}
+
+/// Shops write a few sentences about a category above or below the element that is marked as the main part, and practices their phone number and opening
+/// hours. What stands around the chosen block and holds such text comes along; everything else around it stays out. `behind`: also what stands behind
+/// the block, where an article has its author, its comments and the next articles.
+priv fn take_around(mut p: Plan, d: dom.Document, body: u32, behind: bool, mut work: u64) {
+    let top = p.top
+    if top == body || !holds(p, body, top) { return }
+    let out: Vec<u32> = []
+    let kept: Vec<u32> = []
+    // Up to here everything belongs to a heading like "Related products".
+    let others: u32 = 0
+    let foot: u32 = 0
+    let k = body + 1
+    let end = body + p.n[p.at[body].count].size
+    while k < end {
+        if k == top { k += p.n[p.at[k].count].size; others = 0; continue }
+        if holds(p, k, top) { k += 1; continue }
+        let c: view Count = p.n[p.at[k].count]
+        let stays = false
+        let head = menu(d, p, k)
+        if head && k < top { for x in kept { out.push(x) }; kept = [] }
+        if d.is_element(p.at[k].node, base.atom.FOOTER) && c.times > 1 { foot = k + c.size; k += 1; continue }
+        if k < foot {
+            if hours(c) || c.times == 0 && a_day(d, p, k) { stays = true } else if c.times > 0 { k += 1; continue }
+        } else if c.words > 0 && k >= others && (behind || k < top) && !head && !beside(d, p.at[k].node) {
+            let next = k + c.size
+            if p.at[k].tag is .Heading {
+                let t = std.bytes.to_str(block_text(p, d, k, 200, mut work)) ?? ""
+                if opens_others(t) || opens_related(t) {
+                    let at = k
+                    while p.at[at].up != body && p.n[p.at[p.at[at].up].count].words == c.words { at = p.at[at].up }
+                    others = p.at[at].up + p.n[p.at[p.at[at].up].count].size
+                } else { stays = next < end && p.at[next].up == p.at[k].up && to_read(p.n[p.at[next].count]) || k < top && c.words > 2 && !acts(c, 5) && c.h1 + c.subs > 0 && c.navheads == 0 }
+            } else if to_read(c) || c.reach + c.times > 0 && c.words <= 60 && !acts(c, 6) && c.fields == 0 || k < top && says_price(c) {
+                let t = std.bytes.to_str(block_text(p, d, k, 2000, mut work)) ?? ""
+                // Nothing is taken away here, only fetched: so a name may speak against sentences, but not against a phone number.
+                stays = !asks(t) && !opens_others(t) && !opens_related(t) && !shows_clutter(d, p, k, mut work) && (c.reach + c.times > 0 || find_words(NOT_OURS, name_words(d, p.at[k].node), true, false) == 0)
+            } else if c.said >= 15 { k += 1; continue }
+        }
+        if stays { kept.push(k) } else { out.push(k) }
+        k += c.size
+    }
+    if kept.len() == 0 { return }
+    for x in out { p.gone[x] = true }
+    for x in kept {
+        let i = x + 1
+        while i < x + p.n[p.at[x].count].size {
+            let c: view Count = p.n[p.at[i].count]
+            if p.at[i].tag is .Block | .Ul | .Ol | .Button && c.words > 0 && (beside(d, p.at[i].node) || c.links > 1 && controls(c)) { p.gone[i] = true; i += c.size } else { i += 1 }
+        }
+    }
+    p.top = body
+}
+
+/// A few words with a price and nothing to press: "Conference pass $195", what the one thing on a page costs, over the long text about it.
+priv fn says_price(c: Count) -> bool { c.facts > c.reach && c.words > 3 && c.words <= 60 && c.links == 0 && c.fields == 0 && c.pressed == 0 }
+
+/// A line that names a day of the week and little else: "Monday" beside its hours, "Sunday CLOSED".
+priv fn a_day(d: dom.Document, p: Plan, i: u32) -> bool {
+    let c: view Count = p.n[p.at[i].count]
+    if c.words == 0 || c.words > 6 || c.links > 0 || c.fields > 0 { return false }
+    let t = std.bytes.to_str(low_text(p, d, i, 80)) ?? ""
+    for w in ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue", "wed", "thu", "fri", "sat", "sun", "weekdays", "weekend", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"
+        "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"
+    ] {
+        let k = find_at(t, w, 0)
+        if k < t.len() && (k == 0 || !wordish(t.byte(k - 1))) && (k + w.len() == t.len() || !wordish(t.byte(k + w.len()))) { return true }
+    }
+    false
+}
+
+/// A short box with times of the day in it: when a shop is open, with the days and the address that belong to them.
+@overflow(wrap)
+priv fn hours(c: Count) -> bool { c.times > 1 && c.words <= 80 && c.links <= c.reach + 1 && c.said * 2 < c.words && !acts(c, 6) && c.fields == 0 }
+
+/// Bytes of text outside `main` that no tag puts beside the content.
+priv fn chars_beside(p: Plan, d: dom.Document, body: u32, main: u32) -> u64 {
+    let n: u64 = 0
+    let k = body + 1
+    let end = body + p.n[p.at[body].count].size
+    while k < end {
+        if k != main && holds(p, k, main) { k += 1; continue }
+        if menu(d, p, k) { if k < main { n = 0 } } else if k != main && !beside(d, p.at[k].node) { n += p.n[p.at[k].count].chars.to_u64() }
+        k += p.n[p.at[k].count].size
+    }
+    n
+}
+
+/// The menu of the site: what stands over it is an announcement, not the page.
+priv fn menu(d: dom.Document, p: Plan, i: u32) -> bool {
+    let x: view dom.Node = d.nodes[p.at[i].node.ix]
+    x.kind is .Element && (x.name == base.atom.HEADER && site_head(p.n[p.at[i].count]) || x.name == base.atom.NAV && p.n[p.at[i].count].links > 5)
+}
+
+/// By tag or role beside the page's content.
+priv fn beside(d: dom.Document, n: base.NodeId) -> bool {
+    if !(d.nodes[n.ix].kind is .Element) { return false }
+    let a = d.nodes[n.ix].name
+    if a == base.atom.NAV || a == base.atom.FOOTER || a == base.atom.ASIDE || a == base.atom.DIALOG || a == base.atom.FORM || a == base.atom.BUTTON || a == base.atom.LABEL { return true }
+    if attr_or(d, n, base.atom.ROLE).is_empty() { return false }
+    let role = attr_low(d, n, base.atom.ROLE)
+    has_name(b"", role, ["navigation", "contentinfo", "banner", "complementary", "dialog", "alertdialog", "alert", "search", "menu", "menubar", "toolbar", "tooltip"])
+}
+
+/// Whether a box stands in a card or an entry of a list.
+priv fn in_card(d: dom.Document, p: Plan, i: u32) -> bool {
+    let at = p.at[i].up
+    for _ in 0..6 {
+        if at == NO_PLACE || at == p.top { return false }
+        let a = d.nodes[p.at[at].node.ix].name
+        if p.at[at].tag is .Li || a == base.atom.ARTICLE { return true }
+        at = p.at[at].up
+    }
+    false
+}
+
+/// Whether the second of two equal boxes says nothing new: it stands right behind the first, once for wide screens and once for phones, or it is a
+/// copy that makes a carousel go round, or it is plain text with its own heading. Two branches with the same opening hours both keep theirs.
+priv fn second_copy(p: Plan, d: dom.Document, q: Prints, first: u32, k: u32) -> bool {
+    if words_before(q, first.to_u64()) == words_before(q, k.to_u64()) { return true }
+    let c: view Count = p.n[p.at[k].count]
+    if c.facts + c.times == 0 && (c.heads > 0 || c.said > 0) { return true }
+    let at = k
+    for _ in 0..3 {
+        let s = std.bytes.to_str(name_words(d, p.at[at].node)) ?? ""
+        for w in ["clone", "duplicate", "mobile", "desktop", "tablet", "d-none", "hidden", "visible", "only-phone", "small-screen"] { if s.contains(w) { return true } }
+        if p.at[at].up == NO_PLACE { break }
+        at = p.at[at].up
+    }
+    false
+}
+
+priv fn body_of(p: Plan) -> u32 { if p.body == NO_PLACE { 0 } else { p.body } }
+
+/// A thread: its posts are the content, whatever a news site would call "comments".
+priv fn is_forum(d: dom.Document, url: str) -> bool {
+    let u = std.text.ascii_lower_str(url)
+    for w in ["//forum.", "//forums.", "//community.", "//discuss.", "//discussion.", "//boards.", "/forum/", "/forums/", "/threads/", "/thread/", "/thread-", "viewtopic", "showthread", "/discussions/", "/discussion/", "/comments/"] { if u.contains(w) { return true } }
+    // News sites and shops have topics and a "/t/" too; a thread has its number there.
+    let b: [u8] = u
+    for w in ["/topic/", "/topics/", "/questions/", "/t/", "/q/"] {
+        let k = find_at(u, w, 0) + w.len()
+        if k < b.len() && b[k] >= '0' && b[k] <= '9' { return true }
+    }
+    let at = d.next_in(d.root, d.root)
+    while at.is_some() {
+        if d.is_element(at, base.atom.BODY) { break }
+        if d.is_element(at, base.atom.META) && attr_or(d, at, base.atom.NAME) == "generator" {
+            let g = std.text.ascii_lower_str(base.own(attr_or(d, at, base.atom.CONTENT)))
+            for w in ["discourse", "xenforo", "phpbb", "vbulletin", "invision", "flarum", "mybb", "nodebb", "vanilla"] { if g.contains(w) { return true } }
+        }
+        at = d.next_in(at, d.root)
+    }
+    false
+}
+
+/// The block around all posts: the main part when it has most of the text, else the body.
+priv fn forum_top(d: dom.Document, p: Plan, body: u32, names: [Names]) -> u32 {
+    let best = body
+    for at in p.marked {
+        let rank = entry_rank(d, p.at[at].node, names[p.at[at].node.ix])
+        if rank < 15 || rank > 18 { continue }
+        if prose(p.n[p.at[at].count]) * 10 > prose(p.n[p.at[body].count]) * 6 && holds(p, best, at) { best = at }
+    }
+    best
+}
+
+/// Choose the content of a page and mark the clutter in it.
+priv fn plan_page(d: dom.Document, root: base.NodeId, tags: Vec<Tag>, f: Known, url: str) -> Plan {
+    let p = plan_shown(d, root, tags, f, url, false)
+    if p.at.len() == 0 || p.loose { return p }
+    let has = left(p, p.top)
+    if has.words >= 400 { return p }
+    if has.words >= 60 {
+        let shut = false
+        for k in f.flags { if k.facts & (HIDDEN_ATTR | STYLED_OUT) != 0 && k.facts & SAYS != 0 { shut = true; break } }
+        if !shut { return p }
+    }
+    // Next to nothing: a page whose panels all wait, hidden, for the script behind their tabs. Or a list without its goods and their prices.
+    let q = plan_shown(d, root, tags, f, url, true)
+    let more = left(q, q.top)
+    let page = has.words < 60 && more.words > 100 && more.words > has.words * 4
+    let goods = more.facts >= 8 && more.facts >= has.facts * 4 && more.words >= has.words + more.facts * 2
+    if page || goods { q } else { p }
+}
+
+/// The same with what the page hides counted in, when `hidden` is set and it looks like the page itself.
+priv fn plan_shown(d: dom.Document, root: base.NodeId, tags: Vec<Tag>, f: Known, url: str, hidden: bool) -> Plan {
+    let forum = f.forum
+    let work = TEXT_WORK
+    let p = survey(d, root, tags, f, hidden, mut work)
+    p.loose = hidden
+    if p.at.len() == 0 { return p }
+    let body = body_of(p)
+    if p.n[p.at[body].count].words < 100 {
+        // Nothing to read without scripts: what the page keeps for readers without them, then what it hides.
+        let open = tags.clone()
+        open[base.atom.NOSCRIPT.ix] = .Block
+        for loose in [false, true] {
+            let q = survey(d, root, open, f, loose, mut work)
+            let at = body_of(q)
+            if q.n[q.at[at].count].words > 100 && q.n[q.at[at].count].words > p.n[p.at[body].count].words * 3 {
+                q.scriptless = true
+                q.loose = loose
+                p = move q
+                body = at
+                break
+            }
+        }
+    }
+    let c: view Count = p.n[p.at[body].count]
+    p.listing = c.chars > 0 && c.linked.to_u64() * 100 > c.chars.to_u64() * 35 && !f.article
+    let forms: u32 = 0
+    for i in p.forms { if p.at[i].tag is .Block && goods_form(d, p, i) { forms += 1 } }
+    p.goods_forms = forms > 2
+    let probes: Vec<base.Atom> = []
+    for a in ["data-component", "data-test", "data-testid", "data-test-id", "data-qa", "data-cy"] { if d.atoms.find(a) is .Some(x) { probes.push(x) } }
+    p.top = if forum { forum_top(d, p, body, f.names) } else { find_top(d, p, f.names) }
+    if !forum && (p.listing || choosy(p, p.top, url) || goods_beside(p, body) && !f.article) {
+        let read = if goods_beside(p, body) { body } else { p.top }
+        plan_boxes(mut p, d, f, body, read)
+        take_around(mut p, d, body, true, mut work)
+        return p
+    }
+    sweep(mut p, d, f, true, true, probes, mut work)
+    let first = left(p, p.top).words
+    // A short thread is a short thread; elsewhere so little is left only when the names misled.
+    if first < 200 && (!forum || first < 20) {
+        let kept = p.gone.clone()
+        sweep(mut p, d, f, false, true, probes, mut work)
+        let again = left(p, p.top).words
+        if again > first * 2 { first = again } else { p.gone = move kept }
+        if first < 50 {
+            let held = p.gone.clone()
+            sweep(mut p, d, f, false, false, probes, mut work)
+            let last = left(p, p.top).words
+            if last <= first { p.gone = move held } else { first = last }
+        }
+    }
+    if p.top != body && (first < 100 && p.n[p.at[body].count].words > first * 4 || first < 200 && p.n[p.at[body].count].said > first * 3) {
+        // The chosen block was a teaser: take the whole body, if that gives much more.
+        let was = p.top
+        let held = p.gone.clone()
+        p.top = body
+        sweep(mut p, d, f, true, true, probes, mut work)
+        if left(p, body).words <= first * 3 { p.top = was; p.gone = move held }
+    }
+    cut_tail(mut p, d, forum, mut work)
+    if !forum && !f.article { take_around(mut p, d, body, false, mut work) }
+    p
+}
+
+/// By tag and role alone, for the readers that don't plan.
+priv fn noise(d: dom.Document, n: base.NodeId) -> bool {
+    let a = d.nodes[n.ix].name
+    if a == base.atom.NAV || a == base.atom.ASIDE || a == base.atom.FOOTER { return true }
+    let role: view str = attr_or(d, n, base.atom.ROLE)
+    role == "navigation" || role == "complementary" || role == "contentinfo" || role == "banner"
+}
+
+test "links that stand beside a text" {
+    for yes in ["/author/jane", "https://a.org/Author?x", "/author", "#top", "#TOC", "/a#toc1", "#main", "#main-content", "#content"] { assert leads_beside(yes) }
+    for no in ["", "/authors/", "/a/author-b", "#contents", "/a#top", "#to", "/a"] { assert !leads_beside(no) }
+    assert button_label("copy link") && LABEL_LETTERS >> 8 & 1 == 1 && sends_on("learn more \u{2192}") && !sends_on("learn") && !sends_on("...")
+}

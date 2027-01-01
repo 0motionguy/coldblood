@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coldblood: scrape in cold blood</title>
+<meta name="description" content="Cuts web pages, PDFs, Office files and whole sites down to clean data, and shows what a site is built with. On your own machine, no key. Written in Blood.">
+<meta name="theme-color" content="#04060a">
+<!-- card -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2304060a' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23d30f22' d='M4 4h13L11 28H4z'/%3E%3Cpath fill='%23e9f7fd' d='M20 4h8v24H14z'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/sofia-sans-extra-condensed-latin-900-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="cold.css">
+<!-- (asked for together, not one behind the other) -->
+<link rel="modulepreload" href="stream.js"><link rel="modulepreload" href="plates.js"><link rel="modulepreload" href="veins.js"><link rel="modulepreload" href="three/three.module.min.js"><link rel="modulepreload" href="three/three.core.js">
+<script type="module" src="cold.js"></script>
+</head>
+<body>
+<a class="skip" href="#top">Skip to the content</a>
+<canvas id="stream" aria-hidden="true"></canvas>
+<div class="names" id="names" aria-hidden="true"></div>
+<div class="names tags" id="tags" aria-hidden="true"></div>
+<header class="bar">
+  <a class="mark" href="#top">Coldblood</a>
+  <nav aria-label="Page"><a href="#crawl">Crawl</a><a href="#cut">Cut</a><a href="#autopsy">Autopsy</a><a href="#speed">Speed</a><a href="#race">Race</a><a href="#cold">Install</a><a href="https://github.com/0motionguy/coldblood">GitHub</a></nav>
+</header>
+<main>
+<section id="top" data-shot="stream" data-pace="0.16">
+  <div class="low">
+    <h1 data-cut=".2">Scrape in <br class="fold">cold blood</h1>
+    <div class="row">
+      <p class="lede">Cuts web pages, PDFs and Office files down to clean data, crawls whole sites and dissects what they are built with. Free, no key, for terminal and agent.</p>
+      <p class="rate"><b data-rate></b><span>pages read a second, in this tab</span></p>
+      <div class="do">
+        <button type="button" class="cmd" data-copy="npx coldblood https://example.com"><code><i>$</i> npx coldblood https://…</code><span class="said">Copy</span></button>
+        <ul class="strip">
+          <li><a href="https://blood-lang.org"><svg data-icon="blood"></svg>Written in Blood</a></li>
+          <li><a href="https://github.com/0motionguy/coldblood" aria-label="Coldblood at GitHub"><svg data-icon="github"></svg><span>GitHub</span></a></li>
+          <li><a href="https://www.npmjs.com/package/coldblood" aria-label="Coldblood at npm"><svg data-icon="npm"></svg><span>npm</span></a></li>
+          <li><a href="#cold" aria-label="An MCP server for your agent"><svg data-icon="mcp"></svg><span>MCP server</span></a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="crawl" data-shot="veins" data-pace="0.22" aria-labelledby="h-crawl">
+  <div class="side">
+    <h2 id="h-crawl">Every link is a vein</h2>
+    <p>One address in, the whole site out. It obeys robots.txt and opens pages built by scripts in the Chrome you already have. This is the Python documentation, at the speed at which it was read.</p>
+    <dl class="facts"><div><dt>pages read</dt><dd data-crawl="pages">400</dd></div><div><dt>links found</dt><dd data-crawl="links">9,894</dd></div><div><dt>seconds</dt><dd data-crawl="took">3.5</dd></div></dl>
+    <button type="button" class="cmd" data-copy="npx coldblood crawl https://docs.python.org/3/ --include /3/ --max 400 --out pages/"><code><i>$</i> coldblood crawl docs.python.org/3/</code><span class="said">Copy</span></button>
+    <div class="beside">
+      <h3>A copy of the same site on one PC, each crawler as it comes:</h3>
+      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.2 s</dd></div><div><dt>firecrawl-blood</dt><dd>3.8 s</dd></div><div><dt>Scrapy</dt><dd>54 s</dd></div><div><dt>Crawl4AI</dt><dd>72 s</dd></div></dl>
+      <p>Each brought home 535 to 540 of the 544 pages. spider, in Rust, takes 2.0 s and keeps HTML.</p>
+    </div>
+  </div>
+</section>
+
+<section id="cut" data-shot="cut" data-pace="0.13" aria-labelledby="h-cut">
+  <div class="wide">
+    <h2 id="h-cut" data-cut=".2">Cut to the data</h2>
+    <div class="tabs" role="group" aria-label="Examples" id="tabs"></div>
+    <div class="slab" id="slab" data-cut="0">
+      <pre id="in" aria-hidden="true"></pre>
+      <pre id="out" tabindex="0" aria-label="What came out"></pre>
+      <i class="edge" id="edge" aria-hidden="true"></i>
+      <div class="grip" id="grip" role="slider" tabindex="0" aria-label="The blade: raw page to its left, data to its right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="36"><svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true"><path d="M22 5 39 22 22 39 5 22Z"/><path d="m18 16-6 6 6 6m8-12 6 6-6 6"/></svg></div>
+    </div>
+    <div class="under"><p class="took" role="status"><b id="ms"></b><span id="ms-says"></span></p><div class="sizes"><span id="in-says"></span><button type="button" data-copy=""><span id="out-says"></span> <span class="said">Copy</span></button><button type="button" class="more" id="more" hidden>Click to scroll</button></div></div>
+    <input type="file" id="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.epub,.csv,.tsv,.odt,.ods,.odp,.rtf,.doc,.xls,.ppt,application/pdf,text/html" hidden>
+  </div>
+</section>
+
+<section id="autopsy" data-shot="open" data-pace="0.09" aria-labelledby="h-autopsy">
+  <div class="wide">
+    <div class="head">
+      <h2 id="h-autopsy" data-cut=".2">Autopsy</h2>
+      <p><i class="logo" id="whose" aria-hidden="true"></i><span><b id="finds-n">62 findings</b> in <span id="finds-in">openai.com</span>, <span id="finds-at">31 December 2026</span>: <span id="finds-says">out of one page and the domain’s public records, nothing else is touched. In sixty sites drawn by lot it names 789 products from the page alone, the next program 433.</span></span></p>
+      <div class="run">
+        <div class="tabs" role="group" aria-label="How deep" id="deep"><button type="button" aria-pressed="true">Built with</button><button type="button" aria-pressed="false">Talks to</button></div>
+        <button type="button" class="cmd" data-copy="npx coldblood autopsy openai.com"><code><i>$</i> coldblood <span id="body">autopsy openai.com</span></code><span class="said">Copy</span></button>
+      </div>
+    </div>
+    <div class="bodies" role="group" aria-label="Websites" id="bodies"></div>
+    <dl class="finds" id="finds"></dl>
+    <p class="proof" id="told" role="status"><i class="logo" id="mark" aria-hidden="true"></i><strong id="found"></strong><span id="kind"></span><code id="proof"></code></p>
+  </div>
+</section>
+
+<section id="speed" data-shot="swift" data-pace="0.24" aria-labelledby="h-speed">
+  <div class="wide">
+    <h2 id="h-speed" data-cut=".2"><b data-rate>9,900</b> pages a second</h2>
+    <canvas class="cores" id="cores" aria-hidden="true"></canvas>
+    <div class="split">
+      <div class="told">
+        <p id="bench-says">Counted on a PC with 16 cores, in a browser tab: twelve real pages, turned from memory into Markdown again and again. Yours is counted as soon as this page runs.</p>
+        <button type="button" class="go" id="go">All cores, five seconds</button>
+      </div>
+      <div class="told">
+        <h3>At this speed, for the reading alone:</h3>
+        <dl class="means">
+          <div><dt>docs.python.org, 400 pages</dt><dd data-means="400">0.04 s</dd></div>
+          <div><dt>the English Wikipedia, 7,282,660 articles</dt><dd data-means="7282660">12 min</dd></div>
+          <div><dt>Common Crawl, December 2026, 2.36 billion pages</dt><dd data-means="2360000000">2.8 days</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="race" data-shot="plates" data-pace="0.1" aria-labelledby="h-race">
+  <div class="wide">
+    <div class="start">
+      <h2 id="h-race" data-cut=".2">Least blood lost</h2>
+      <p class="clock"><b id="clock">106.1</b> <span id="pacing">seconds, one page at a time</span></p>
+      <button type="button" class="go" id="again">Race again</button>
+    </div>
+    <div class="rows"><ol class="field" id="field" data-of="511" aria-label="Nine readers, the same 511 pages: how many each read right, and in what time, one page after the other">
+      <li class="us"><strong>Coldblood <code>--sharp</code></strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b class="first">425</b> <time>1.3 s</time></li>
+      <li><strong>bleedability</strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b>422</b> <time>4.8 s</time></li>
+      <li><strong>Defuddle</strong> <span><svg data-icon="javascript"></svg>JavaScript</span> <i></i> <b>409</b> <time>101 s</time></li>
+      <li><strong>trafilatura</strong> <span><svg data-icon="python"></svg>Python</span> <i></i> <b>401</b> <time>12 s</time></li>
+      <li><strong>Readability</strong> <span><svg data-icon="javascript"></svg>JavaScript</span> <i></i> <b>387</b> <time>106 s</time></li>
+      <li><strong>firecrawl-blood</strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b>383</b> <time>1.0 s</time></li>
+      <li><strong>bloodstream</strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b>363</b> <time>0.2 s</time></li>
+      <li><strong>Crawl4AI</strong> <span><svg data-icon="python"></svg>Python</span> <i></i> <b>346</b> <time>72 s</time></li>
+      <li><strong>MarkItDown</strong> <span><svg data-icon="python"></svg>Python</span> <i></i> <b>251</b> <time>44 s</time></li>
+    </ol>
+    <svg id="thread" aria-hidden="true"><polyline pathLength="1"/></svg></div>
+    <p class="which" id="which" aria-hidden="true"></p>
+    <p class="claim">A cell is a page, point at one. Ice was read right, red was lost. Two of nine are quicker than Coldblood and lose more, none loses less.</p>
+    <p class="how">The 511 test pages of the public benchmark <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, at the speed measured on one PC on 1 January 2027. Right: what the page says was found and the rest left out, F1 of 0.8 or more by the benchmark’s own count. Each reader was called the way its README shows it. Without <code>--sharp</code> Coldblood reads 418 right, in 1.0 s. rs-trafilatura, by the author of the benchmark, reads 411 as Markdown and 430 as plain text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench">How to repeat it</a></p>
+  </div>
+</section>
+
+<section id="cold" data-shot="ice" data-pace="0.07" aria-labelledby="h-cold">
+  <div class="low">
+    <h2 id="h-cold">Nothing gets out</h2>
+    <div class="sealed">
+      <p>What reads a stranger’s page and what speaks with your agent is written in <a href="https://blood-lang.org">Blood</a> and sealed as WebAssembly: no way to a file, the network or the clock. Your browser has just asked all eight engines what they want from your computer. The empty list is the whole answer.</p>
+      <pre class="source" id="asks"><span>page.wasm    1.31 MB  asks for: []</span>
+<span>paper.wasm   4.37 MB  asks for: []</span>
+<span>pdf.wasm     1.71 MB  asks for: []</span>
+<span>office.wasm  2.07 MB  asks for: []</span>
+<span>mcp.wasm      600 KB  asks for: []</span>
+<span>site.wasm     402 KB  asks for: []</span>
+<span>judge.wasm    104 KB  asks for: []</span>
+<span>places.wasm    18 KB  asks for: []</span></pre>
+    </div>
+    <div class="wired">
+      <div><h3 id="wire-says">Into every agent on your computer, in one go</h3><button type="button" class="cmd" id="wire" data-copy="npx coldblood connect"><code>npx coldblood connect</code><span class="said">Copy</span></button></div>
+      <ul class="agents" id="agents" aria-label="The agents it knows; press one for that one alone">
+        <li><button type="button" aria-pressed="false"><svg data-icon="claudecode"></svg><span>Claude Code</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="codex"></svg><span>Codex</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="cursor"></svg><span>Cursor</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="vscode"></svg><span>VS Code</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="claudedesktop"></svg><span>Claude Desktop</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="geminicli"></svg><span>Gemini CLI</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="windsurf"></svg><span>Windsurf</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="copilotcli"></svg><span>Copilot CLI</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="zed"></svg><span>Zed</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="opencode"></svg><span>OpenCode</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="kiro"></svg><span>Kiro</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="antigravity"></svg><span>Antigravity</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="devin"></svg><span>Devin</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="kilocode"></svg><span>Kilo Code</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="cline"></svg><span>Cline</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="amp"></svg><span>Amp</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="droid"></svg><span>Droid</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="junie"></svg><span>Junie</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="kimicode"></svg><span>Kimi Code</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="lmstudio"></svg><span>LM Studio</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="openclaw"></svg><span>OpenClaw</span></button></li>
+        <li><button type="button" aria-pressed="false"><svg data-icon="pi"></svg><span>Pi</span></button></li>
+      </ul>
+    </div>
+    <div class="lines">
+      <div><h3>Terminal</h3><button type="button" class="cmd" data-copy="npx coldblood https://example.com"><code>npx coldblood https://…</code><span class="said">Copy</span></button></div>
+      <div><h3>Over MCP: read_page, crawl_site, inspect_site, drill_site, find_contacts</h3><button type="button" class="cmd" data-copy="npx -y coldblood mcp"><code>npx -y coldblood mcp</code><span class="said">Copy</span></button></div>
+      <div><h3>Your code</h3><button type="button" class="cmd" data-copy="import { read, crawl, autopsy } from &quot;coldblood&quot;"><code>import { read } from "coldblood"</code><span class="said">Copy</span></button></div>
+    </div>
+    <footer><span>MIT licence, Node 22 or newer.</span><nav aria-label="More"><a href="https://github.com/0motionguy/coldblood">Source</a><a href="https://github.com/0motionguy/coldblood/tree/main/bench">Measurements</a><a href="https://github.com/0motionguy/coldblood/blob/main/NOTICES.md">Whose work is in it</a></nav></footer>
+  </div>
+</section>
+</main>
+<div class="drop" id="drop" hidden><p>Let go. It stays in this tab.</p></div>
+</body>
+</html>

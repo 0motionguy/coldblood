@@ -1,0 +1,2 @@
+/// The document tree: nodes, attributes, and where their letters stand in the page.
+Package { name: "dom", caps: [], deps: [Dep { name: "base" }] }

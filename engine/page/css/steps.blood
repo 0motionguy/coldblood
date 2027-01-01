@@ -1,0 +1,35 @@
+/// Small steps through the tokens of a selector.
+namespace css
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Pseudo { None, Before, After, Marker, FirstLine, FirstLetter, Placeholder, Selection, Backdrop, FileSelectorButton, DetailsContent, Scrollbar, Vendor }
+
+@inline
+priv fn skip_ws(s: Src, mut at: u32, end: u32) { while at < end && s.toks[at].kind is .Ws { at += 1 } }
+
+priv fn eat_comma(s: Src, mut at: u32, end: u32) -> bool {
+    let i = at
+    skip_ws(s, mut i, end)
+    if i < end && s.toks[i].kind is .Comma {
+        at = i + 1
+        return true
+    }
+    false
+}
+
+@inline
+priv fn is_delim(s: Src, at: u32, c: u8) -> bool { s.toks[at].kind is .Delim && s.toks[at].ch == c }
+
+priv fn end_trim(s: Src, start: u32, stop: u32) -> u32 {
+    let z = stop
+    while z > start && s.toks[z - 1].kind is .Ws { z -= 1 }
+    z
+}
+
+/// The end of a function's arguments, given the index after it: before `)`, unless input ran out.
+priv fn inner_end(s: Src, close: u32) -> u32 {
+    if close > 0 && s.toks[close - 1].kind is .RPar { close - 1 } else { close }
+}
+
+/// No sheet declares a namespace here: a name before "|" is unknown, none means every one.
+priv fn namespace_name(prefix:str) -> Option<str> { if prefix == "" { .Some("*") } else { .None } }

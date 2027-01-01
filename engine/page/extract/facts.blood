@@ -1,0 +1,517 @@
+/// What is asked of a node again and again, worked out once for the whole tree: whether text or a picture stands in it, what
+/// its own attributes say about showing it, and which child of a host belongs to which slot. Before, every empty link read
+/// its whole heading and every slot looked through all the slots before it, so a page made for it could run for hours.
+namespace extract
+
+/// Text that isn't blank stands in the element, or in this text node.
+priv const SAYS: u16 = 1
+/// An `<img>` stands in it.
+priv const PICTURES: u16 = 2
+priv const HIDDEN_ATTR: u16 = 4
+priv const ARIA_HIDDEN: u16 = 8
+/// `display: none` and the like in its `style`.
+priv const STYLED_OUT: u16 = 16
+/// Hidden by another class than "MathJax", which says nothing on MathJax 3's own container.
+priv const HIDDEN_CLASS: u16 = 32
+/// Hidden, but a button, tab or link of the page opens it.
+priv const OPENS: u16 = 64
+/// Hidden until the script of a server that streams its page has moved it into place.
+priv const STREAMED: u16 = 128
+/// The `CF_` bits of its classes, four from here up.
+priv const LOOK_SHIFT: u16 = 8
+/// `note_openers` has to look at it. Not kept in `facts`.
+priv const OPENER: u16 = 1 << 12
+
+/// How far links may look around for their names: steps and blocks of 64 bytes, for a whole page. No page of WCXB's 1,497
+/// notices a twentieth of it. Past it, links keep what they say themselves.
+priv const FUEL: u64 = 4_000_000
+
+/// Slots for the different class attributes of a page: 2 to this power. A page has 180 on average, and one that has more than fit works each of the rest out by itself.
+priv const CLASS_BITS: u32 = 12
+
+/// A number that is hardly ever the same for two texts; its upper bits are the good ones.
+@overflow(wrap)
+priv fn hash_of(s: [u8]) -> u64 {
+    let len = s.len()
+    let h: u64 = len * 0x9E37_79B9_7F4A_7C15
+    let i: u64 = 0
+    while i + 8 <= len { h = (h ^ std.bytes.load_u64_le(s, i)) * 0x9E37_79B9_7F4A_7C15; h ^= h >> 29; i += 8 }
+    let rest: u64 = 0
+    while i < len { rest = rest << 8 | s[i].to_u64(); i += 1 }
+    h = (h ^ rest) * 0x9E37_79B9_7F4A_7C15
+    h
+}
+
+/// Whether two texts are the same, sixteen letters at a time.
+@inline
+priv fn equal(a: [u8], b: [u8]) -> bool {
+    let n = a.len()
+    if n != b.len() { return false }
+    if n < 16 { return eight(a, 0) == eight(b, 0) && (n <= 8 || eight(a, n - 8) == eight(b, n - 8)) }
+    let i: u64 = 0
+    while i + 16 < n {
+        if (std.simd.u8x16.load(a, i) == std.simd.u8x16.load(b, i)).bitmask() != 0xFFFF { return false }
+        i += 16
+    }
+    (std.simd.u8x16.load(a, n - 16) == std.simd.u8x16.load(b, n - 16)).bitmask() == 0xFFFF
+}
+
+/// The first element with the same class attribute as `n`, whose attribute is `v`. `slots` holds one element for every different one.
+@overflow(wrap)
+priv fn first_like(mut slots: Vec<u32>, doc: dom.Document, n: u32, v: view str) -> u32 {
+    let at = hash_of(v) >> (64 - CLASS_BITS)
+    for _ in 0..8u64 {
+        let other = slots[at]
+        if other == 0 { slots[at] = n + 1; return n }
+        if equal(attr_or(doc, base.NodeId { ix: other - 1 }, base.atom.CLASS), v) { return other - 1 }
+        at = (at + 1) & ((1u64 << CLASS_BITS) - 1)
+    }
+    n
+}
+
+/// Every node once: what its text holds, what its names and attributes say, and what stands in it. Everything here that asks whether an element shows gets `flags` as `known`.
+priv fn look_over(mut f: Known, doc: dom.Document) {
+    let slots = Vec.filled<u32>(1 << CLASS_BITS.to_u64(), 0)
+    let uses = uses_of(doc)
+    let low = std.bytes.Bytes.with_capacity(512)
+    for i in 0..doc.nodes.len() {
+        let x: view dom.Node = doc.nodes[i]
+        let up = x.parent
+        match x.kind {
+            .Text | .CData => {
+                if x.text.len == 0 { continue }
+                // Nobody reads a script or a style, and they can be long.
+                let code = up.is_some() && doc.nodes[up.ix].ns is .Html && (doc.nodes[up.ix].name == base.atom.SCRIPT || doc.nodes[up.ix].name == base.atom.STYLE)
+                if !code {
+                    let from = doc.begins(x.text)
+                    let c = tally_in(doc.around(x.text), from, from + x.text.len.to_u64())
+                    // (blank there is blank to `trim_view` as well)
+                    if c.chars == 0 { continue }
+                    f.texts[i] = c
+                }
+                let t: view str = doc.say(x.text)
+                if t.byte(0) > ' ' || !t.trim_view().is_empty() {
+                    f.flags[i].facts = SAYS
+                    note_up(mut f.flags, doc, up, SAYS)
+                }
+            }
+            .Element => {
+                if x.name == base.atom.IMG && x.ns is .Html { note_up(mut f.flags, doc, up, PICTURES) }
+                if !f.article && (x.name == base.atom.META || x.name == base.atom.SCRIPT) && says_article(doc, base.NodeId { ix: i.to_u32() }) { f.article = true }
+                if x.attrs_len == 0 { continue }
+                let look = own_look(mut f.flags, mut slots, doc, uses, base.NodeId { ix: i.to_u32() })
+                if look != 0 {
+                    f.flags[i].facts |= look & ~OPENER
+                    if look & OPENER != 0 { f.openers.push(i.to_u32()) }
+                    if look & (HIDDEN_ATTR | ARIA_HIDDEN | STYLED_OUT) != 0 { f.hidden.push(i.to_u32()) }
+                }
+                if x.name == base.atom.A && x.ns is .Html && doc.may_have(base.NodeId { ix: i.to_u32() }, base.atom.ARIA_LABEL) { f.labelled.push(i.to_u32()) }
+                let like = f.flags[i].like
+                if like.is_some() { f.names[i] = if like.ix.to_u64() == i { read_names(attr_or(doc, like, base.atom.CLASS), f.forum, mut low) } else { f.names[like.ix] } }
+            }
+            _ => {}
+        }
+    }
+    if doc.shadows > 0 { note_slots(mut f.flags, doc) }
+    if f.hidden.len() == 0 { return }
+    note_openers(mut f.flags, doc, uses, f.openers, f.hidden)
+    for i in f.hidden {
+        if f.flags[i].facts & ARIA_HIDDEN != 0 && seen_anyway(f.flags, doc, base.NodeId { ix: i }, tag_of(f.tags, doc.nodes[i])) { f.flags[i].facts = f.flags[i].facts & ~ARIA_HIDDEN }
+    }
+}
+
+/// `aria-hidden` speaks to screen readers, a visitor sees what it stands on: the prices of a WooCommerce shop, whose spoken form stands beside them; the
+/// name of every article in a list of cards; an answer, a tab, a second link around a card, or the whole page behind a dialog that was open when it was read. Not
+/// seen, or not worth reading: a menu or a window that waits for its script, an icon, a sign, and what stands beside it once more.
+priv fn seen_anyway(k: [ClassFlag], doc: dom.Document, n: base.NodeId, tag: Tag) -> bool {
+    if tag is .Heading || tells(doc, n) || folded(doc, n, k[n.ix].facts) { return true }
+    // The goods further along in a carousel; a copy that makes it go round is none.
+    let own_names: view str = attr_or(doc, n, base.atom.CLASS)
+    if own_names.contains("slide") && !own_names.contains("clone") && !own_names.contains("duplicate") { return true }
+    if tag is .Block | .P | .Table | .Ul | .Ol | .Pre | .Quote && !brief(doc, n) { return false }
+    if flags_of(doc, n, k) & CF_ICON != 0 { return false }
+    let own = near_text(doc, n)
+    if !has_words(own) { return false }
+    for back in [true, false] {
+        let at = n
+        loop {
+            at = if back { doc.nodes[at.ix].prev } else { doc.nodes[at.ix].next }
+            if at.is_none() || !(doc.nodes[at.ix].kind is .Text) || !doc.text(at).trim_view().is_empty() { break }
+        }
+        // Shopify's themes hide both, each from somebody else: <span aria-hidden="true">$$799</span> <span class="visually-hidden">$$799</span>.
+        if at.is_some() && near_text(doc, at) == own && !(doc.nodes[at.ix].kind is .Element && flags_of(doc, at, k) & CF_HIDDEN != 0) { return false }
+    }
+    true
+}
+
+priv fn near_text(doc: dom.Document, n: base.NodeId) -> str {
+    if doc.nodes[n.ix].kind is .Text { let c = collapse(doc.text(n)); base.own(c[0..c.floor_char_boundary(400)]) } else { short_text(doc, n, 400) }
+}
+
+/// What an attribute is to `note_openers`, by its name: it can name the box that it opens; numbers in it can belong to a box; it is the role.
+priv const U_AIM: u8 = 1
+priv const U_NUMBERS: u8 = 2
+priv const U_LINK: u8 = 4
+priv const U_ROLE: u8 = 8
+
+/// By the number of an attribute's name: what it is to `note_openers`.
+priv fn uses_of(doc: dom.Document) -> Vec<u8> {
+    let uses: Vec<u8> = KNOWN_USES.to_vec()
+    for i in uses.len()..doc.atoms.len() { uses.push(use_of(doc.atoms.text(base.Atom { ix: i.to_u32() }))) }
+    uses
+}
+
+/// The same for the names that every page knows, worked out by the compiler.
+priv const KNOWN_USES: [u8; 425] = known_uses()
+
+priv fn known_uses() -> [u8; 425] {
+    let t: [u8; 425] = [0; 425]
+    for i in 0..base.KNOWN_ATOMS.len() { t[i + 1] = use_of(base.KNOWN_ATOMS[i]) }
+    t
+}
+
+priv fn use_of(name: [u8]) -> u8 {
+    let n = name.len()
+    if n < 2 { return 0 }
+    let out: u8 = 0
+    if whole(name, b"id") || whole(name, b"class") || whole(name, b"onclick") || has_at(name, 0, b"data-") { out |= U_NUMBERS }
+    if whole(name, b"href") { out |= U_AIM | U_LINK }
+    if whole(name, b"role") { out |= U_ROLE }
+    if whole(name, b"aria-controls") || whole(name, b"data-target") || whole(name, b"data-bs-target") || whole(name, b"data-toggle-target") || whole(name, b"data-tab") || whole(name, b"data-w-tab") { out |= U_AIM }
+    out
+}
+
+@inline
+priv fn whole(name: [u8], word: [u8]) -> bool { name.len() == word.len() && has_at(name, 0, word) }
+
+/// Which hidden boxes something on the page opens: what names their id (`aria-controls`, `href="#id"`, `data-target`), a tab, or the heading of an
+/// accordion right before them. Text that nobody can open is not part of the page, whatever it says.
+priv fn note_openers(mut k: Vec<ClassFlag>, doc: dom.Document, uses: [u8], openers: [u32], hidden: [u32]) {
+    let ids: Set<str> = Set.new()
+    // Whether there are tabs to press at all.
+    let tabs = false
+    for i in openers {
+        let n = base.NodeId { ix: i }
+        let attrs: [dom.Attr] = doc.attrs_of(n)
+        let there: u8 = 0
+        for j in 0..attrs.len() { there |= uses[attrs[j].name.ix] }
+        if doc.nodes[i].name == base.atom.NOSCRIPT && ids.len() < 20_000 { ids.insert(without_number(attr_or(doc, n, base.atom.ID))) }
+        let role: view str = if there & U_ROLE != 0 { attr_or(doc, n, base.atom.ROLE) } else { "" }
+        if !tabs && role == "tab" { tabs = can_press(k, doc, n) }
+        if there & (U_NUMBERS | U_LINK) != 0 && (doc.nodes[i].name == base.atom.A || doc.nodes[i].name == base.atom.BUTTON || role == "tab" || role == "button") && ids.len() < 20_000 {
+            let own = numbers(doc, n, uses, true)
+            if own.len() > 0 && can_press(k, doc, n) { for x in own { ids.insert(x.clone()) } }
+        }
+        if there & U_AIM == 0 { continue }
+        for j in 0..attrs.len() {
+            let a = attrs[j].name
+            if uses[a.ix] & U_AIM == 0 { continue }
+            let v: view str = doc.say(attrs[j].value)
+            if v.len() < 2 || v.len() > 200 || ids.len() > 20_000 { continue }
+            if a == base.atom.HREF { if v.starts_with("#") && can_press(k, doc, n) { ids.insert(base.own(v[1..])) }; continue }
+            if !can_press(k, doc, n) { continue }
+            tabs = true
+            for w in words(v) { ids.insert(if w.starts_with("#") { base.own(w[1..]) } else { w.clone() }) }
+        }
+    }
+    for i in hidden {
+        let n = base.NodeId { ix: i }
+        let id: view str = attr_or(doc, n, base.atom.ID)
+        // Marko, on eBay: <noscript id="af0ph1"> keeps the place of <div id="af01" style="display:none">.
+        if id.starts_with("af") && ids.contains("${without_number(id)}ph") { k[i].facts |= STREAMED }
+        if (id.len() > 0 && ids.contains(id)) || tabs && attr_or(doc, n, base.atom.ROLE) == "tabpanel" || opened_beside(k, doc, n) || one_is_open(k, doc, n) { k[i].facts |= OPENS }
+        else { for x in numbers(doc, n, uses, false) { if ids.contains(x) { k[i].facts |= OPENS } } }
+    }
+}
+
+/// The long numbers in the names of an element, "#96117" for class="panel_96117_link": the panels of a page and the buttons that open them often
+/// share nothing else. `presses`: also in what a script reads of a button.
+priv fn numbers(doc: dom.Document, n: base.NodeId, uses: [u8], presses: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let attrs: [dom.Attr] = doc.attrs_of(n)
+    for i in 0..attrs.len() {
+        let a = attrs[i].name
+        let v: view str = doc.say(attrs[i].value)
+        if v.len() < 4 || v.len() > 300 { continue }
+        if !(a == base.atom.ID || a == base.atom.CLASS || presses && (a == base.atom.HREF && v.starts_with("#") || uses[a.ix] & U_NUMBERS != 0)) || !has_digit(v) { continue }
+        let b: [u8] = v
+        let at: u64 = 0
+        while at < b.len() {
+            if !digit(b[at]) { at += 1; continue }
+            let from = at
+            while at < b.len() && digit(b[at]) { at += 1 }
+            let whole = (from == 0 || !letter(b[from - 1])) && (at == b.len() || !letter(b[at]))
+            // A year belongs to no box: class="sale-2026".
+            let year = at - from == 4 && (v[from..at].starts_with("19") || v[from..at].starts_with("20"))
+            if whole && !year && at - from >= 4 && at - from <= 12 && out.len() < 8 { out.push("#${v[from..at]}") }
+        }
+    }
+    out
+}
+
+/// Whether there is a digit in it, sixteen letters at a time.
+priv fn has_digit(s: [u8]) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let v = if i + 16 <= s.len() { std.simd.u8x16.load(s, i) } else { std.simd.u8x16.load_tail(s, i, ' ') }
+        if std.simd.u8x16.in_range(v, '0', '9').bitmask() != 0 { return true }
+        i += 16
+    }
+    false
+}
+
+/// Whether a visitor can see and press it: not in the head of the page, not empty, not in a hidden box itself.
+priv fn can_press(k: [ClassFlag], doc: dom.Document, n: base.NodeId) -> bool {
+    let a = doc.nodes[n.ix].name
+    if a == base.atom.LINK { return false }
+    if doc.nodes[n.ix].first.is_none() && !(a == base.atom.BUTTON || a == base.atom.INPUT || doc.has_attr(n, base.atom.ARIA_LABEL)) { return false }
+    let at = n
+    for _ in 0..60 {
+        if at.is_none() { return true }
+        if k[at.ix].facts & (HIDDEN_ATTR | STYLED_OUT) != 0 { return false }
+        at = doc.nodes[at.ix].parent
+    }
+    true
+}
+
+priv fn without_number(id: str) -> str {
+    let b: [u8] = id
+    let n = b.len()
+    while n > 0 && digit(b[n - 1]) { n -= 1 }
+    base.own(id[0..n])
+}
+
+/// Tabs without any marks: several boxes of one class side by side, and one of them is open.
+priv fn one_is_open(k: [ClassFlag], doc: dom.Document, n: base.NodeId) -> bool {
+    let own: view str = attr_or(doc, n, base.atom.CLASS).trim_view()
+    if own.is_empty() || !(own.contains("tab") || own.contains("pane") || own.contains("panel") || own.contains("accordion") || own.contains("answer")) { return false }
+    let first = words(own)
+    for back in [true, false] {
+        let at = if back { doc.nodes[n.ix].prev } else { doc.nodes[n.ix].next }
+        for _ in 0..24 {
+            if at.is_none() { break }
+            if doc.nodes[at.ix].kind is .Element && k[at.ix].facts & (HIDDEN_ATTR | ARIA_HIDDEN | STYLED_OUT) == 0 && has_token(attr_or(doc, at, base.atom.CLASS), first[0]) { return true }
+            at = if back { doc.nodes[at.ix].prev } else { doc.nodes[at.ix].next }
+        }
+    }
+    false
+}
+
+/// Whether what stands right before a hidden box looks made to open it, and can be seen itself.
+priv fn opened_beside(k: [ClassFlag], doc: dom.Document, n: base.NodeId) -> bool {
+    let at = doc.nodes[n.ix].prev
+    for _ in 0..4 {
+        if at.is_none() { return false }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element {
+            if k[at.ix].facts & (HIDDEN_ATTR | ARIA_HIDDEN | STYLED_OUT) != 0 { return false }
+            if x.name == base.atom.SUMMARY || x.name == base.atom.BUTTON || x.name == base.atom.LABEL || x.name == base.atom.DT { return true }
+            let role: view str = attr_or(doc, at, base.atom.ROLE)
+            if role == "button" || role == "tab" || doc.has_attr(at, base.atom.ARIA_EXPANDED) { return true }
+            let s = std.text.ascii_lower_str(base.own(attr_or(doc, at, base.atom.CLASS)))
+            for w in ["accordion", "toggle", "collaps", "question", "faq", "trigger", "expand", "dropdown-title", "tab-title"] { if s.contains(w) { return true } }
+            // A question, and its answer hidden behind it.
+            if short_text(doc, at, 200).ends_with("?") { return true }
+            // The button inside the heading.
+            let y = doc.next_in(at, at)
+            for _ in 0..12 {
+                if y.is_none() { break }
+                if doc.nodes[y.ix].kind is .Element && (doc.nodes[y.ix].name == base.atom.BUTTON || doc.has_attr(y, base.atom.ARIA_EXPANDED) || attr_or(doc, y, base.atom.ROLE) == "button") { return true }
+                y = doc.next_in(y, at)
+            }
+            return false
+        }
+        if x.kind is .Text && !doc.say(x.text).trim_view().is_empty() { return false }
+        at = x.prev
+    }
+    false
+}
+
+@inline
+priv fn note_up(mut k: Vec<ClassFlag>, doc: dom.Document, from: base.NodeId, fact: u16) {
+    let at = from
+    while at.is_some() && k[at.ix].facts & fact == 0 {
+        k[at.ix].facts |= fact
+        at = doc.nodes[at.ix].parent
+    }
+}
+
+@inline
+priv fn says(known: [ClassFlag], n: base.NodeId) -> bool { known[n.ix].facts & SAYS != 0 }
+
+priv fn own_look(mut k: Vec<ClassFlag>, mut slots: Vec<u32>, doc: dom.Document, uses: [u8], n: base.NodeId) -> u16 {
+    let attrs: [dom.Attr] = doc.attrs_of(n)
+    let f: u16 = 0
+    let sty: Option<u64> = .None
+    let there: u8 = 0
+    for i in 0..attrs.len() {
+        let a = attrs[i].name
+        there |= uses[a.ix]
+        if a == base.atom.HIDDEN { f |= HIDDEN_ATTR }
+        else if a == base.atom.ARIA_HIDDEN { if doc.say(attrs[i].value) == "true" { f |= ARIA_HIDDEN } }
+        else if a == base.atom.STYLE { sty = .Some(i) }
+        else if a == base.atom.CLASS && attrs[i].ns is .None {
+            let like = first_like(mut slots, doc, n.ix, doc.say(attrs[i].value))
+            let g = if like == n.ix { class_look(doc.say(attrs[i].value)) } else { k[like].look }
+            k[n.ix].look = g
+            k[n.ix].like = base.NodeId { ix: like }
+            f |= if g & STYLED_OUT != 0 && !slight(doc, n) { g & ~STYLED_OUT } else if g & HIDDEN_CLASS != 0 && spoken(doc, n) { g & ~(HIDDEN_CLASS | CF_HIDDEN.to_u16() << LOOK_SHIFT) } else { g }
+        }
+    }
+    // (a number in a name belongs to a box, and only what one presses opens boxes)
+    let name = doc.nodes[n.ix].name
+    if there & (U_AIM | U_ROLE) != 0 || there != 0 && (name == base.atom.A || name == base.atom.BUTTON || name == base.atom.NOSCRIPT) { f |= OPENER }
+    if sty is .Some(i) {
+        let v: [u8] = doc.say(attrs[i].value)
+        // Most styles have nothing to do with it, and their first letters show that.
+        let begins = decl_letters(v)
+        // An element of the site's own making waits for its script: Wix hides every list of services or people so, <fluid-columns-repeater>.
+        let waits = doc.nodes[n.ix].name.ix.to_u64() > base.KNOWN_ATOMS.len() && doc.atoms.text(doc.nodes[n.ix].name).contains("-")
+        if begins & D_DISPLAY != 0 && has_decl(v, "display:none") || begins & D_VISIBILITY != 0 && has_decl(v, "visibility:hidden") && !waits || begins & D_CONTENT != 0 && has_decl(v, "content-visibility:hidden") { f |= STYLED_OUT }
+        // Text of no size, or far off the screen: written for search engines. Around other boxes a size of nothing only closes gaps.
+        if begins & D_FONT != 0 && has_decl(v, "font-size:0") && !has_decl(v, "font-size:0.") && leaf(doc, n) { f |= STYLED_OUT }
+        if begins & D_POSITION != 0 && (begins & D_LEFT != 0 && (has_decl(v, "left:-9999") || has_decl(v, "left:-999e") || has_decl(v, "left:-10000")) || begins & D_TOP != 0 && has_decl(v, "top:-9999")) && has_decl(v, "position:") { f |= STYLED_OUT }
+        if far_left(v) || begins & D_POSITION != 0 && begins & D_WIDTH != 0 && begins & D_HEIGHT != 0 && has_decl(v, "width:1px") && has_decl(v, "height:1px") && has_decl(v, "position:absolute") { f |= STYLED_OUT }
+    }
+    f
+}
+
+/// With which letters the declarations of a style begin, a bit for each letter, as `has_decl` finds their beginnings.
+priv fn decl_letters(s: [u8]) -> u32 {
+    let bits: u32 = 0
+    let fresh = true
+    for b in s {
+        if b == ';' { fresh = true } else if fresh && !is_ws(b) {
+            fresh = false
+            let c = lower(b)
+            if c >= 'a' && c <= 'z' { bits |= 1u32 << (c - 'a').to_u32() }
+        }
+    }
+    bits
+}
+priv const D_CONTENT: u32 = 1 << 2
+priv const D_DISPLAY: u32 = 1 << 3
+priv const D_FONT: u32 = 1 << 5
+priv const D_HEIGHT: u32 = 1 << 7
+priv const D_LEFT: u32 = 1 << 11
+priv const D_POSITION: u32 = 1 << 15
+priv const D_TOP: u32 = 1 << 19
+priv const D_VISIBILITY: u32 = 1 << 21
+priv const D_WIDTH: u32 = 1 << 22
+
+/// A few lines without a heading. Some sites call whole sections "hidden" and mean something else, so for more than that the name is not enough.
+priv fn slight(doc: dom.Document, n: base.NodeId) -> bool {
+    let chars: u32 = 0
+    let at = doc.next_in(n, n)
+    for _ in 0..200 {
+        if at.is_none() { return true }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Element && (x.name == base.atom.H1 || x.name == base.atom.H2 || x.name == base.atom.H3 || x.name == base.atom.H4) { return false }
+        if x.kind is .Text { chars += count_text(doc.say(x.text)).chars; if chars > 400 { return false } }
+        at = doc.next_in(at, n)
+    }
+    false
+}
+
+/// Moved out of sight by four digits of pixels: "left:-5000px", "margin-left: -9999px", "text-indent:-9999px".
+priv fn far_left(v: [u8]) -> bool {
+    for i in 1..v.len() {
+        if v[i] != '-' || i + 6 >= v.len() || !digit(v[i + 4]) || !digit(v[i + 1]) || !digit(v[i + 2]) || !digit(v[i + 3]) { continue }
+        let e = i + 5
+        while e < v.len() && digit(v[e]) { e += 1 }
+        if e + 1 >= v.len() || v[e] != 'p' || v[e + 1] != 'x' { continue }
+        let b = i
+        while b > 0 && (is_ws(v[b - 1]) || v[b - 1] == ':') { b -= 1 }
+        if v[0..b].ends_with(b"left") || v[0..b].ends_with(b"text-indent") { return true }
+    }
+    false
+}
+
+priv fn leaf(doc: dom.Document, n: base.NodeId) -> bool {
+    let c = doc.nodes[n.ix].first
+    while c.is_some() { if doc.nodes[c.ix].kind is .Element { return false }; c = doc.nodes[c.ix].next }
+    true
+}
+
+/// What the class names say that mean something by convention.
+priv fn class_look(s: [u8]) -> u16 {
+    let f: u16 = 0
+    let i: u64 = 0
+    // Tailwind's "hidden" and Bootstrap's "d-none", unless another name shows the box on some screens: "hidden md:block".
+    let off = false
+    let on = false
+    while i < s.len() {
+        while i < s.len() && is_ws(s[i]) { i += 1 }
+        let a = i
+        // Whether a ":" stands in it, as in "md:block".
+        let sized = false
+        while i < s.len() && !is_ws(s[i]) { if s[i] == ':' { sized = true }; i += 1 }
+        if i > a && s[a] is 's' | 'v' | 'a' | 'k' | 'M' | 'm' | 'l' | 't' { f |= look_of(s[a..i]) }
+        let c: [u8] = s[a..i]
+        if c == b"hidden" || c == b"d-none" { off = true }
+        else if c.starts_with(b"d-") { on = on || !c.ends_with(b"-none") }
+        else if !sized {}
+        else if c.ends_with(b":block") || c.ends_with(b":flex") || c.ends_with(b":grid") || c.ends_with(b":inline") || c.ends_with(b":inline-block") || c.ends_with(b":inline-flex") || c.ends_with(b":table") || c.ends_with(b":table-cell") || c.ends_with(b":contents") { on = true }
+    }
+    if off && !on { f | STYLED_OUT } else { f }
+}
+
+priv fn look_of(c: [u8]) -> u16 {
+    if (LOOK_LENGTHS[c[0] & 127] >> (c.len().to_u32() & 31)) & 1 == 0 { return 0 }
+    // Text meant only for screen readers, and MathJax output that repeats its source.
+    for n in HIDING { let t: [u8] = n; if c == t { return CF_HIDDEN.to_u16() << LOOK_SHIFT | HIDDEN_CLASS } }
+    if c == b"MathJax" { return CF_HIDDEN.to_u16() << LOOK_SHIFT }
+    // Icon fonts that draw an icon for a word ("menu", "search").
+    for n in ICONS { let t: [u8] = n; if c == t { return CF_ICON.to_u16() << LOOK_SHIFT } }
+    if c == b"mwe-math-fallback-image-display" { return (CF_MATH_IMG | CF_MATH_DISPLAY).to_u16() << LOOK_SHIFT }
+    if c == b"mwe-math-fallback-image-inline" || c == b"latex" || c == b"tex" { return CF_MATH_IMG.to_u16() << LOOK_SHIFT }
+    if c == b"katex-display" { return CF_MATH_DISPLAY.to_u16() << LOOK_SHIFT }
+    0
+}
+
+/// By first letter, a bit for every length that one of the names of `look_of` has.
+priv const LOOK_LENGTHS: [u32; 128] = look_lengths()
+
+priv fn look_lengths() -> [u32; 128] {
+    let t = lengths(HIDING)
+    let more = lengths(ICONS)
+    let rest = lengths(["MathJax", "mwe-math-fallback-image-display", "mwe-math-fallback-image-inline", "latex", "tex", "katex-display"])
+    for i in 0..128u64 { t[i] |= more[i] | rest[i] }
+    t
+}
+
+priv const HIDING: [str; 12] = [
+    "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text", "screen-reader-only", "a11y-hidden"
+    "katex-html", "MathJax_Preview", "MathJax_Display", "MathJax_SVG", "MathJax_CHTML", "MathJax_SVG_Display",
+]
+priv const ICONS: [str; 8] = [
+    "material-icons", "material-icons-outlined", "material-icons-round", "material-icons-sharp"
+    "material-icons-two-tone", "material-symbols-outlined", "material-symbols-rounded", "material-symbols-sharp",
+]
+
+/// For every host: the first child that goes into each of its slots, and from each child the next one for the same slot.
+/// Only the first slot of a name receives any.
+priv fn note_slots(mut k: Vec<ClassFlag>, doc: dom.Document) {
+    for i in 0..doc.nodes.len() {
+        let root = doc.nodes[i].shadow
+        if root.is_none() || !(doc.nodes[i].kind is .Element) { continue }
+        let first: Map<str, u32> = Map.new()
+        let c = doc.nodes[i].last
+        while c.is_some() {
+            let named = doc.nodes[c.ix].kind is .Element
+            if named || doc.nodes[c.ix].kind is .Text | .CData {
+                let name = if named { base.own(attr_or(doc, c, base.atom.SLOT)) } else { "" }
+                if first.get_cloned(name) is .Some(x) { k[c.ix].next = base.NodeId { ix: x } }
+                first.insert(move name, c.ix)
+            }
+            c = doc.nodes[c.ix].prev
+        }
+        let at = doc.next_in(root, root)
+        while at.is_some() {
+            if doc.is_element(at, base.atom.SLOT) {
+                if first.remove(base.own(attr_or(doc, at, base.atom.NAME))) is .Some(x) { k[at.ix].first = base.NodeId { ix: x } }
+            }
+            at = doc.next_in(at, root)
+        }
+    }
+}

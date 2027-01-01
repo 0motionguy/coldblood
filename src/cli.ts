@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+import { mkdirSync, writeFileSync } from "node:fs";
+import node from "node:module";
+import { constants } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import type { Autopsy, Result } from "./index.ts";
+import { NAME, VERSION } from "./version.ts";
+
+// Node keeps what it has compiled, and each command brings in only what it needs: an agent waits for this program at every start
+node.enableCompileCache?.();
+
+const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websites as clean Markdown, on your own computer
+
+  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book or a saved page
+  ${NAME} crawl <address>              read a website, page by page
+  ${NAME} autopsy <address> ...        what a website is built with, and what its domain gives away
+  ${NAME} drill <address> ...          deeper: its data doors, open lines (WebSockets), libraries, routes, how it loads and what is kept
+  ${NAME} contacts <address>           who stands behind a website: mail, phone, address, profiles, people
+  ${NAME} connect [agent ...]          enter it into the AI agents on this computer, all or these; shows first what it would do (disconnect takes it out again)
+  ${NAME} mcp                          the same for an AI agent (MCP over stdin and stdout)
+  ${NAME} proof                        what the engines in this package could reach: nothing
+
+  --json                 everything that is known about a page, as JSON
+  --no-links             leave the addresses of links out
+  --sharp                less clutter: a small model, taught on pages marked by hand, goes over the content once more
+  --foot                 also hours, phone, mail and address that stand only in a page's head or foot
+  --no-browser           never open the browser on this computer
+  --browser              open every page in it
+  --timeout <seconds>    how long a page may take (20)
+  --private              also read addresses inside your own network
+  --yes                  connect and disconnect without asking
+
+  crawl: --max <pages> (200)  --depth <links> (3)  --include <part of a path>  --exclude <part of a path>  --out <folder> one file a page
+         --at-once <requests> at the most (16; it begins with eight and goes up while the site stays quick)  --delay <ms> between two requests (0)
+  drill: --live          also open the page in the browser on this computer and listen to what it asks for
+         --twice         and open it a second time: what does the browser's cache save?   --files <programs> to read (200)
+`;
+
+const {
+  values: v,
+  positionals: [first, ...rest],
+} = parseArgs({
+  allowPositionals: true,
+  options: {
+    json: { type: "boolean" },
+    "no-links": { type: "boolean" },
+    foot: { type: "boolean" },
+    sharp: { type: "boolean" },
+    "no-browser": { type: "boolean" },
+    browser: { type: "boolean" },
+    private: { type: "boolean" },
+    timeout: { type: "string" },
+    max: { type: "string" },
+    depth: { type: "string" },
+    delay: { type: "string" },
+    "at-once": { type: "string" },
+    live: { type: "boolean" },
+    twice: { type: "boolean" },
+    files: { type: "string" },
+    out: { type: "string" },
+    include: { type: "string", multiple: true },
+    exclude: { type: "string", multiple: true },
+    yes: { type: "boolean", short: "y" },
+    help: { type: "boolean", short: "h" },
+    version: { type: "boolean", short: "v" },
+  },
+});
+const number = (s: string | undefined) => (s === undefined ? undefined : Number(s) >= 0 ? Number(s) : bad(`not a number: ${s}`));
+function bad(why: string): never {
+  console.error(`${NAME}: ${why}`);
+  process.exit(2);
+}
+const options = {
+  browser: v.browser ? "always" : v["no-browser"] ? "never" : "auto",
+  private: v.private,
+  foot: v.foot,
+  sharp: v.sharp,
+  timeoutMs: v.timeout ? number(v.timeout)! * 1000 : undefined,
+} as const;
+const report = (a: Autopsy) => {
+  const wide = Math.max(4, ...a.found.map((f) => f.name.length)),
+    kinds = [...new Set(a.found.map((f) => f.kind))];
+  return [
+    `${a.url}  HTTP ${a.status}`,
+    ...kinds.flatMap((k) =>
+      a.found.filter((f) => f.kind === k).map((f, i) => `  ${(i ? "" : k).padEnd(12)}${f.name.padEnd(wide + 2)}${f.where}`),
+    ),
+    ...a.notes.map((n) => `  (${n})`),
+  ].join("\n");
+};
+
+/** Ended from outside (Ctrl+C, an agent that closes): the browser and its profile go first. */
+function onEnd(clear: () => Promise<void>): void {
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(s, () => void clear().finally(() => process.exit(128 + constants.signals[s])));
+}
+
+async function main(): Promise<void> {
+  if (v.version) return console.log(VERSION);
+  if (v.help || !first) return console.log(HELP);
+  if (first === "mcp") {
+    const [{ serve, stop }] = await Promise.all([import("./mcp.ts"), import("./engines.ts")]);
+    onEnd(stop);
+    return serve({ browser: !v["no-browser"], private: v.private === true });
+  }
+  if (first === "connect" || first === "disconnect")
+    return (await import("./connect.ts")).connect(first === "connect", v.yes === true, rest);
+  if (first === "proof") return console.log((await import("./proof.ts")).proof());
+  const lib = await import("./index.ts");
+  onEnd(() => lib.closeChrome(true));
+  try {
+    await use(lib, first);
+  } finally {
+    await lib.closeChrome();
+    lib.closeConnections();
+  }
+}
+
+async function use({ autopsy, contacts, crawl, drill, read }: typeof import("./index.ts"), what: string): Promise<void> {
+  const { unlinked } = await import("./page.ts"),
+    text = (r: Result) => (v["no-links"] ? unlinked(r.markdown) : r.markdown);
+  if (what === "autopsy") {
+    if (!rest.length) bad("which website?");
+    const all = await Promise.all(
+        rest.map((site) =>
+          autopsy(site, options).catch((e: Error) => {
+            console.error(`${NAME}: ${e.message}`);
+            process.exitCode = 1;
+            return undefined;
+          }),
+        ),
+      ),
+      found = all.filter((a) => a !== undefined);
+    return console.log(v.json ? JSON.stringify(rest.length > 1 ? found : (found[0] ?? null), null, 2) : found.map(report).join("\n\n"));
+  }
+  if (what === "drill") {
+    if (!rest.length) bad("which website?");
+    const { drillText } = await import("./drill.ts");
+    for (const [i, site] of rest.entries())
+      try {
+        const d = await drill(site, { ...options, live: v.live, twice: v.twice, files: number(v.files) });
+        console.log(`${i ? "\n" : ""}${v.json ? JSON.stringify(d, null, 2) : drillText(d)}`);
+      } catch (e) {
+        console.error(`${NAME}: ${(e as Error).message}`);
+        process.exitCode = 1;
+      }
+    return;
+  }
+  if (what === "contacts") return console.log(JSON.stringify(await contacts(rest[0] ?? bad("which website?"), options), null, 2));
+  if (what === "crawl") {
+    if (v.out) mkdirSync(v.out, { recursive: true });
+    const c = await crawl(rest[0] ?? bad("which website?"), {
+      ...options,
+      max: number(v.max),
+      depth: number(v.depth),
+      delayMs: number(v.delay),
+      atOnce: number(v["at-once"]),
+      include: v.include,
+      exclude: v.exclude,
+      onPage(page, n) {
+        console.error(`${String(n).padStart(4)}  ${page.url}  (${page.markdown.length} letters)`);
+        if (v.out)
+          writeFileSync(
+            join(v.out, `${String(n).padStart(4, "0")}-${fileName(page.url)}.md`),
+            `---\nurl: ${page.url}\ntitle: ${JSON.stringify(page.title)}\n---\n\n${text(page)}\n`,
+          );
+      },
+    });
+    if (!v.out)
+      console.log(v.json ? JSON.stringify(c, null, 2) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
+    console.error(
+      `${c.pages.length} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
+    );
+    if (!c.pages.length) process.exitCode = 1;
+    return;
+  }
+  for (const [i, target] of [what, ...rest].entries()) {
+    try {
+      const r = await read(target, options);
+      if (i) console.log("\n---\n");
+      console.log(v.json ? JSON.stringify(r, null, 2) : text(r));
+      for (const n of r.notes) console.error(`${NAME}: ${n}`);
+    } catch (e) {
+      console.error(`${NAME}: ${(e as Error).message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+const fileName = (url: string) => {
+  const u = new URL(url);
+  return (
+    (u.pathname + u.search)
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80) || "index"
+  );
+};
+const count = (all: string[]) =>
+  [...Map.groupBy(all, (x) => x)]
+    .map(([k, l]) => `${l.length} ${k}`)
+    .slice(0, 4)
+    .join(", ");
+
+main().catch((e: Error) => {
+  console.error(`${NAME}: ${e.message}`);
+  process.exitCode = 1;
+});

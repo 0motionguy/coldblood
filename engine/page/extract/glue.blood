@@ -1,0 +1,66 @@
+/// A price list writes `<span>Menu for 2</span><span>45€</span>` and leaves the gap to its style sheet, which isn't read here: "Menu
+/// for 245€" would be a wrong price. This puts a blank between two elements where a number or an amount follows a word.
+namespace extract
+
+priv fn part_amounts(mut doc: dom.Document) {
+    let gaps: Vec<base.NodeId> = []
+    for i in 0..doc.nodes.len() {
+        if !(doc.nodes[i].kind is .Element) || doc.nodes[i].prev.is_none() || !joins(doc.nodes[i].name) { continue }
+        let n = base.NodeId { ix: i.to_u32() }
+        if !opens_amount(doc, n) { continue }
+        let at = doc.nodes[i].prev
+        // Over an empty line of dots.
+        for _ in 0..3 { if at.is_some() && doc.nodes[at.ix].kind is .Element && doc.nodes[at.ix].first.is_none() && joins(doc.nodes[at.ix].name) { at = doc.nodes[at.ix].prev } }
+        if at.is_none() || !(doc.nodes[at.ix].kind is .Element) || !joins(doc.nodes[at.ix].name) || stands_in_code(doc, n) { continue }
+        let e = last_byte(doc, at)
+        // "20" and "26" can be one number in two boxes, "for 2" and "45" cannot.
+        if letter(e) || e == ')' || digit(e) && has_letter(near_text(doc, at)) { gaps.push(n) }
+    }
+    for n in gaps {
+        let blank = doc.create_text(" ")
+        let up = doc.nodes[n.ix].parent
+        doc.insert(up, blank, n)
+    }
+}
+
+priv fn joins(a: base.Atom) -> bool { a == base.atom.SPAN || a == base.atom.B || a == base.atom.STRONG || a == base.atom.EM || a == base.atom.I || a == base.atom.A }
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128 }
+priv fn has_letter(s: [u8]) -> bool { for b in s { if letter(b) { return true } }; false }
+
+/// Whether the text in it begins with a digit or a currency sign.
+priv fn opens_amount(doc: dom.Document, n: base.NodeId) -> bool {
+    let at = n
+    for _ in 0..8 {
+        at = doc.nodes[at.ix].first
+        if at.is_none() { return false }
+        if doc.nodes[at.ix].kind is .Text {
+            let t: [u8] = doc.bytes(doc.nodes[at.ix].text)
+            return t.len() > 0 && (digit(t[0]) || t[0] == '$' || t[0] == 0xE2 && has_at(t, 0, b"\xE2\x82\xAC") || t[0] == 0xC2 && has_at(t, 0, b"\xC2\xA3"))
+        }
+        if !(doc.nodes[at.ix].kind is .Element) { return false }
+    }
+    false
+}
+
+/// The last byte written in it: 0 when that is a blank or nothing.
+priv fn last_byte(doc: dom.Document, n: base.NodeId) -> u8 {
+    let at = n
+    for _ in 0..8 {
+        at = doc.nodes[at.ix].last
+        if at.is_none() { return 0 }
+        if doc.nodes[at.ix].kind is .Text { let b: [u8] = doc.text(at); return if b.len() == 0 || is_ws(b[b.len() - 1]) { 0 } else { b[b.len() - 1] } }
+        if !(doc.nodes[at.ix].kind is .Element) { return 0 }
+    }
+    0
+}
+
+priv fn stands_in_code(doc: dom.Document, n: base.NodeId) -> bool {
+    let at = doc.nodes[n.ix].parent
+    for _ in 0..12 {
+        if at.is_none() { return false }
+        let a = doc.nodes[at.ix].name
+        if a == base.atom.PRE || a == base.atom.CODE || a == base.atom.KBD || a == base.atom.SAMP || doc.nodes[at.ix].kind is .Element && !(doc.nodes[at.ix].ns is .Html) { return true }
+        at = doc.nodes[at.ix].parent
+    }
+    false
+}

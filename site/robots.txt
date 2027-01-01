@@ -1,0 +1,5 @@
+# Everybody may read this page: people, search engines, and agents. What it says to an agent stands in {{SITE}}/llms.txt
+User-agent: *
+Allow: /
+
+Sitemap: {{SITE}}/sitemap.xml

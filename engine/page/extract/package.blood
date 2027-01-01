@@ -1,0 +1,5 @@
+Package {
+    name: "extract"
+    caps: []
+    deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "html" }]
+}

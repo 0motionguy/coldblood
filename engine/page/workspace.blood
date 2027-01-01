@@ -1,0 +1,4 @@
+Workspace {
+    members: ["base", "css", "dom", "extract", "html", "pagetext"]
+    toolchain: "0.0.25"
+}

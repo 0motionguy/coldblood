@@ -1,0 +1,110 @@
+namespace extract
+
+priv fn words(s: str) -> Vec<str> {
+    let v: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if is_ws(s.byte(i)) { i += 1; continue }
+        let start = i
+        while i < s.len() && !is_ws(s.byte(i)) { i += 1 }
+        v.push(base.own(s[start..i]))
+    }
+    v
+}
+
+/// Entry and exit events in the composed tree, with hidden subtrees removed.
+@derive(Copy)
+priv struct Event {
+    n: base.NodeId
+    slot: base.NodeId = base.NO_NODE
+    tag: Tag = .Inline
+    leave: bool = false
+}
+
+priv struct Reader {
+    stack: Vec<Event> = []
+    at: base.NodeId
+    slot: base.NodeId = base.NO_NODE
+    prune: bool = false
+    /// Hidden elements too, for a page that shows nothing else.
+    loose: bool = false
+    /// A sign was left out here.
+    mark: bool = false
+}
+
+priv fn read_event(mut r: Reader, d: dom.Document, tags: [Tag], known: [ClassFlag]) -> Option<Event> {
+    loop {
+        if r.at.is_none() {
+            if r.stack.len() == 0 { return .None }
+            let e = r.stack[r.stack.len() - 1]
+            r.stack.truncate(r.stack.len() - 1)
+            if r.stack.len() > 0 {
+                r.slot = e.slot
+                r.at = next_kid(d, e.n, e.slot, known)
+            }
+            e.leave = true
+            return .Some(e)
+        }
+        let n = r.at
+        let e = Event { n, slot: r.slot }
+        r.at = if r.stack.len() > 0 { next_kid(d, n, r.slot, known) } else { base.NO_NODE }
+        let x: view dom.Node = d.nodes[n.ix]
+        if x.kind is .Text | .CData {
+            return .Some(e)
+        }
+        if x.kind is .Element {
+            e.tag = tag_of(tags, x)
+            if e.tag is .Skip | .Script | .Rp && x.name != base.atom.AREA { continue }
+            if r.prune && noise(d, n) { continue }
+            if e.tag is .Dialog && !d.has_attr(n, base.atom.OPEN) { continue }
+            let v = shows(d, n, e.tag, known)
+            if r.loose && v is .No && holds_page(d, n) { v = .Yes }
+            if v is .Mark && says(known, n) { r.mark = true }
+            if v is .No | .Mark { continue }
+        } else if !(x.kind is .Document | .Fragment) { continue }
+        r.stack.push(e)
+        let c = kids(d, n, known)
+        r.at = c.first
+        r.slot = c.slot
+        return .Some(e)
+    }
+}
+
+priv struct Plain {
+    bytes: std.bytes.Bytes
+    gap: bool = false
+    lines: u64 = 0
+    tab: bool = false
+}
+
+priv fn flush_plain(mut p: Plain) {
+    if p.lines > 0 {
+        for _ in 0..p.lines { p.bytes.push_byte('\n') }
+    } else if p.tab {
+        p.bytes.push_byte('\t')
+    } else if p.gap && p.bytes.len() > 0 && p.bytes.byte(p.bytes.len()-1) != '\n' { p.bytes.push_byte(' ') }
+    p.lines = 0
+    p.tab = false
+    p.gap = false
+}
+
+priv fn plain_run(mut p: Plain, s: [u8]) {
+    let i: u64 = 0
+    while i < s.len() {
+        if is_ws(s[i]) {
+            p.gap = true
+            i += 1
+        } else {
+            flush_plain(mut p)
+            let a = i
+            while i < s.len() && !is_ws(s[i]) { i += 1 }
+            p.bytes.push_bytes(s[a..i])
+        }
+    }
+}
+
+priv fn collapse(s: str) -> str {
+    let p = Plain { bytes: std.bytes.Bytes.with_capacity(s.len()) }
+    plain_run(mut p, s)
+    p.bytes.into_str_lossy()
+}

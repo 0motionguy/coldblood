@@ -1,0 +1,15 @@
+{
+  "name": "coldblood",
+  "description": "Coldblood for Claude Code: web pages, PDFs, Office files and whole websites as clean Markdown, and what a site is built with.",
+  "owner": { "name": "Coldblood", "url": "https://github.com/0motionguy/coldblood" },
+  "plugins": [
+    {
+      "name": "coldblood",
+      "description": "Web pages, PDFs, Office files and whole websites as clean Markdown, what a site is built with and who stands behind it. On your own computer, no key.",
+      "source": { "source": "npm", "package": "coldblood" },
+      "homepage": "https://coldblood.dev",
+      "category": "research",
+      "tags": ["scraper", "crawler", "markdown", "pdf", "tech-stack"]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+/// bloodparse's own reader of PDFs with one way in. Its code says what it would do with files, a clock and the network if it had them; it is handed stand-ins that hold nothing,
+/// and the finished file asks its host for nothing at all.
+Package {
+    name: "bloodparse"
+    toolchain: "0.0.28"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: ["paper_read", "FPDF*", "FORM_*", "atan2f", "bloodparse_*", "resvg_*", "Tess*", "Ort*", "memcpy", "realloc", "free"] }
+}

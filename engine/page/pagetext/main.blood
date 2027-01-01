@@ -1,0 +1,118 @@
+/// Page to text, called from JavaScript (src/engine.ts). Needs nothing from its host: no files, no network, no clock.
+///
+/// Each export reads the UTF-8 page in the first `bytes` bytes of `page` and writes its answer over it: by then the page has been read, and one buffer serves
+/// both ways. They tell the length of the answer; when that is more than `page` holds, the page is untouched and the caller asks again with a larger buffer.
+namespace pagetext
+
+/// Nodes a page may have before the rest is dropped. The largest of 2,008 real pages has under a tenth of it.
+const MAX_NODES: u64 = 400_000
+
+/// The finished page (extract.finished_page). `url`: its address in full; `how`: extract.SETTLED, extract.COUNTED, extract.SIZED, extract.ROUGH.
+@export("page_read")
+pub fn page_read(mut page: [u8], bytes: u32, url: [u8], how: u32) -> u32 {
+    let answer = extract.finished_page(page[..bytes], MAX_NODES, std.bytes.to_str(url) ?? "", how)
+    give(answer.view_range(0, answer.len()), mut page)
+}
+
+/// The page as text, with those of the repairs that are `asked` for (extract.opened); 0 when it stays as it is.
+@export("page_open")
+pub fn page_open(mut page: [u8], bytes: u32, asked: u32) -> u32 {
+    match extract.opened(page[..bytes], asked) {
+        .Some(text) => give(text.view_range(0, text.len()), mut page)
+        .None => 0
+    }
+}
+
+/// Answers to CSS selectors about the page (extract.select), or "null" when the page is too large to answer all of it.
+@export("page_select")
+pub fn page_select(mut page: [u8], bytes: u32, question: [u8]) -> u32 {
+    let answer = extract.select(page[..bytes], MAX_NODES, std.bytes.to_str(question) ?? "")
+    give(answer, mut page)
+}
+
+/// A page that its host has in UTF-16, as every JavaScript program has its texts: `letters` of two bytes each stand in `page` from `from` on, and become UTF-8 from its beginning on.
+/// Tells how many bytes. There has to be room for three bytes a letter, with the text at the end: then nothing is written over that is still to be read.
+@export("page_utf8")
+pub fn page_utf8(mut page: [u8], from: u32, letters: u32) -> u32 { narrow(mut page, from.to_u64(), letters.to_u64()).to_u32() }
+
+/// The first bytes of eight letters, for the lower and for the upper half of sixteen.
+priv const TO_LOWER: [u8; 16] = [0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255]
+priv const TO_UPPER: [u8; 16] = [255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6, 8, 10, 12, 14]
+/// What a letter of ASCII has not set.
+priv const NOT_ASCII: [u8; 16] = [0x80, 255, 0x80, 255, 0x80, 255, 0x80, 255, 0x80, 255, 0x80, 255, 0x80, 255, 0x80, 255]
+
+@overflow(wrap)
+priv fn narrow(mut d: [u8], from: u64, letters: u64) -> u64 {
+    let end = from + letters * 2
+    if end > d.len() || letters * 3 > end { return 0 }
+    let lower = std.simd.u8x16.from_array(TO_LOWER)
+    let upper = std.simd.u8x16.from_array(TO_UPPER)
+    let wide = std.simd.u8x16.from_array(NOT_ASCII)
+    let i = from
+    let out: u64 = 0
+    while i < end {
+        // Sixteen letters of ASCII at a time, as most of a page is.
+        while i + 32 <= end {
+            let a = std.simd.u8x16.load(d, i)
+            let b = std.simd.u8x16.load(d, i + 16)
+            if (((a | b) & wide) != 0).bitmask() != 0 { break }
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(a, lower) | std.simd.u8x16.swizzle(b, upper), mut d, out)
+            i += 32
+            out += 16
+        }
+        // Then one by one, up to where that can be tried again.
+        let stop = std.num.min(end, i + 32)
+        while i < stop {
+            let c = d[i].to_u32() | d[i + 1].to_u32() << 8
+            i += 2
+            if c < 0x80 { d[out] = c.to_u8(); out += 1; continue }
+            if c < 0x800 {
+                d[out] = (0xC0 | c >> 6).to_u8()
+                d[out + 1] = (0x80 | c & 63).to_u8()
+                out += 2
+                continue
+            }
+            if c >= 0xD800 && c < 0xE000 {
+                // Two halves of one letter, or half of one: that is U+FFFD, as everywhere on the web.
+                let next = if i < end { d[i].to_u32() | d[i + 1].to_u32() << 8 } else { 0 }
+                if c < 0xDC00 && next >= 0xDC00 && next < 0xE000 {
+                    let x = 0x10000 + ((c - 0xD800) << 10 | next - 0xDC00)
+                    i += 2
+                    d[out] = (0xF0 | x >> 18).to_u8()
+                    d[out + 1] = (0x80 | x >> 12 & 63).to_u8()
+                    d[out + 2] = (0x80 | x >> 6 & 63).to_u8()
+                    d[out + 3] = (0x80 | x & 63).to_u8()
+                    out += 4
+                    continue
+                }
+                c = 0xFFFD
+            }
+            d[out] = (0xE0 | c >> 12).to_u8()
+            d[out + 1] = (0x80 | c >> 6 & 63).to_u8()
+            d[out + 2] = (0x80 | c & 63).to_u8()
+            out += 3
+        }
+    }
+    out
+}
+
+test "a text in UTF-16 becomes UTF-8, and half a letter the sign for one that is lost" {
+    let page: [u8; 64] = [0; 64]
+    let text = [0x61u32, 0xE9, 0x20AC, 0xD83D, 0xDE00, 0xD83D, 0x62, 0xDE00]
+    for i in 0..text.len() { page[48 + i * 2] = text[i].to_u8(); page[49 + i * 2] = (text[i] >> 8).to_u8() }
+    let n = narrow(mut page, 48, 8)
+    assert (std.bytes.to_str(page[..n]) ?? "") == "a\u{e9}\u{20ac}\u{1f600}\u{fffd}b\u{fffd}"
+    // Long enough for sixteen at a time, with one letter of another kind at every place.
+    for at in 0..40u64 {
+        let much: [u8; 120] = [0; 120]
+        for i in 0..40u64 { much[40 + i * 2] = 'x'; much[41 + i * 2] = 0 }
+        much[40 + at * 2] = 0xE9
+        assert narrow(mut much, 40, 40) == 41 && much[at] == 0xC3 && much[at + 1] == 0xA9 && (at == 0 || much[at - 1] == 'x') && (at == 39 || much[at + 2] == 'x')
+    }
+    assert narrow(mut page, 40, 20) == 0
+}
+
+priv fn give(text: [u8], mut out: [u8]) -> u32 {
+    if text.len() <= out.len() { let _ = out.copy_bytes(text) }
+    text.len().to_u32()
+}

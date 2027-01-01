@@ -1,0 +1,31 @@
+# What lay.mjs leaves out of bloodparse's src/: a file, a folder with "/", "~word": every declaration that says it, "-name": the declaration of that name. "+name" stays after all.
+library.blood
+parse_session.blood
+ocr/ocr_server.blood
+ocr/ocr_tesseract.blood
+ocr/nano/
+ocr/ocr_cache.blood
+input/image_pdf.blood
+input/picture_pixels.blood
+input/tiff.blood
+pdf/acroform_repair.blood
+pdf/document_metadata.blood
+pdf/page_tree.blood
+pdf/pdf_save.blood
+~http.Client
+~Resvg
+~OcrServerHealth
+~needs { Pdfium,
+~needs { Pdfium }
+~has_sound_page_tree
+-check_ported
+-can_parse_alone
+-parse_file_alone
+-warn_of_tls
+-configured_table_model
+-write_html_table
++LoadedTesseract
++padded
++FileWriter
++find_from
+-ocr_server

@@ -1,0 +1,175 @@
+/// The two files that a website writes for programs: robots.txt, taken apart as RFC 9309 has it, and its sitemaps. Which address a rule fits is asked for every
+/// link of a crawl and stays with the host (src/robots.ts).
+namespace site
+
+/// More than this is not read of a robots.txt.
+const MOST_ROBOTS: u64 = 512 * 1024
+/// As many addresses as one sitemap may hold.
+const MOST_ADDRESSES: u64 = 50_000
+
+/// {"groups":[{"agents":["*"],"rules":[[true,"/a"],[false,"/b*c$"]],"delays":["2"]}],"sitemaps":["https://..."]}. A line ends with LF, CR or both.
+pub fn robots(text: [u8]) -> std.bytes.Bytes {
+    let d = text[..if text.len() > MOST_ROBOTS { MOST_ROBOTS } else { text.len() }]
+    let out = std.bytes.Bytes.with_capacity(4096)
+    let maps = std.bytes.Bytes.with_capacity(256)
+    let rules = std.bytes.Bytes.with_capacity(1024)
+    let agents = std.bytes.Bytes.with_capacity(256)
+    let delays = std.bytes.Bytes.with_capacity(64)
+    // Several names may stand above one set of rules.
+    let naming = false
+    let groups: u64 = 0
+    let at: u64 = 0
+    out.push_str("{\"groups\":[")
+    while at < d.len() {
+        let end = line_end(d, at)
+        let from = at
+        at = end + 1
+        let note = std.bytes.find_byte(d, from, end, '#')
+        let line = trimmed(d, from, note)
+        let colon = std.bytes.find_byte(d, line.from, line.to, ':')
+        if colon == line.to || colon == line.from { continue }
+        let key = trimmed(d, line.from, colon)
+        let said = trimmed(d, colon + 1, line.to)
+        let word = d[key.from..key.to]
+        let value = d[said.from..said.to]
+        if same(word, "user-agent") {
+            if !naming {
+                if groups > 0 { group(mut out, groups, agents, rules, delays) }
+                groups += 1
+                agents.clear()
+                rules.clear()
+                delays.clear()
+            }
+            naming = true
+            if agents.len() > 0 { agents.push_byte(',') }
+            std.json.push_str(mut agents, std.text.ascii_lower_str(std.text.from_utf8_lossy(value)))
+            continue
+        }
+        if same(word, "sitemap") {
+            if here(b"http:", value, 0, true) || here(b"https:", value, 0, true) {
+                if maps.len() > 0 { maps.push_byte(',') }
+                std.json.push_str_bytes(mut maps, value)
+            }
+            continue
+        }
+        naming = false
+        if groups == 0 { continue }
+        let allow = same(word, "allow")
+        if allow || same(word, "disallow") {
+            if rules.len() > 0 { rules.push_byte(',') }
+            rules.push_str(if allow { "[true," } else { "[false," })
+            std.json.push_str_bytes(mut rules, value)
+            rules.push_byte(']')
+        } else if same(word, "crawl-delay") {
+            if delays.len() > 0 { delays.push_byte(',') }
+            std.json.push_str_bytes(mut delays, value)
+        }
+    }
+    if groups > 0 { group(mut out, groups, agents, rules, delays) }
+    out.push_str("],\"sitemaps\":[")
+    out.push_bytes(maps.view_range(0, maps.len()))
+    out.push_str("]}")
+    out
+}
+
+priv fn group(mut out: std.bytes.Bytes, nth: u64, agents: std.bytes.Bytes, rules: std.bytes.Bytes, delays: std.bytes.Bytes) {
+    out.push_str(if nth > 1 { ",{\"agents\":[" } else { "{\"agents\":[" })
+    out.push_bytes(agents.view_range(0, agents.len()))
+    out.push_str("],\"rules\":[")
+    out.push_bytes(rules.view_range(0, rules.len()))
+    out.push_str("],\"delays\":[")
+    out.push_bytes(delays.view_range(0, delays.len()))
+    out.push_str("]}")
+}
+
+/// The LF or CR that ends the line; of a CR LF the CR, and an empty line follows that says nothing.
+priv fn line_end(d: [u8], from: u64) -> u64 {
+    let at = from
+    while at < d.len() && d[at] != '\n' && d[at] != '\r' { at += 1 }
+    at
+}
+
+/// Without the blanks at both ends.
+priv fn trimmed(d: [u8], from: u64, to: u64) -> Span {
+    let a = from
+    let b = to
+    while a < b {
+        let skip = blank_at(d[..b], a)
+        if skip == 0 { break }
+        a += skip
+    }
+    while b > a {
+        let skip: u64 = 0
+        for n in 1..4u64 { if skip == 0 && b >= a + n && blank_at(d[..b], b - n) == n { skip = n } }
+        if skip == 0 { break }
+        b -= skip
+    }
+    Span { from: a, to: b }
+}
+
+/// {"index":false,"urls":["https://...",...]}: the first address in each <url>, or in an index of sitemaps in each <sitemap>. "null" when it is neither.
+pub fn sitemap(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(if d.len() < 1_000_000 { d.len() + 64 } else { 1_000_000 })
+    let index = has_tag(d, "sitemapindex")
+    if !index && !has_tag(d, "urlset") {
+        out.push_str("null")
+        return out
+    }
+    out.push_str(if index { "{\"index\":true,\"urls\":[" } else { "{\"index\":false,\"urls\":[" })
+    let n: u64 = 0
+    let wants = false
+    let at: u64 = 0
+    while n < MOST_ADDRESSES {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() { break }
+        at += 1
+        if here(b"url>", d, at, true) || here(b"sitemap>", d, at, true) { wants = true; continue }
+        if !wants || !here(b"loc>", d, at, true) { continue }
+        let from = past_blanks(d, at + 4)
+        if here(b"<![cdata[", d, from, true) { from = past_blanks(d, from + 9) }
+        let to = from
+        while to < d.len() && d[to] != '<' && d[to] != ']' && blank_at(d, to) == 0 { to += 1 }
+        if to == from { continue }
+        if n > 0 { out.push_byte(',') }
+        address(mut out, d[from..to])
+        n += 1
+        wants = false
+        at = to
+    }
+    out.push_str("]}")
+    out
+}
+
+/// XML writes & as &amp;
+priv fn address(mut out: std.bytes.Bytes, d: [u8]) {
+    let plain = std.bytes.Bytes.with_capacity(d.len())
+    let at: u64 = 0
+    while at < d.len() {
+        plain.push_byte(d[at])
+        at += if here(b"&amp;", d, at, false) { 5 } else { 1 }
+    }
+    std.json.push_str_bytes(mut out, plain.view_range(0, plain.len()))
+}
+
+/// Whether a tag begins with this name anywhere.
+priv fn has_tag(d: [u8], name: str) -> bool {
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() { return false }
+        at += 1
+        if here(name, d, at, true) { return true }
+    }
+}
+
+test "robots.txt: names above one set of rules, remarks, every end of a line" {
+    let text = "# hello\nUser-agent: A\r\nUser-agent: Bot # me\nDisallow: /x\rAllow: /x/y$\nCrawl-delay: 2\n\nUser-agent:*\nDisallow:\nSitemap: https://a.example/s.xml\nSitemap: s.xml\nnonsense\n"
+    assert robots(text).to_str()? == "{\"groups\":[{\"agents\":[\"a\",\"bot\"],\"rules\":[[false,\"/x\"],[true,\"/x/y$$\"]],\"delays\":[\"2\"]},{\"agents\":[\"*\"],\"rules\":[[false,\"\"]],\"delays\":[]}],\"sitemaps\":[\"https://a.example/s.xml\"]}"
+    assert robots("").to_str()? == "{\"groups\":[],\"sitemaps\":[]}"
+}
+
+test "sitemaps: one address for each page, and none for what is no sitemap" {
+    assert sitemap("<urlset><url><loc> https://a.example/?a=1&amp;b=2 </loc></url><url><lastmod>x</lastmod><LOC><![CDATA[https://a.example/c]]></LOC><loc>https://a.example/d</loc></url></urlset>").to_str()? == "{\"index\":false,\"urls\":[\"https://a.example/?a=1&b=2\",\"https://a.example/c\"]}"
+    assert sitemap("<sitemapindex><sitemap><loc>https://a.example/1.xml</loc></sitemap></sitemapindex>").to_str()? == "{\"index\":true,\"urls\":[\"https://a.example/1.xml\"]}"
+    assert sitemap("<html><url><loc>x</loc></url></html>").to_str()? == "null"
+}

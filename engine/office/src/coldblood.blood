@@ -1,0 +1,116 @@
+/// The way in from JavaScript (src/office.ts): one file in, its Markdown out. Sealed: no files, no network, no clock. Everything else in this folder is the
+/// office part of bloodparse (https://github.com/doug-andrade/bloodparse, Apache-2.0), unchanged; see NOTICE.
+namespace bloodparse;
+
+const IMAGE_EXTENSIONS: [str; 8] = ["png", "jpg", "jpeg", "gif", "tif", "tiff", "webp", "svg"]
+
+/// Reads an Office file by its bytes: Word, Excel, PowerPoint, OpenDocument, RTF and the formats of 1997. `kind`: 0 for these, 1 for a table as text, 2 for one
+/// with tabs, 3 for the chapters of an EPUB. The answer: "+", remarks (one a line), a zero byte, the text; for an EPUB its title in the place of the remarks and
+/// its chapters as they lie in it, each behind a zero byte, for they are pages and the page engine reads them. Or "-" and why it cannot be read. Tells how long
+/// the answer is; when that is more than `out` holds, nothing is written.
+@export("office_read")
+pub fn office_read(data: [u8], kind: u32, mut out: [u8]) -> u32 {
+    let all = std.bytes.Bytes.new()
+    try {
+        if kind == 3 { read_epub(data, mut all)? } else {
+            let options = OfficeOptions { max_pages: 5000 }
+            write_document(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? }, mut all)
+        }
+    } catch {
+        OfficeError.Unreadable(why) | OfficeError.TooLarge(why) => {
+            all.clear()
+            all.push_byte('-')
+            all.push_str(why)
+        }
+    }
+    if all.len() <= out.len() { let _ = out.copy_bytes(all) }
+    all.len().to_u32()
+}
+
+priv fn write_document(move document: OfficeDocument, mut all: std.bytes.Bytes) {
+    all.push_byte('+')
+    let first = true
+    if document.unsaved > 0 { document.notes.push("${document.unsaved} formulas have no saved result and are shown as they are") }
+    if document.total_pages > document.pages.len() { document.notes.push("${document.pages.len()} of ${document.total_pages} sheets or slides are read") }
+    for n in document.notes {
+        if !first { all.push_byte('\n') }
+        first = false
+        all.push_str(n)
+    }
+    all.push_byte(0)
+    first = true
+    for p in document.pages {
+        if p.content.trim().is_empty() { continue }
+        if !first { all.push_byte('\n') }
+        first = false
+        all.push_str(p.content)
+    }
+}
+
+/// The most that the chapters of a book may have together.
+priv const MOST_BOOK: u64 = 64 * 1024 * 1024
+
+priv fn read_epub(d: [u8], mut all: std.bytes.Bytes) fails { OfficeError } {
+    let z = ZipPackage.open(d)?
+    let .Some(c) = z.read_xml(d, "META-INF/container.xml")? else { fail .Unreadable("the file is no book") }
+    let x = XmlScan {}
+    let path = ""
+    while path.is_empty() && x.next_element(c) { if x.is(c, "rootfile") { path = x.text_of(c, "full-path") } }
+    let .Some(s) = z.read_xml(d, path)? else { fail .Unreadable("the book has no list of its chapters") }
+    let slash: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { slash = i + 1 } }
+    let folder = path[0..slash].clone()
+    let places: std.BTreeMap<str, str> = std.BTreeMap.new()
+    let title = std.bytes.Bytes.new()
+    let in_title = false
+    let line: Vec<str> = []
+    x = XmlScan {}
+    while true {
+        match x.next(s) {
+            .Done => break
+            .Start => {
+                in_title = title.is_empty() && x.is(s, "title")
+                if x.is(s, "item") { places.insert(x.text_of(s, "id"), x.text_of(s, "href")) }
+                if x.is(s, "itemref") && x.text_of(s, "linear") != "no" { line.push(x.text_of(s, "idref")) }
+            }
+            .Text => { if in_title { push_xml_text(mut title, s[x.from..x.to], x.raw) } }
+            .End => { in_title = false }
+        }
+    }
+    all.push_byte('+')
+    for b in title.view_of() { if b != 0 { all.push_byte(b) } }
+    let some = false
+    for id in line {
+        let .Some(href) = places.get_cloned(id) else { continue }
+        let .Some(p) = z.find(part_path(folder, without_percent(href))) else { continue }
+        if all.len() + p.size > MOST_BOOK { fail .TooLarge("the book has more than ${MOST_BOOK >> 20} MB of text") }
+        all.push_byte(0)
+        for b in z.read(d, p)? { if b != 0 { all.push_byte(b) } }
+        some = true
+    }
+    if !some { fail .Unreadable("no chapter of the book can be read") }
+}
+
+/// "Kapitel%201.xhtml" lies in the file as "Kapitel 1.xhtml".
+priv fn without_percent(s: str) -> str {
+    if !s.contains("%") { return s.clone() }
+    let d: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] == '%' && i + 2 < d.len() && hex_digit_of(d[i + 1]) < 16 && hex_digit_of(d[i + 2]) < 16 {
+            out.push_byte((hex_digit_of(d[i + 1]) * 16 + hex_digit_of(d[i + 2])).to_u8())
+            i += 3
+            continue
+        }
+        out.push_byte(d[i])
+        i += 1
+    }
+    out.into_str_lossy()
+}
+priv fn hex_digit_of(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { return c.to_u32() - 48 }
+    if c >= 'a' && c <= 'f' { return c.to_u32() - 87 }
+    if c >= 'A' && c <= 'F' { return c.to_u32() - 55 }
+    16
+}

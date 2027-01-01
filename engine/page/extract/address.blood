@@ -1,0 +1,231 @@
+/// The addresses of a page in full, as the URL standard writes them, wherever that takes no more than putting two pieces together. What is written in any
+/// unusual way (a port, letters beyond ASCII, "%2e", a backslash) is left to the host, which has the standard itself: never a guess, and on real pages it is one in a hundred.
+namespace extract
+
+@derive(Copy, Eq, Show)
+priv enum Made {
+    Done
+    /// It leads to no page: "mailto:", "tel:", "javascript:".
+    Nowhere
+    /// For the host.
+    Odd
+}
+
+/// The parts of an address that is written just as the standard would write it: where its path begins, where that ends, and where the "#" is.
+@derive(Copy)
+priv struct Parts { ok: bool = false, path: u64 = 0, asked: u64 = 0, mark: u64 = 0 }
+
+/// The letters that stay as they are, in a path, behind a "?" and behind a "#".
+priv const IN_PATH: u8 = 1
+priv const IN_QUERY: u8 = 2
+priv const IN_MARK: u8 = 4
+priv const LETTERS: [u8; 256] = letters_that_stay()
+
+priv fn letters_that_stay() -> [u8; 256] {
+    let t: [u8; 256] = [0; 256]
+    for i in 33..127u64 {
+        let c = i.to_u8()
+        let same = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' || c == '$' || c == '&' || c == '(' || c == ')'
+            || c == '*' || c == '+' || c == ',' || c == ';' || c == '=' || c == ':' || c == '@' || c == '/' || c == '%' || c == '[' || c == ']'
+        if same { t[i] = IN_PATH | IN_QUERY | IN_MARK }
+        if c == '\'' { t[i] = IN_PATH | IN_MARK }
+        if c == '?' { t[i] = IN_QUERY | IN_MARK }
+        if c == '#' { t[i] = IN_MARK }
+    }
+    t
+}
+
+/// The letters that do not stay, by the lower half of a byte: a bit for each of the rows from 0x20 to 0x7F, and one for all other rows.
+priv const NOT_IN_PATH: [u8; 16] = not_in(IN_PATH)
+priv const NOT_IN_QUERY: [u8; 16] = not_in(IN_QUERY)
+priv const NOT_IN_MARK: [u8; 16] = not_in(IN_MARK)
+priv const ROWS: [u8; 16] = [64, 64, 1, 2, 4, 8, 16, 32, 64, 64, 64, 64, 64, 64, 64, 64]
+
+priv fn not_in(bit: u8) -> [u8; 16] {
+    let same = letters_that_stay()
+    let t: [u8; 16] = [64; 16]
+    for row in 0..6u64 { for low in 0..16u64 { if same[32 + row * 16 + low] & bit == 0 { t[low] |= 1u8 << row.to_u8() } } }
+    t
+}
+
+/// Where the letters end that stay as they are.
+priv fn stays(s: [u8], from: u64, bit: u8) -> u64 {
+    let i = from
+    if i + 16 <= s.len() {
+        let low = std.simd.u8x16.from_array(if bit == IN_PATH { NOT_IN_PATH } else if bit == IN_QUERY { NOT_IN_QUERY } else { NOT_IN_MARK })
+        let rows = std.simd.u8x16.from_array(ROWS)
+        while i + 16 <= s.len() {
+            let v = std.simd.u8x16.load(s, i)
+            let m = ((std.simd.u8x16.swizzle(low, v & 15) & std.simd.u8x16.swizzle(rows, v >> 4)) != 0).bitmask()
+            if m != 0 { return i + m.trailing_zeros().to_u64() }
+            i += 16
+        }
+    }
+    while i < s.len() && LETTERS[s[i]] & bit != 0 { i += 1 }
+    i
+}
+
+/// Whether the path in `s[from..to]` has a "." or ".." among its folders, or something that could be read as one. It begins with a slash, or behind one.
+priv fn has_dots(s: [u8], from: u64, to: u64) -> bool {
+    if from == to { return false }
+    if dots_at(s, from, to) { return true }
+    let i = from + 1
+    while i + 16 <= to {
+        let v = std.simd.u8x16.load(s, i)
+        let m = ((std.simd.u8x16.load(s, i - 1) == std.simd.u8x16.splat('/')) & ((v == std.simd.u8x16.splat('.')) | (v == std.simd.u8x16.splat('%')))).bitmask()
+        while m != 0 {
+            if dots_at(s, i + m.trailing_zeros().to_u64(), to) { return true }
+            m &= m - 1
+        }
+        i += 16
+    }
+    while i < to { if s[i - 1] == '/' && dots_at(s, i, to) { return true }; i += 1 }
+    false
+}
+
+/// Whether a folder that begins at `at` is "." or "..", or begins like one with a sign written as a number.
+@inline
+priv fn dots_at(s: [u8], at: u64, to: u64) -> bool {
+    let k = at
+    while k < to && s[k] == '.' { k += 1 }
+    if k == to { return k > at && k - at < 3 }
+    if s[k] == '/' { return k > at && k - at < 3 }
+    s[k] == '%' && k + 2 < to && s[k + 1] == '2' && lower(s[k + 2]) == 'e' && k - at < 3
+}
+
+/// The rest of an address from its path on: that every letter stays, and where the query and the mark begin.
+priv fn rest_of(s: [u8], path: u64) -> Parts {
+    let asked = stays(s, path, IN_PATH)
+    if has_dots(s, path, asked) { return Parts {} }
+    let mark = asked
+    if mark < s.len() && s[mark] == '?' { mark = stays(s, mark, IN_QUERY) }
+    if mark < s.len() && (s[mark] != '#' || stays(s, mark, IN_MARK) < s.len()) { return Parts {} }
+    Parts { ok: true, path, asked, mark }
+}
+
+/// "https://host/path?query#mark" in its final form: the name of the host in small letters of ASCII, its last part no number.
+priv fn ordinary(s: [u8]) -> Parts {
+    let i: u64 = if s.starts_with(b"https://") { 8 } else if s.starts_with(b"http://") { 7 } else { return Parts {} }
+    let label = i
+    while i < s.len() && s[i] != '/' {
+        let c = s[i]
+        if c == '.' {
+            if i == label { return Parts {} }
+            label = i + 1
+        } else if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return Parts {} }
+        // "xn--" is checked by the standard.
+        if c == '-' && i == label + 3 && s[i - 1] == '-' { return Parts {} }
+        i += 1
+    }
+    if i == s.len() || i < label + 2 { return Parts {} }
+    for k in label..i { if s[k] < 'a' || s[k] > 'z' { return Parts {} } }
+    rest_of(s, i)
+}
+
+/// Appends `href`, as it stands on the page with the address `page`, in full. Whatever has been written of it is taken back when it is not `.Done`.
+priv fn make(mut out: std.bytes.Bytes, page: [u8], own: Parts, href: [u8]) -> Made {
+    let a: u64 = 0
+    let b = href.len()
+    while a < b && href[a] <= ' ' { a += 1 }
+    while b > a && href[b - 1] <= ' ' { b -= 1 }
+    let s = href[a..b]
+    if s.len() == 0 { return .Odd }
+    let from = out.len()
+    let c = s[0]
+    if c == '/' && s.len() > 1 && s[1] == '/' {
+        if !own.ok { return .Odd }
+        out.push_str(if page[4] == 's' { "https:" } else { "http:" })
+        out.push_bytes(s)
+        if ordinary(out.view_range(from, out.len())).ok { return .Done }
+        out.truncate(from)
+        return .Odd
+    }
+    if c != '/' && c != '?' && c != '#' {
+        let n = scheme_len(s)
+        if n > 0 {
+            let web = n < 6 && low_at(s, 0, b"http") && (n == 4 || lower(s[4]) == 's')
+            if !web { return .Nowhere }
+            if ordinary(s).ok { out.push_bytes(s); return .Done }
+            // Only the slash behind the host is missing.
+            if s.len() < 250 {
+                out.push_bytes(s)
+                out.push_byte('/')
+                if ordinary(out.view_range(from, out.len())).ok && std.bytes.find_byte(s, n + 3, s.len(), '/') == s.len() { return .Done }
+                out.truncate(from)
+            }
+            return .Odd
+        }
+    }
+    if !own.ok { return .Odd }
+    if c == '#' {
+        if stays(s, 0, IN_MARK) < s.len() { return .Odd }
+        out.push_bytes(page[..own.mark])
+        out.push_bytes(s)
+        return .Done
+    }
+    if c == '?' {
+        if !rest_of(s, 0).ok { return .Odd }
+        out.push_bytes(page[..own.asked])
+        out.push_bytes(s)
+        return .Done
+    }
+    if c == '/' {
+        if !rest_of(s, 0).ok { return .Odd }
+        out.push_bytes(page[..own.path])
+        out.push_bytes(s)
+        return .Done
+    }
+    // Beside this page, or some folders up.
+    let folder = own.asked
+    while folder > own.path + 1 && page[folder - 1] != '/' { folder -= 1 }
+    let i: u64 = 0
+    loop {
+        if s[i..].starts_with(b"./") { i += 2 }
+        else if s[i..].starts_with(b"../") {
+            i += 3
+            if folder > own.path + 1 {
+                folder -= 1
+                while folder > own.path + 1 && page[folder - 1] != '/' { folder -= 1 }
+            }
+        } else { break }
+    }
+    if i == s.len() || !rest_of(s, i).ok { return .Odd }
+    out.push_bytes(page[..folder])
+    out.push_bytes(s[i..])
+    .Done
+}
+
+priv fn made_full(page: str, href: str) -> str {
+    let out = std.bytes.Bytes.new()
+    match make(mut out, page, ordinary(page), href) {
+        .Done => out.into_str_lossy()
+        .Nowhere => "nowhere"
+        .Odd => "odd"
+    }
+}
+
+test "ordinary addresses are put together, and what is not ordinary is left to the host" {
+    let page = "https://www.example.org/a/b/c.html?x=1#top"
+    for (href, want) in [
+        ("d.html", "https://www.example.org/a/b/d.html"), ("./d/", "https://www.example.org/a/b/d/"), ("../d?y=2#z", "https://www.example.org/a/d?y=2#z"), ("../../../d", "https://www.example.org/d"),
+        ("/d", "https://www.example.org/d"), ("/", "https://www.example.org/"), ("//cdn.example.org/d", "https://cdn.example.org/d"), ("?y", "https://www.example.org/a/b/c.html?y"), ("#z", "https://www.example.org/a/b/c.html?x=1#z"),
+        ("https://example.com", "https://example.com/"), (" https://example.com/x ", "https://example.com/x"), ("/.well-known/x", "https://www.example.org/.well-known/x"), ("/a...b/...", "https://www.example.org/a...b/..."),
+        ("mailto:a@example.org", "nowhere"), ("tel:1", "nowhere"), ("JavaScript:void(0)", "nowhere"), ("/a:b", "https://www.example.org/a:b"),
+        ("HTTPS://example.com/", "odd"), ("https://Example.com/", "odd"), ("https://example.com:80/", "odd"), ("https://1.2.3.4/", "odd"), ("https://xn--a.com/", "odd"), ("https:d", "odd"), ("https://example.com?x", "odd"),
+        ("/a b", "odd"), ("/ä", "odd"), ("/a/../b", "odd"), ("/a/..", "odd"), ("/./a", "odd"), ("/%2E./a", "odd"), ("..", "odd"), (".", "odd"), ("/a\\b", "odd"), ("/a?b'c", "odd"), ("/a^b", "odd"), ("/a{b}", "odd"), ("", "odd"),
+    ] { assert made_full(page, href) == want }
+    assert made_full("https://example.org:8080/", "/a") == "odd" && made_full("https://example.org:8080/", "https://example.com/a") == "https://example.com/a"
+    assert made_full("http://a.b.example.org/", "x") == "http://a.b.example.org/x" && made_full("http://a.b.example.org/", "//c.org/x") == "http://c.org/x"
+}
+
+test "sixteen letters of an address at a time and one by one end at the same place" {
+    for c in 0..256u64 {
+        let b: [u8; 20] = ['x'; 20]
+        b[7] = c.to_u8()
+        for bit in [IN_PATH, IN_QUERY, IN_MARK] { assert stays(b, 0, bit) == (if LETTERS[c] & bit != 0 { 20 } else { 7 }) }
+    }
+    for (path, dots) in [("/a/b/c/d/e/f/g/h/../i", true), ("/a/b/c/d/e/f/g/h/i/..", true), ("/a/b/c/d/e/f/g/h/i/.j", false), ("/abcdefghijklmnop/%2E/", true), ("/abcdefghijklmnop/%2F/", false), ("./a", true), ("/", false), ("/...", false), ("a.b/c.d/.e.f/..g/%2", false), ("/a//./b", true)] {
+        let s: [u8] = path
+        assert has_dots(s, 0, s.len()) == dots
+    }
+}

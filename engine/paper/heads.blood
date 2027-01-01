@@ -1,0 +1,276 @@
+/// Page numbers, and the running heads and feet that they stand in, go out of a page: they belong to the paper and not to the text. bloodparse leaves out what stands alike on several
+/// pages; this is for the rest, by what the first and the last lines of a page say. Ours, like coldblood.blood.
+namespace bloodparse;
+
+priv const SHEET_WORDS: [str; 14] = ["page", "pg", "p", "seite", "página", "pagina", "pág", "pag", "стр", "blad", "sida", "side", "strona", "str"]
+priv const COUNT_WORDS: [str; 10] = ["of", "von", "de", "di", "sur", "av", "z", "van", "/", "из"]
+/// The words that own the number behind them: "Chapter 4", "May 12", "a meal for 2".
+priv const OWNERS: [str; 154] = [
+    "chapter", "section", "appendix", "annex", "part", "figure", "fig", "table", "step", "unit", "lesson", "version", "level", "class", "grade", "article", "art", "volume", "vol", "no", "nr", "nº", "n°",
+    "phase", "group", "model", "exercise", "problem", "question", "week", "day", "example", "kapitel", "abschnitt", "tabelle", "abbildung", "capítulo", "tabla", "figura", "item", "schedule", "rule", "clause",
+    "equation", "theorem", "lemma", "room", "box", "suite", "term", "number", "issue",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "januar", "februar", "märz", "mai", "juni", "juli", "oktober", "dezember", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+    "for", "to", "of", "and", "or", "by", "at", "on", "with", "than", "over", "under", "top", "about", "from", "until", "since", "vs", "x", "plus", "minus", "und", "für", "von", "bis", "mit", "pour", "à", "para", "con",
+    "total", "subtotal", "sum", "amount", "balance", "price", "cost", "score", "points", "age", "size", "weight", "quantity", "qty", "count", "summe", "gesamt", "betrag", "preis", "menge", "anzahl", "prix", "montant", "somme", "importe", "precio", "totale", "prezzo",
+]
+/// Words of an address or a telephone line, which may end or begin in a number as well.
+priv const PLACES: [str; 31] = ["street", "st", "road", "rd", "avenue", "ave", "lane", "square", "blvd", "boulevard", "straße", "strasse", "platz", "weg", "allee", "rue", "via", "calle", "rua", "avenida", "plaza", "tel", "telephone", "phone", "fax", "telefon", "tél", "téléphone", "mobile", "hotline", "call"]
+/// "30 Days", "12 Guests".
+priv const SPANS: [str; 39] = [
+    "day", "days", "hour", "hours", "minute", "minutes", "second", "seconds", "week", "weeks", "month", "months", "year", "years", "percent", "people", "persons", "guests", "items", "pieces", "pages", "times", "tage", "stunden", "minuten", "wochen", "monate", "jahre", "personen", "stück", "seiten", "jours", "heures", "mois", "ans", "días", "horas", "meses", "años",
+]
+
+/// `Page` can be nothing else. The others are sure only on a page of its own, or when the pages around it count on.
+@derive(Copy, Eq)
+priv enum EdgeKind { Page, Number, Before, Behind }
+
+/// A line at the edge of a page that may go: which one, and the number of the page in it.
+@derive(Copy)
+priv struct Edge { line: u64, kind: EdgeKind, number: Option<u32> }
+
+/// Takes them out of `pages`, which follow each other. `single`: the document has no other page.
+pub fn leave_out_page_numbers(mut pages: Vec<ParsedPage>, single: bool) {
+    let lines: Vec<Vec<str>> = []
+    let edges: Vec<Vec<Edge>> = []
+    let numbers: Vec<u64> = []
+    for p in pages {
+        let l = p.markdown.split("\n")
+        edges.push(edges_of(l))
+        lines.push(move l)
+        numbers.push(p.page_number)
+    }
+    for i in 0..pages.len() {
+        let gone: Vec<u64> = []
+        for e in edges[i] {
+            if e.kind == .Page || single || counts_on(numbers, edges, i, e.number) { gone.push(e.line) }
+        }
+        if gone.is_empty() { continue }
+        let kept: Vec<str> = []
+        for k in 0..lines[i].len() { if !gone.contains(k) { kept.push(lines[i][k].clone()) } }
+        pages[i].markdown = std.text.join(kept, "\n")
+    }
+}
+
+/// Whether a page near page `i` has a number at its edge that is as far from `number` as the two pages are from each other.
+priv fn counts_on(numbers: Vec<u64>, edges: Vec<Vec<Edge>>, i: u64, number: Option<u32>) -> bool {
+    let .Some(n) = number else { return false }
+    for j in (if i > 3 { i - 3 } else { 0 })..std.num.min(i + 4, edges.len()) {
+        if j == i { continue }
+        for other in edges[j] {
+            if other.number is .Some(m) && m.to_u64() + numbers[i] == n.to_u64() + numbers[j] { return true }
+        }
+    }
+    false
+}
+
+/// The lines of a page that may go, from its edges inwards: two above and two below at the most, and none of a page of three lines.
+priv fn edges_of(lines: Vec<str>) -> Vec<Edge> {
+    let out: Vec<Edge> = []
+    let full: Vec<u64> = []
+    for i in 0..lines.len() { if !is_blank(lines[i]) { full.push(i) } }
+    if full.len() <= 3 { return out }
+    for top in [true, false] {
+        for k in 0u64..2 {
+            let i = full[if top { k } else { full.len() - 1 - k }]
+            if (i > 0 && !is_blank(lines[i - 1])) || (i + 1 < lines.len() && !is_blank(lines[i + 1])) { break }
+            let .Some(found) = edge_kind(lines[i], top, k == 1) else { break }
+            let (kind, number) = found
+            if kind == .Before || kind == .Behind {
+                // a list of prices, or of contents, has more of the kind: one right beside it is enough, or two elsewhere
+                let inner = full[if top { k + 1 } else { full.len() - 2 - k }]
+                let alike: u64 = 0
+                for j in full {
+                    if j == i { continue }
+                    if edge_kind(lines[j], top, false) is .Some(other) && other.0 == kind { alike += if j == inner { 2 } else { 1 } }
+                }
+                if alike > 1 { break }
+            }
+            out.push(Edge { line: i, kind, number })
+        }
+    }
+    out
+}
+
+/// What a line at the edge of a page is, if it may go. `top`: above the text. `second`: behind one that goes as well.
+priv fn edge_kind(line: str, top: bool, second: bool) -> Option<(EdgeKind, Option<u32>)> {
+    let t = trim_front(line)
+    if t.is_empty() || t.starts_with("|") || t.starts_with("<t") || t.starts_with("</") || (t.starts_with("- ") && !t.ends_with(" -")) || t.starts_with("```") || t.starts_with("$$") { return .None }
+    let w = seen_words(t)
+    let n = w.len()
+    if n == 0 || n > 16 { return .None }
+    let size: u64 = 0
+    let inked: u64 = 0
+    let only: u64 = 0
+    for k in 0..n {
+        size += w[k].len()
+        if !bare(w[k]).is_empty() {
+            inked += 1
+            only = k
+        }
+    }
+    if size > 160 || inked == 0 { return .None }
+    if inked == 1 {
+        let s = bare(w[only])
+        let v = number_in(s)
+        if v.is_some() { return .Some((.Number, v)) }
+        let lettered = s.len() >= 3 && s.len() <= 5 && s.byte(0) >= 'A' && s.byte(0) <= 'Z' && s.byte(1) == '-' && is_digits(s[2..])
+        return if lettered || is_small_roman(s) || first_of_two(s).is_some() { .Some((.Page, .None)) } else { .None }
+    }
+    let low: Vec<str> = []
+    for x in w { low.push(lower_text(bare(x).to_owned())) }
+    let e = n - 1
+    // "Page 3", "Page 3 of 12", "Page : 3"
+    for k in 0..e {
+        if !(SHEET_WORDS.any { p => p == low[k] }) || number_in(w[k + 1]).is_none() { continue }
+        if k + 1 == e && is_digits(w[e]) { return .Some((.Page, .None)) }
+        if k + 3 <= e && (COUNT_WORDS.any { o => o == low[k + 2] }) && counts_up(w[k + 1], w[k + 3]) { return .Some((.Page, .None)) }
+    }
+    if n >= 3 && low[e - 1].is_empty() && is_digits(w[e]) && (SHEET_WORDS.any { p => p == low[e - 2] }) { return .Some((.Page, .None)) }
+    if n == 3 && (low[1] == "/" || low[1] == "of" || low[1] == "von" || low[1] == "de") && counts_up(w[0], w[2]) { return .Some((.Page, .None)) }
+    if second { return .None }
+    let names = low[e] == "al" && low[e - 1] == "et"
+    if top && names && n <= 12 { return .Some((.Page, .None)) }
+    if (low.any { x => x.ends_with("straße") || x.ends_with("strasse") || (PLACES.any { p => p == x }) }) { return .None }
+    if first_of_two(w[e]) is .Some(a) { return .Some((.Behind, .Some(a))) }
+    // long numbers are telephones, postcodes, orders
+    for k in 0..n {
+        if digits_in(w[k]) >= 5 && ((k > 0 && k < e) || number_in(w[k]).is_none()) { return .None }
+    }
+    let capitals = true
+    for k in 1..n { if has_small_letter(w[k]) { capitals = false } }
+    if is_digits(w[0]) && n <= 14 && (names || capitals || !closes_sentence(t)) && is_uppercase(first_char(w[1])) && !(SPANS.any { p => p == low[1] }) && (top || !t.contains(",")) {
+        if number_in(w[0]) is .Some(a) && !is_a_year(a) && (!top || a >= 30 || capitals) { return .Some((.Before, .Some(a))) }
+    }
+    let .Some(b) = number_in(w[e]) else { return .None }
+    let named = is_uppercase(first_char(w[0]))
+    if e >= 3 && n <= 12 && b < 1900 && named && is_digits(w[e]) && (COUNT_WORDS.any { o => o == low[e - 1] }) {
+        if number_in(w[e - 2]) is .Some(a) && a <= b { return .Some((.Behind, .Some(a))) }
+    }
+    if n > 14 || is_a_year(b) || !is_ascii_digit(first_char(w[e])) || !(named || (is_ascii_digit(first_char(w[0])) && is_uppercase(first_char(w[1])))) { return .None }
+    if (OWNERS.any { o => o == low[e - 1] }) || is_sum_sign(last_char(w[e - 1])) { return .None }
+    .Some((.Behind, .Some(b)))
+}
+
+/// The words of a line of Markdown as a reader sees them: without marks, tags and addresses.
+priv fn seen_words(line: str) -> Vec<str> {
+    let out = std.text.with_capacity(line.len())
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        let past = i
+        if b == '*' || b == '_' || b == '`' || b == '#' || b == '~' || b == '\\' || b == '[' { past = i + 1 }
+        else if b == '<' || (b == ']' && i + 1 < line.len() && line.byte(i + 1) == '(') {
+            let close: u8 = if b == '<' { '>' } else { ')' }
+            let j = i + 1
+            while j < line.len() && line.byte(j) != close { j += 1 }
+            if j < line.len() && (b == ']' || j - i < 12) { past = j + 1 }
+        }
+        if past == i {
+            i += 1
+            continue
+        }
+        out.push(line[from..i])
+        from = past
+        i = past
+    }
+    out.push(line[from..])
+    words_of(out)
+}
+
+/// `w` without what may stand around a number: dots, brackets, dashes, quotes.
+priv fn bare(w: str) -> view str {
+    let from: u64 = 0
+    let to = w.len()
+    while from < to {
+        let n = loose_sign(w, from)
+        if n == 0 { break }
+        from += n
+    }
+    while to > from {
+        let at = std.text.char_start_before(w, to)
+        if loose_sign(w, at) == 0 { break }
+        to = at
+    }
+    w[from..to]
+}
+
+/// How many bytes the sign at `i` takes when it is one of these, else 0.
+priv fn loose_sign(w: str, i: u64) -> u64 {
+    let b = w.byte(i)
+    if b < 128 {
+        let is_one = b == '.' || b == ',' || b == ':' || b == ';' || b == '(' || b == ')' || b == '[' || b == ']' || b == '|' || b == '-' || b == '"' || b == '\''
+        return if is_one { 1 } else { 0 }
+    }
+    if b == 0xC2 && i + 1 < w.len() && w.byte(i + 1) == 0xB7 { return 2 }
+    if b != 0xE2 || i + 2 >= w.len() || w.byte(i + 1) != 0x80 { return 0 }
+    let c = w.byte(i + 2)
+    if c == 0x93 || c == 0x94 || c == 0x99 || c == 0x9C || c == 0x9D || c == 0xA2 { 3 } else { 0 }
+}
+
+/// The number that a word is, with up to five digits.
+priv fn number_in(w: str) -> Option<u32> {
+    let s = bare(w)
+    if s.len() > 5 || !is_digits(s) { return .None }
+    let n: u32 = 0
+    for i in 0..s.len() { n = n * 10 + (s.byte(i) - '0').to_u32() }
+    .Some(n)
+}
+
+/// The 3 of "3/12".
+priv fn first_of_two(w: str) -> Option<u32> {
+    let s = bare(w)
+    let .Some(at) = std.bytes.rfind_byte(s, '/') else { return .None }
+    let a = s[..at]
+    let b = s[at + 1..]
+    if a.len() > 4 || b.len() > 4 || !is_digits(a) || !is_digits(b) || a.byte(0) == '0' || b.byte(0) == '0' { return .None }
+    let .Some(x) = number_in(a) else { return .None }
+    let .Some(y) = number_in(b) else { return .None }
+    if x <= y && y < 1900 { .Some(x) } else { .None }
+}
+
+priv fn counts_up(a: str, b: str) -> bool {
+    let .Some(x) = number_in(a) else { return false }
+    let .Some(y) = number_in(b) else { return false }
+    x <= y
+}
+
+priv fn is_small_roman(s: str) -> bool {
+    if s.len() < 2 || s.len() > 7 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b != 'i' && b != 'v' && b != 'x' && b != 'l' { return false }
+    }
+    true
+}
+
+priv fn is_a_year(n: u32) -> bool { n >= 1900 && n <= 2099 }
+
+priv fn digits_in(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) >= '0' && s.byte(i) <= '9' { n += 1 } }
+    n
+}
+
+priv fn has_small_letter(s: str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if is_lowercase(d.c) { return true }
+        at += d.len
+    }
+    false
+}
+
+priv fn closes_sentence(line: str) -> bool {
+    let t = trim_back(line)
+    if t.is_empty() { return false }
+    let b = t.byte(t.len() - 1)
+    b == '.' || b == ';' || b == ':' || b == '?' || b == '!'
+}
+
+/// A sign that makes a number behind it a part of a sum, a price or a measure.
+priv fn is_sum_sign(c: u32) -> bool {
+    c == ':' || c == '=' || c == '<' || c == '>' || c == '+' || c == '$' || c == '€' || c == '£' || c == '%' || c == '(' || c == ',' || c == '&' || c == '±' || c == '×' || c == '/'
+}

@@ -1,0 +1,305 @@
+// The same readers for an AI agent: an MCP server over stdin and stdout, on this computer. It reads public web addresses only, and no files.
+// It speaks the standard of 28 July 2026, where every question stands for itself, and the older ones that begin with a greeting, each with whoever comes with it.
+// What a message means and how it is answered is a sealed engine, Blood's own core for this protocol (engine/mcp); here are the lines to the agent, and the tools.
+import { start, type Common } from "./engine.ts";
+import { NAME, VERSION } from "./version.ts";
+
+/** Where the tools run. */
+export type Here = {
+  /** Pages made by scripts can be opened in a browser. */
+  browser: boolean;
+  /** How many pages one crawl may read. */
+  pages: number;
+  /** This program lives on between two questions, so what does not fit into one answer can wait for the next one. */
+  goesOn: boolean;
+  /** A crawl answers after so many milliseconds with what it has (some agents give a tool a minute), and with about so many letters (some put more than 50,000 into a file, others cut them off). */
+  soonMs: number;
+  letters: number;
+  /** Also addresses inside a private network. */
+  private: boolean;
+};
+const OWN: Here = { browser: true, pages: 200, goesOn: true, soonMs: 40_000, letters: 44_000, private: false };
+/** What surrounds one question: where it is answered, whether it was called off, and whom to tell how far it is. */
+export type Around = { here?: Partial<Here>; signal?: AbortSignal; tell?: (done: number, of: number, what: string) => void };
+export type Args = Record<string, any>;
+type Field = {
+  type: "string" | "integer" | "boolean" | "array";
+  description: string;
+  default?: number | boolean;
+  minimum?: number;
+  maximum?: number;
+  items?: { type: "string" };
+};
+type Tool = { name: string; title: string; description: string; fields: Record<string, Field>; output?: object };
+
+const str = (description: string): Field => ({ type: "string", description }),
+  num = (description: string, d: number, maximum: number): Field => ({ type: "integer", description, default: d, minimum: 1, maximum }),
+  list = (description: string): Field => ({ type: "array", items: { type: "string" }, description });
+const shape = (properties: Record<string, object>) => ({
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  }),
+  text = { type: "string" },
+  many = (items: object) => ({ type: "array", items }),
+  found = many(shape({ value: text, page: text }));
+/** An agent with many tools sees only their names and these words until it looks one up. */
+const FOR =
+  "Coldblood reads the public web from this computer, free and without a key. Use it to get a web page, an online PDF or an Office file as clean Markdown (read_page), to read a whole website or its documentation (crawl_site), to find out what a site is built with: framework, hosting, analytics, payments, mail and DNS (inspect_site), how it gets its data: the API addresses its programs ask, WebSockets, libraries, routes (drill_site), and who stands behind it: e-mail, phone, address, people (find_contacts). It needs an address: it does not search the web.";
+
+/** What the tools are and take. What they do stands in work.ts, under the same names. */
+const toolsOf = (here: Here): Tool[] => [
+  {
+    name: "read_page",
+    title: "Read a web page or document",
+    description: `Read a web page, a PDF or an Office file (Word, Excel, PowerPoint, OpenDocument, EPUB, CSV) by its URL as clean Markdown: text, tables, code and numbers stay, menus, ads and cookie notices go. For fetching, scraping, quoting or summing up one page.${here.browser ? " Pages made by scripts are opened in the browser on this computer." : ""} For a long text, ask again with \`from\`.`,
+    fields: {
+      url: str("The address of the page or document"),
+      from: { type: "integer", description: "Start at this letter of the text", default: 0, minimum: 0 },
+      max_chars: num("How many letters at most", 40_000, 400_000),
+      links: { type: "boolean", description: "Keep the addresses of links", default: true },
+    },
+  },
+  {
+    name: "crawl_site",
+    title: "Crawl a website",
+    description: `Crawl a website: many of its pages in one go, found through its links (and its sitemap, when you start at the front page), each as clean Markdown. For documentation, a blog, a knowledge base; \`include\` keeps it in one part of the site, for example ["/docs"]. Obeys robots.txt and waits when the site asks for it.${here.goesOn ? " What does not fit into one answer comes when you call it again with `next`." : ""}`,
+    fields: {
+      url: str("Where to start"),
+      max_pages: num("How many pages at most", 10, here.pages),
+      include: list("Only addresses whose path holds one of these"),
+      exclude: list("None whose path holds one of these"),
+      max_chars_per_page: num("How many letters of each page", 8_000, 100_000),
+      ...(here.goesOn && { next: str("The word from the end of the last answer: gives the pages after it") }),
+    },
+  },
+  {
+    name: "inspect_site",
+    title: "What a website is built with",
+    description:
+      "Find out what a website is built with (its tech stack) and what its domain gives away: framework, site builder, hosting, CDN, analytics, payments, bot protection, mail provider, and the services proven in its DNS records. Every finding names the place where it was seen. Asks one page of the site.",
+    fields: { url: str("The website, for example stripe.com") },
+    output: shape({
+      url: text,
+      status: { type: "integer" },
+      server: { type: ["string", "null"] },
+      found: many(shape({ kind: text, name: text, where: text })),
+      notes: many(text),
+    }),
+  },
+  {
+    name: "drill_site",
+    title: "How a website gets its data",
+    description: `Look into a website's own programs: the addresses they ask for data (API paths with their method, GraphQL questions, server functions), open lines (WebSockets, event streams), libraries with their versions, routes, how the site loads and what it keeps. Each finding names the program it was read in; none of the addresses is tried. For finding a site's API, technical research and integrations.${here.browser ? " With `live` the page is also opened in the browser on this computer: what it really asks for, and the names of the fields that come back." : ""}`,
+    fields: {
+      url: str("The website or one of its pages"),
+      ...(here.browser && { live: { type: "boolean", description: "Also open the page in the browser and listen", default: false } }),
+    },
+  },
+  {
+    name: "find_contacts",
+    title: "Who stands behind a website",
+    description:
+      "Find who stands behind a website: e-mail addresses, phone numbers, postal address and the people it names, each with the page it stands on, and its social profiles, out of its front, contact, about and legal pages.",
+    fields: { url: str("The website") },
+    output: shape({
+      url: text,
+      name: { type: ["string", "null"] },
+      emails: found,
+      phones: found,
+      lines: found,
+      profiles: { type: "object", additionalProperties: many(text) },
+      people: many(shape({ name: text, role: text, page: text })),
+      pages: many(text),
+    }),
+  },
+];
+
+type McpEngine = Common & {
+  door_new(spec: number, bytes: number): bigint;
+  door_take(door: bigint, buffer: number, room: number, bytes: number): number;
+  door_give(door: bigint, buffer: number, room: number, bytes: number, no: bigint, wrong: number): number;
+  door_tell(door: bigint, buffer: number, room: number, bytes: number, no: bigint, done: number, of: number): number;
+  door_more(door: bigint, buffer: number, room: number): number;
+};
+const enc = new TextEncoder(),
+  dec = new TextDecoder(),
+  WORK = 2_000_000_000n;
+/** One agent at the sealed engine: what it says goes in, and out comes what is to be done, line by line (engine/mcp/door.blood says how they begin). */
+function openDoor(here: Here) {
+  const tools = toolsOf(here).map(({ name, title, description, fields, output }) => ({
+    name,
+    title,
+    description,
+    input: { type: "object", properties: fields, required: ["url"], additionalProperties: false },
+    ...(output && { output }),
+  }));
+  const spec = enc.encode(JSON.stringify({ name: NAME, title: "Coldblood", version: VERSION, words: FOR, tools }));
+  let e: McpEngine,
+    door = 0n,
+    room = 0,
+    at = 0;
+  const begin = (): void => {
+    e = start<McpEngine>("mcp", 256 * 1024 * 1024, WORK);
+    at = e.blood_alloc((room = 1 << 20), 16) >>> 0;
+    new Uint8Array(e.memory.buffer, at, room).set(spec);
+    door = e.door_new(at, spec.length);
+    if (!door) throw new Error("the engine for agents does not start");
+  };
+  const grow = (need: number): void => {
+    e.blood_free(at, room);
+    at = e.blood_alloc((room = need), 16) >>> 0;
+  };
+  const ask = (text: string, call: (bytes: number) => number): string[] => {
+    try {
+      if (text.length * 3 > room) grow(text.length * 3);
+      e.work_left.value = WORK;
+      let n = call(enc.encodeInto(text, new Uint8Array(e.memory.buffer, at, room)).written) >>> 0;
+      if (n > room) {
+        grow(n);
+        n = e.door_more(door, at, room) >>> 0;
+      }
+      const lines = dec.decode(new Uint8Array(e.memory.buffer, at, n)).split("\n");
+      return lines.slice(0, -1);
+    } catch (cause) {
+      begin(); // (the broken one is thrown away)
+      throw cause;
+    }
+  };
+  begin();
+  return {
+    take: (line: string) => ask(line, (n) => e.door_take(door, at, room, n)),
+    give: (no: number, { text, data, wrong }: Said) => {
+      const said = text.replaceAll("\0", ""); // (a zero byte is what stands between a text and its data, and a page may hold one)
+      return ask(data === undefined ? said : `${said}\0${data}`, (n) => e.door_give(door, at, room, n, BigInt(no), +!!wrong));
+    },
+    tell: (no: number, done: number, of: number, what: string) => ask(what, (n) => e.door_tell(door, at, room, n, BigInt(no), done, of)),
+  };
+}
+
+let brought: Promise<typeof import("./work.ts")> | undefined;
+const work = () => (brought ??= import("./work.ts"));
+
+/** What a tool has to say: a text, the same as JSON when there is some, or why it went wrong. */
+type Said = { text: string; data?: string; wrong?: boolean };
+/** A tool that the engine wants started. */
+type Wanted = { no: number; tool: string; with: Args };
+async function doing({ tool, with: args }: Wanted, o: Around, here: Here): Promise<Said> {
+  try {
+    const said = await (await work()).WORK[tool](args, o, here);
+    if (typeof said === "string") return { text: said };
+    const data = JSON.stringify(said);
+    return { text: data, data };
+  } catch (e) {
+    return { text: String((e as Error)?.message ?? e), wrong: true }; // for the agent to read, so that it can try something else
+  }
+}
+
+type Request = { jsonrpc: "2.0"; id?: number | string | null; method: string; params?: any };
+/** The standards spoken here: of the new kind every question carries its own (`_meta`), of the old kind a greeting names one for all that follows. */
+export const NEW = ["2026-07-28"],
+  OLD = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/** One message in, its answer out; undefined for a message that wants none. For whoever asks one question at a time, as over HTTP. */
+export async function answer(m: Request, o: Around = {}): Promise<object | undefined> {
+  const here = { ...OWN, ...o.here },
+    door = openDoor(here);
+  let said: object | undefined;
+  for (let lines = door.take(JSON.stringify(m)); lines.length; ) {
+    const next: string[] = [];
+    for (const l of lines) {
+      if (l[0] === "<") said = JSON.parse(l.slice(1));
+      if (l[0] !== "!") continue;
+      const wanted = JSON.parse(l.slice(1)) as Wanted;
+      next.push(...door.give(wanted.no, await doing(wanted, o, here)));
+    }
+    lines = next;
+  }
+  return said;
+}
+
+/** The agent is gone, or this program is told to end: nothing goes on by itself, and no browser stays behind. */
+export const stop = async (): Promise<void> => (await brought)?.end();
+export function serve(own: Partial<Here> = {}): Promise<void> {
+  const here = { ...OWN, ...own },
+    door = openDoor(here),
+    open = new Map<number, AbortController>(),
+    busy = new Set<Promise<void>>(),
+    put = (line: string) => void process.stdout.write(`${line}\n`),
+    broke = (e: unknown) => put(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: String((e as Error)?.message ?? e) } }));
+  const act = (lines: string[], say: (line: string) => void): void => {
+    for (const l of lines) {
+      if (l[0] === "<") say(l.slice(1));
+      else if (l[0] === "-") open.get(Number(l.slice(1)))?.abort();
+      else begin(JSON.parse(l.slice(1)), say);
+    }
+  };
+  const begin = (wanted: Wanted, say: (line: string) => void): void => {
+    const off = new AbortController(),
+      { no } = wanted,
+      tell = (done: number, of: number, what: string) => act(door.tell(no, done, of, what), put);
+    open.set(no, off);
+    const run = doing(wanted, { here, signal: off.signal, tell }, here)
+      .then((said) => act(door.give(no, said), say))
+      .catch(broke)
+      .finally(() => {
+        open.delete(no);
+        busy.delete(run);
+      });
+    busy.add(run);
+  };
+  const take = (line: string): void => {
+    if (!line.trim()) return;
+    try {
+      heard(line);
+    } catch (e) {
+      broke(e);
+    }
+  };
+  const heard = (line: string): void => {
+    // (the standard of March 2025 lets an agent put several into one line, and wants their answers in one)
+    if (!line.trimStart().startsWith("[") || line.length > 1_000_000) return act(door.take(line), put);
+    let all: unknown;
+    try {
+      all = JSON.parse(line);
+    } catch {
+      /* the engine says what is wrong with it */
+    }
+    if (!Array.isArray(all) || !all.length) return act(door.take(line), put);
+    const said: string[] = [],
+      wants = all.filter((m) => m?.id !== undefined && m?.id !== null).length;
+    for (const m of all)
+      act(door.take(JSON.stringify(m)), (one) => {
+        if (said.push(one) === wants) put(`[${said.join(",")}]`);
+      });
+  };
+  // the agent is gone: what it still waits for is finished, what goes on by itself is not; and where nobody can hear it any more, nothing is
+  return new Promise((done) => {
+    let rest = "",
+      over = false;
+    const end = async (now: boolean) => {
+      if (over && !now) return;
+      over = true;
+      if (now) for (const off of open.values()) off.abort();
+      else await Promise.allSettled([...busy]);
+      await stop();
+      done();
+    };
+    process.stdout.on("error", () => void end(true));
+    // (by the newline alone: a line may hold other signs that end a line elsewhere)
+    process.stdin
+      .setEncoding("utf8")
+      .on("data", (d: string) => {
+        rest += d;
+        if (!d.includes("\n")) return;
+        const all = rest.split("\n");
+        rest = all.pop()!;
+        for (const line of all) take(line);
+      })
+      .on("end", () => {
+        take(rest);
+        void end(false);
+      })
+      .on("close", () => void end(false));
+  });
+}

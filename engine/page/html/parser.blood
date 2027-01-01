@@ -1,0 +1,157 @@
+/// The parser: a whole page in, a tree out. The tokenizer and the tree builder are Blood Browser's (MIT, see NOTICES.md); what takes input in pieces, from scripts and in
+/// every encoding of the web is left out, for here the text is always UTF-8 and complete.
+namespace html
+
+pub struct Parser {
+    /// Scripts run, as in a browser: <noscript> is plain text.
+    priv scripting: bool = false
+    /// Where the text begins that is being read, counted as a `dom.Piece` is.
+    priv shift: u32 = 0
+    // The tokenizer.
+    priv state: State = .Data
+    priv raw_state: State = .Data
+    priv ref_state: State = .Data
+    priv at: u64 = 0
+    /// Makes the tokenizer stop after the token it is at. Only for scripts, which don't run here.
+    priv pause: bool = false
+    priv stop: base.NodeId = base.NO_NODE
+    priv tmp: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv name: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv val: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv comment: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv naming_tag: bool = false
+    priv attr_open: bool = false
+    priv pi_target: str = ""
+    priv doctype: DoctypeToken = DoctypeToken {}
+    priv names: Vec<CachedName>
+    /// Names inside pictures by their number, as SVG spells them.
+    priv svg_attrs: Vec<u32> = []
+    priv svg_names: Vec<u32> = []
+    /// Per attribute atom, the last tag that had it.
+    priv seen: Vec<u32> = []
+    priv tag_serial: u32 = 0
+    // The current tag.
+    priv tag_name: base.Atom = base.NO_ATOM
+    priv is_end: bool = false
+    priv self_closing: bool = false
+    priv attrs: Vec<dom.Attr> = []
+    priv last_start: base.Atom = base.NO_ATOM
+    // The tree builder.
+    priv mode: Mode = .Initial
+    /// Where "text" and "in table text" go back to.
+    priv back: Mode = .Initial
+    priv templates: Vec<Mode> = []
+    priv open: Vec<Open> = []
+    priv counts: Vec<u32> = []
+    priv fmt: Vec<Fmt> = []
+    priv context: Open = NO_CONTEXT
+    priv head: base.NodeId = base.NO_NODE
+    priv form: base.NodeId = base.NO_NODE
+    priv frameset_ok: bool = true
+    priv clone_budget: u64 = CLONE_LIMIT
+    priv foster: bool = false
+    priv skip_lf: bool = false
+    /// The text between the tags of a table, until it is known whether it is blank.
+    priv table: dom.Piece = dom.Piece {}
+    /// There is a <selectedcontent> to fill.
+    priv selected: bool = false
+    /// How many nodes the document may have.
+    priv max_len: u64 = 0
+}
+
+const NO_CONTEXT: Open = Open { node: base.NO_NODE, name: base.NO_ATOM, tag: .Other, ns: .None, flags: 0 }
+const NAME_SLOTS: u64 = 1024
+/// Attributes an element keeps. Every look-up reads the list; the most on 1,497 pages is far below.
+const MAX_ATTRS: u64 = 512
+
+/// The page as text: without a byte order mark, and with every line end a line feed. One copy, whatever it holds.
+priv fn page_text(bytes: [u8]) -> str {
+    let from: u64 = if bytes.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 }
+    let out = std.bytes.Bytes.with_capacity(bytes.len() - from)
+    out.push_bytes(bytes[from..])
+    let i = scan1(bytes, from, '\r')
+    if i < bytes.len() {
+        let end = one_line_end(bytes, i, mut out, i - from)
+        out.truncate(end)
+    }
+    out.into_str_lossy()
+}
+
+/// Writes `bytes` from `from` on into `out` from `at` on, each line end as one line feed, and tells where that ends. It never writes ahead of what it reads.
+@overflow(wrap)
+priv fn one_line_end(bytes: [u8], from: u64, mut out: std.bytes.Bytes, at: u64) -> u64 {
+    let d: [u8] = out.slice_mut(0, out.len())
+    let n = bytes.len()
+    let i = from
+    let o = at
+    let mark = std.simd.u8x16.splat('\r')
+    while i < n {
+        if i + 16 <= n {
+            let v = std.simd.u8x16.load(bytes, i)
+            std.simd.u8x16.store(v, mut d, o)
+            let m = (v == mark).bitmask()
+            if m == 0 { i += 16; o += 16; continue }
+            i += m.trailing_zeros().to_u64()
+            o += m.trailing_zeros().to_u64()
+        } else if bytes[i] != '\r' {
+            d[o] = bytes[i]
+            i += 1
+            o += 1
+            continue
+        }
+        d[o] = '\n'
+        o += 1
+        i += 1
+        if i < n && bytes[i] == '\n' { i += 1 }
+    }
+    o
+}
+
+test "every line end is a line feed" {
+    assert page_text(b"\xEF\xBB\xBFa\r\nb\rc\n\r\r\nd\r") == "a\nb\nc\n\n\nd\n" && page_text(b"") == "" && page_text(b"\r") == "\n" && page_text(b"no such sign in here, at all") == "no such sign in here, at all"
+    // Line ends at every distance, against the simple way.
+    let page = std.bytes.Bytes.new()
+    let want: str = ""
+    for i in 0..90u64 {
+        for _ in 0..i % 37 { page.push_byte('x'); want.push("x") }
+        page.push_str(if i % 5 == 0 { "\r" } else if i % 7 == 0 { "\n" } else { "\r\n" })
+        want.push("\n")
+        if i % 5 == 0 { page.push_byte('y'); want.push("y") }
+    }
+    assert page_text(page.view_of()) == want
+}
+
+/// Parse a whole UTF-8 page. Scripts don't run; `scripting` leaves <noscript> as text, as a browser with scripts does.
+/// After `max_nodes` nodes the rest is dropped, as if the page ended there. `ids`: as in `dom.Document`.
+pub fn parse_page(bytes: [u8], max_nodes: u64, scripting: bool, ids: bool) -> dom.Document {
+    // A closing tag usually accompanies a text node, so counting delimiters gives a cheap size hint. A list that has to grow
+    // is copied into one of twice the size, and WebAssembly memory never shrinks.
+    let tags = std.bytes.count_byte(bytes, '<')
+    let text = page_text(bytes)
+    let doc = dom.Document.new(text.clone(), std.num.min(tags + tags / 2, max_nodes) + 16)
+    doc.ids = ids
+    let p = Parser { scripting, names: Vec.filled<CachedName>(NAME_SLOTS, CachedName {}), max_len: doc.nodes.len() + max_nodes }
+    tokenize(mut p, mut doc, text)
+    tokenize_end(mut p, mut doc)
+    on_end(mut p, mut doc)
+    doc
+}
+
+/// Parse `text` as the contents of the element `context` and give it as a new fragment of the same document. The document
+/// stops growing at `max_nodes` nodes in all.
+pub fn parse_inside(mut doc: dom.Document, context: base.NodeId, text: str, max_nodes: u64) -> base.NodeId {
+    let quirks = doc.quirks
+    let p = Parser { shift: doc.make(text).from, names: Vec.filled<CachedName>(NAME_SLOTS, CachedName {}), max_len: max_nodes }
+    p.context = describe(doc, context)
+    let root = doc.create_element(base.atom.HTML, .Html, [])
+    let e = describe(doc, root)
+    push_open(mut p, mut doc, e)
+    p.mode = mode_for(p)
+    tokenize(mut p, mut doc, text)
+    tokenize_end(mut p, mut doc)
+    on_end(mut p, mut doc)
+    let out = doc.create_fragment()
+    move_children(mut doc, root, out)
+    doc.quirks = quirks
+    out
+}

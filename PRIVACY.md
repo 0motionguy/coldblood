@@ -1,0 +1,16 @@
+# Privacy
+
+Coldblood runs on your computer and has no server of its own. It knows no account, counts nothing and sends nothing home.
+
+What leaves your computer when you use it:
+
+- **The questions to the websites you name.** The address, the program's name and version, and what every request carries (your internet address, the language "en-US"). A crawl also asks for that site's `robots.txt` and its sitemap, `drill` for the programs the page loads and for five files that stand there for visitors like it (such as `llms.txt` and `security.txt`). A page that needs scripts is opened in your own Chrome, Edge, Brave or Chromium, without a window and with an empty profile that is deleted afterwards: none of your cookies, logins or extensions are in it. That browser loads what the page itself loads, also from others.
+- **Names of domains, to Cloudflare's name service 1.1.1.1.** `autopsy` and `drill` ask it for the public records of the domain you name. All other names are looked up the way your computer always does it; only when a VPN answers every name with a private address is 1.1.1.1 asked for the true one.
+
+What stays on your computer: the text that comes out, on your screen or in the folder you name with `--out`. Nothing is kept between two runs. `connect` writes one entry into the settings of the agents you choose, shows it to you first and leaves a copy of each file as it was; `disconnect` takes it out again.
+
+An agent that uses Coldblood gets the text of the page. What happens to it there is a matter of that agent and its maker.
+
+The page [coldblood.dev](https://coldblood.dev) reads files you drop on it inside your browser tab. They are not uploaded, and the page's own rules (`connect-src 'self'`) forbid it to talk to anybody else.
+
+Questions: [open an issue](https://github.com/0motionguy/coldblood/issues). A fault that touches any of this: [SECURITY.md](SECURITY.md).

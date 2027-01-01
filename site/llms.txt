@@ -1,0 +1,48 @@
+# Coldblood
+
+> Cuts web pages, PDFs and Office files down to clean Markdown, crawls whole websites, and tells what a website is built with and who stands behind it. It runs on your own computer: free, open source (MIT), no key and no account. The part that reads a stranger's page is written in Blood and sealed as WebAssembly: it has no way to a file, the network or the clock.
+
+It needs Node.js 22 or newer on Windows, macOS or Linux. Nothing has to be installed first, every line below works as it stands. It reads an address that you have; it does not search the web, log in anywhere or solve a captcha.
+
+## From a shell
+
+- One page or document as Markdown: `npx -y coldblood https://example.com/page`
+- A saved file: `npx -y coldblood report.pdf` (also Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, CSV)
+- A whole website or its documentation, one file a page: `npx -y coldblood crawl https://example.com/docs/ --include /docs --max 100 --out pages/`
+- What a website is built with, and what its domain gives away: `npx -y coldblood autopsy example.com`
+- What its programs talk to, what they carry and what is cached (data doors, WebSockets, GraphQL, libraries): `npx -y coldblood drill example.com`; with `--live` it also opens the page in the browser of this computer and listens
+- Who stands behind a website (mail, phone, address, profiles, people), as JSON: `npx -y coldblood contacts https://example.com`
+
+The text goes to standard output, remarks to standard error; the exit code is 1 when a page could not be read. `--json` gives title, links, meta data and the page's own data blocks as fields, `--no-links` leaves the addresses of links out.
+
+## As tools of an agent (MCP)
+
+- Into every agent on this computer at once: `npx coldblood connect`. It shows what it would write and where, asks before it does, and keeps a copy of each settings file; `npx coldblood disconnect` takes it out again.
+- Claude Code: `claude mcp add coldblood -- npx -y coldblood mcp`
+- Codex: `codex mcp add coldblood -- npx -y coldblood mcp`
+- Any other: `{ "mcpServers": { "coldblood": { "command": "npx", "args": ["-y", "coldblood", "mcp"] } } }`
+
+It speaks over standard input and output, the MCP standard of 28 July 2026 and the four versions before it. The tools only read, and only public web addresses:
+
+- `read_page`: `url`; also `from`, `max_chars`, `links`. A web page, an online PDF or an Office file as Markdown.
+- `crawl_site`: `url`; also `max_pages`, `include`, `exclude`, `max_chars_per_page`, `next`. Many pages of one site; what does not fit into one answer comes with `next`.
+- `inspect_site`: `url`. Framework, site builder, hosting, CDN, analytics, payments, bot protection, mail and DNS, each finding with the place where it was seen.
+- `drill_site`: `url`. How a website gets its data: the addresses its programs ask, open lines (WebSockets, events), GraphQL, libraries with versions, how it loads, what is cached.
+- `find_contacts`: `url`. E-mail, phone, address, social profiles and people, each with the page it stands on.
+
+## In code
+
+- `import { read, crawl, autopsy, drill, contacts, readPage, readPdf } from "coldblood"`
+- In a browser or an edge worker: `import { useEngines, readPage, readPdf } from "coldblood/web"`
+
+## Read more
+
+- [README](https://raw.githubusercontent.com/0motionguy/coldblood/main/README.md): how fast, how well, every way to connect it, manners
+- [Skill](https://raw.githubusercontent.com/0motionguy/coldblood/main/skills/coldblood/SKILL.md): the same for an agent that works in a shell, and what its messages mean
+- [Measurements](https://raw.githubusercontent.com/0motionguy/coldblood/main/bench/README.md): 511 pages of a public benchmark, nine readers, and how to repeat it
+- [Whose work is in it](https://raw.githubusercontent.com/0motionguy/coldblood/main/NOTICES.md)
+
+## Optional
+
+- [The page]({{SITE}}/): the same reader at work in your own browser tab
+- [Source](https://github.com/0motionguy/coldblood)

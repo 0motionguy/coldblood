@@ -1,0 +1,543 @@
+/// One walk over the page finds every sign at once: at each letter the next four are looked up, and only where a sign begins with them it is compared.
+/// The findings then come in a fixed order: headers, cookies, the page, what it says of itself, the services its policy lets in, and the name records.
+namespace site
+
+/// Where a sign stands in the page, and the version it tells there; `to` is 0 while there is none.
+@derive(Copy)
+pub struct Hit { from: u64 = 0, to: u64 = 0, told: Span = Span {} }
+
+/// A folder of the page: which line of the list, where its text stands, and its own name.
+@derive(Copy)
+pub struct Folder { line: u32, from: u64, to: u64, own: Span }
+
+/// More folders than this are not told of one page.
+const MOST_FOLDERS: u64 = 40
+
+pub struct Seen {
+    hits: Vec<Hit>
+    folders: Vec<Folder>
+    /// The byte behind the last `name="generator"`, 0 without one.
+    made: u64 = 0
+}
+
+/// Every sign in a text that is no page.
+pub fn Signs.scan(s: Signs, d: [u8]) -> Seen {
+    let seen = Seen { hits: Vec.filled<Hit>(s.page.len(), Hit {}), folders: [] }
+    s.look(d, 0, mut seen)
+    seen
+}
+
+/// Every sign in a page. What stands between the tags does not count, for an article about a service is no sign of it, and neither does where a link leads or what a
+/// block of data says; tags, comments, scripts and styles do.
+pub fn Signs.scan_page(s: Signs, d: [u8]) -> Seen {
+    let seen = Seen { hits: Vec.filled<Hit>(s.page.len(), Hit {}), folders: [] }
+    let n = d.len()
+    let at: u64 = 0
+    while at < n {
+        let open = std.bytes.find_byte(d, at, n, '<')
+        if open == n { break }
+        if here(b"<!--", d, open, false) {
+            let end = std.bytes.find(d, open + 4, n, b"-->")
+            at = if end == n { n } else { end + 3 }
+            s.look(d[..at], open, mut seen)
+            continue
+        }
+        let c: u8 = if open + 1 < n { d[open + 1] } else { 0 }
+        if !letter(c) && c != '!' && c != '/' && c != '?' { at = open + 1; continue }
+        let end = tag_end(d, open)
+        let name = tag_name(d, open)
+        at = end
+        if same(d[name.from..name.to], "a") || same(d[name.from..name.to], "area") {
+            let link = href_in(d[..end], open)
+            s.look(d[..if link.to == 0 { end } else { link.from }], open, mut seen)
+            if link.to > 0 { s.look(d[..end], link.to, mut seen) }
+            continue
+        }
+        s.look(d[..end], open, mut seen)
+        let script = same(d[name.from..name.to], "script")
+        if c == '/' || (!script && !same(d[name.from..name.to], "style")) { continue }
+        at = closing(d, end, d[name.from..name.to])
+        if !(script && is_data(d[open..end])) { s.look(d[..at], end, mut seen) }
+    }
+    seen
+}
+
+/// Looks every four letters from `from` on up.
+priv fn Signs.look(s: Signs, d: [u8], from: u64, mut seen: Seen) {
+    if d.len() < 4 || from > d.len() - 4 { return }
+    let slots: [u32] = s.slots
+    for at in from..d.len() - 3 {
+        let key = four(d, at)
+        let e = slots[slot(key)]
+        if e != 0 { compare(s, d, from, at, key, e, mut seen) }
+    }
+}
+
+priv fn compare(s: Signs, d: [u8], from: u64, at: u64, key: u32, first: u32, mut seen: Seen) {
+    let e = first
+    while e != 0 {
+        let x = s.entries[e.to_u64() - 1]
+        e = x.next
+        if x.key != key { continue }
+        if x.sign == MADE {
+            if names_maker(d, at) { seen.made = at + 9 }
+            continue
+        }
+        let told = Span {}
+        if x.sign >= FOLDER {
+            if seen.folders.len() >= MOST_FOLDERS { continue }
+            let f: view Form = s.folders[(x.sign - FOLDER).to_u64()].forms[x.form.to_u64()]
+            if fits(f, 0, d, at, true, mut told) is .Some(end) { note(mut seen, d, Folder { line: x.sign - FOLDER, from: at, to: end, own: told }) }
+            continue
+        }
+        // The first place counts, unless a later one tells the version and it does not.
+        let i = x.sign.to_u64()
+        if seen.hits[i].to != 0 && (seen.hits[i].told.to != 0 || !tells_version(s.page[i].forms[x.form.to_u64()])) { continue }
+        let f: view Form = s.page[i].forms[x.form.to_u64()]
+        if f.blank && (at == from || !blank_before(d, at)) { continue }
+        if fits(f, 0, d, at, false, mut told) is .Some(end) {
+            if version_in(d, told).is_empty() { told = Span {} }
+            if seen.hits[i].to == 0 || told.to != 0 { seen.hits[i] = Hit { from: at, to: end, told } }
+        }
+    }
+}
+
+priv fn tells_version(f: Form) -> bool {
+    for step in f.steps { if step is .Run { kind, .. } { if kind is .Version { return true } } }
+    false
+}
+
+/// Each folder once.
+priv fn note(mut seen: Seen, d: [u8], f: Folder) {
+    for x in seen.folders { if x.line == f.line && same(d[x.own.from..x.own.to], std.text.from_utf8_lossy(d[f.own.from..f.own.to])) { return } }
+    seen.folders.push(f)
+}
+
+/// Whether two short words are the same but for capitals.
+priv fn same(d: [u8], word: str) -> bool { d.len() == word.len() && std.bytes.eq_ignore_ascii_case(d, 0, d.len(), word) }
+
+/// Behind the ">" that ends the tag, which does not count inside a value in quotes.
+priv fn tag_end(d: [u8], open: u64) -> u64 {
+    let at = open + 1
+    let quote: u8 = 0
+    while at < d.len() {
+        let c = d[at]
+        if quote != 0 { if c == quote { quote = 0 } }
+        else if c == '>' { return at + 1 }
+        else if (c == '"' || c == '\'') && d[at - 1] == '=' { quote = c }
+        at += 1
+    }
+    d.len()
+}
+
+/// Its name, for "</a>" as for "<a>"; empty for what has none.
+priv fn tag_name(d: [u8], open: u64) -> Span {
+    let from = if open + 1 < d.len() && d[open + 1] == '/' { open + 2 } else { open + 1 }
+    let to = from
+    if from < d.len() && letter(d[from]) { while to < d.len() && (Kind.Dash.has(d[to]) || d[to] == ':') { to += 1 } }
+    Span { from, to }
+}
+
+/// Where a tag that begins at `open` and ends with `d` says where it leads: the blank in front, the word and its value.
+priv fn href_in(d: [u8], open: u64) -> Span {
+    for i in open..d.len() {
+        let skip = blank_at(d, i)
+        if skip == 0 || !here(b"href", d, i + skip, true) { continue }
+        let at = past_blanks(d, i + skip + 4)
+        if at >= d.len() || d[at] != '=' { continue }
+        at = past_blanks(d, at + 1)
+        if at >= d.len() { continue }
+        let q = d[at]
+        if q == '"' || q == '\'' {
+            let end = std.bytes.find_byte(d, at + 1, d.len(), q)
+            if end < d.len() { return Span { from: i, to: end + 1 } }
+        }
+        let to = at
+        while to < d.len() && d[to] != '>' && blank_at(d, to) == 0 { to += 1 }
+        if to > at { return Span { from: i, to } }
+    }
+    Span {}
+}
+
+priv fn past_blanks(d: [u8], from: u64) -> u64 {
+    let at = from
+    while at < d.len() {
+        let skip = blank_at(d, at)
+        if skip == 0 { break }
+        at += skip
+    }
+    at
+}
+
+/// Where "</name" stands next.
+priv fn closing(d: [u8], from: u64, name: [u8]) -> u64 {
+    let word = std.text.from_utf8_lossy(name)
+    let at = from
+    loop {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() { return at }
+        if at + 2 + name.len() <= d.len() && d[at + 1] == '/' && same(d[at + 2..at + 2 + name.len()], word) { return at }
+        at += 1
+    }
+}
+
+/// A script that holds facts for search engines, and what they are about.
+priv fn is_data(tag: [u8]) -> bool {
+    for i in 0..tag.len() {
+        if !here(b"type", tag, i, true) { continue }
+        let at = past_blanks(tag, i + 4)
+        if at >= tag.len() || tag[at] != '=' { continue }
+        at = past_blanks(tag, at + 1)
+        if at < tag.len() && (tag[at] == '"' || tag[at] == '\'') { at += 1 }
+        if at < tag.len() && here(b"application/ld+json", tag, at, true) { return true }
+    }
+    false
+}
+
+/// Whether "generator" stands here as the value of `name`.
+priv fn names_maker(d: [u8], at: u64) -> bool {
+    if !here(b"generator", d, at, true) { return false }
+    let i = at
+    if i > 0 && (d[i - 1] == '"' || d[i - 1] == '\'') { i -= 1 }
+    while i > 0 && blank_at(d, i - 1) == 1 { i -= 1 }
+    if i == 0 || d[i - 1] != '=' { return false }
+    i -= 1
+    while i > 0 && blank_at(d, i - 1) == 1 { i -= 1 }
+    i >= 4 && here(b"name", d, i - 4, true)
+}
+
+/// {"signs":[[which,"the words seen","the version"],...],"folders":[[which,"the words seen","its name"],...],"made":how many letters of the page reach behind the last `name="generator"`}
+pub fn say(d: [u8], seen: Seen) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("{\"signs\":[")
+    let more = false
+    for i in 0..seen.hits.len() {
+        let h = seen.hits[i]
+        if h.to == 0 { continue }
+        cells(mut out, more, i, d[h.from..h.to], version_in(d, h.told))
+        more = true
+    }
+    out.push_str("],\"folders\":[")
+    for i in 0..seen.folders.len() {
+        let f = seen.folders[i]
+        cells(mut out, i > 0, f.line.to_u64(), d[f.from..f.to], d[f.own.from..f.own.to])
+    }
+    out.push_str("],\"made\":")
+    let letters: u64 = 0
+    for i in 0..seen.made { letters += letters_of(d[i]) }
+    out.push_u64(letters)
+    out.push_byte('}')
+    out
+}
+
+priv fn cells(mut out: std.bytes.Bytes, more: bool, which: u64, words: [u8], own: [u8]) {
+    out.push_str(if more { ",[" } else { "[" })
+    out.push_u64(which)
+    out.push_byte(',')
+    std.json.push_str_bytes(mut out, words)
+    out.push_byte(',')
+    std.json.push_str_bytes(mut out, own)
+    out.push_byte(']')
+}
+
+/// `bare`: the name without its version.
+struct Finding { kind: str, bare: str, name: str, place: str }
+
+/// The words where something was seen, and the version that they tell.
+struct Place { words: str, version: str = "" }
+
+/// Each once, by its kind and its name without the version.
+priv fn put(mut out: Vec<Finding>, kind: str, name: str, at: Place) {
+    for f in out { if f.kind == kind && f.bare == name { return } }
+    out.push(Finding { kind: kind.clone(), bare: name.clone(), name: if at.version.is_empty() { name.clone() } else { "$name ${at.version}" }, place: short(at.words, 110) })
+}
+
+/// The cells of one list of the question, which is a list of lists; what is no text comes as "".
+priv fn rows(asked: std.json.Value, name: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let .Some(list) = asked.get_view(name) else { return out }
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { break }
+        let cells: Vec<str> = []
+        for k in 0..row.len() {
+            let .Some(cell) = row.at_view(k) else { break }
+            let text = cell.as_str() ?? ""
+            cells.push(text)
+        }
+        out.push(cells)
+    }
+    out
+}
+
+/// The number in the first cell of a row.
+priv fn which(asked: std.json.Value, name: str, i: u64) -> u64 {
+    let .Some(list) = asked.get_view(name) else { return std.u64.MAX }
+    let .Some(row) = list.at_view(i) else { return std.u64.MAX }
+    let .Some(cell) = row.at_view(0) else { return std.u64.MAX }
+    cell.as_u64() ?? std.u64.MAX
+}
+
+/// {"place":"page","headers":[[name,value]...],"cookies":[[name]...],"signs":...,"folders":...,"made":[[words]...],"records":[[type,name,data]...]} in,
+/// [{"kind","name","where"}...] out. `signs` and `folders` are what `say` said, `made` the words of the page's generator tags.
+pub fn Signs.tell(s: Signs, asked: std.json.Value) -> std.bytes.Bytes {
+    let out: Vec<Finding> = []
+    let place = "page"
+    if asked.get_view("place") is .Some(p) { place = p.as_str() ?? "page" }
+    let headers = rows(asked, "headers")
+    for x in s.headers {
+        for h in headers {
+            if h.len() != 2 || h[0] != x.header || h[1].is_empty() { continue }
+            // Where only the header counts, what it says is the number of this very question: with it a site could look up who asked and from where. It is not told.
+            if x.forms.is_empty() { put(mut out, x.kind, x.name, Place { words: "header ${x.header}" }) }
+            else if x.in_text(h[1]) is .Some(version) { put(mut out, x.kind, x.name, Place { words: if x.header == "x-served-by" { "header ${x.header}" } else { "header ${x.header}: ${h[1]}" }, version }) }
+        }
+    }
+    for c in rows(asked, "cookies") {
+        if c.len() != 1 { continue }
+        for x in s.cookies { if x.in_text(c[0]).is_some() { put(mut out, x.kind, x.name, Place { words: "cookie ${c[0]}" }) } }
+    }
+    let seen = rows(asked, "signs")
+    for i in 0..seen.len() {
+        let n = which(asked, "signs", i)
+        if n < s.page.len() && seen[i].len() == 3 { put(mut out, s.page[n].kind, s.page[n].name, Place { words: "$place ${seen[i][1]}", version: seen[i][2].clone() }) }
+    }
+    let folders = rows(asked, "folders")
+    for i in 0..folders.len() {
+        let n = which(asked, "folders", i)
+        if n < s.folders.len() && folders[i].len() == 3 { put(mut out, s.folders[n].kind, s.called(folders[i][2]), Place { words: "$place ${folders[i][1]}" }) }
+    }
+    for m in rows(asked, "made") { if m.len() == 1 { s.maker(mut out, m[0]) } }
+    // The policy of a page names the services it lets in.
+    for h in headers {
+        if h.len() != 2 || h[0] != "content-security-policy" { continue }
+        let d: [u8] = h[1]
+        let named = s.scan(d)
+        for i in 0..named.hits.len() {
+            let x = named.hits[i]
+            if x.to > 0 { put(mut out, s.page[i].kind, s.page[i].name, Place { words: "header content-security-policy: ${std.text.from_utf8_lossy(d[x.from..x.to])}" }) }
+        }
+    }
+    for r in rows(asked, "records") { if r.len() == 3 { s.record(mut out, r[0], r[1], r[2]) } }
+    let text = std.bytes.Bytes.with_capacity(4096)
+    text.push_byte('[')
+    for i in 0..out.len() {
+        text.push_str(if i > 0 { ",{\"kind\":" } else { "{\"kind\":" })
+        std.json.push_str(mut text, out[i].kind)
+        text.push_str(",\"name\":")
+        std.json.push_str(mut text, out[i].name)
+        text.push_str(",\"where\":")
+        std.json.push_str(mut text, out[i].place)
+        text.push_byte('}')
+    }
+    text.push_byte(']')
+    text
+}
+
+/// The name of a folder as people know it, when the list has it.
+priv fn Signs.known(s: Signs, folder: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(folder)
+    for n in s.names { if n.0 == low { return .Some(n.1.clone()) } }
+    .None
+}
+
+/// The same, or else its own words with capitals.
+priv fn Signs.called(s: Signs, folder: str) -> str { s.known(folder) ?? capitals(folder) }
+
+/// What the page says made it: its name and its version. It takes the place of a sign of the same name.
+priv fn Signs.maker(s: Signs, mut out: Vec<Finding>, by: str) {
+    let line = short(by, 60)
+    if line.is_empty() { return }
+    let (said, version) = made_by(short(by, 300))
+    // A plugin may give the name of its folder: "auto-sizes 1.8.0".
+    let name = s.known(said) ?? said.clone()
+    let kind = if std.text.eq_ignore_ascii_case(name, said) { "builder" } else { "plugin" }
+    let place = "page <meta name=\"generator\" content=\"${line}\">"
+    let whole = if version.is_empty() { name.clone() } else { "$name $version" }
+    let b: [u8] = name
+    for i in 0..out.len() {
+        let n = out[i].bare.len()
+        if n > b.len() || !std.bytes.eq_ignore_ascii_case(b, 0, n, out[i].bare) { continue }
+        out[i].bare = name.clone()
+        out[i].name = whole.clone()
+        out[i].place = place.clone()
+        return
+    }
+    put(mut out, kind, name, Place { words: place, version })
+}
+
+/// "WPML ver:4.6.15 stt:1,4;" is WPML 4.6.15, "Powered by WPBakery Page Builder - drag and drop ..." is WPBakery Page Builder.
+priv fn made_by(line: str) -> (str, str) {
+    let from: u64 = 0
+    for w in ["powered by ", "made with ", "generated by "] { if here(w, line, 0, true) { from = w.len() } }
+    let text = line[from..].clone()
+    let name: str = ""
+    for word in text.split(" ") {
+        if name.len() > 0 && version_word(word) is .Some(version) { return (short(tidy(name), 60), version) }
+        if !std.text.eq_ignore_ascii_case(word, "version") {
+            if name.len() > 0 { name.push(" ") }
+            name.push(word)
+        }
+    }
+    let d: [u8] = text
+    let end = d.len()
+    for cut in [" - ", " (", ";", ",", " | "] {
+        let at = std.bytes.find(d, 0, end, cut)
+        if at > 0 && at < end { end = at }
+    }
+    (short(tidy(std.text.from_utf8_lossy(d[..end])), 60), "")
+}
+
+/// "6.4.2", "v3.9.2", "ver:4.6.15" or "3.18.3;" as a version.
+priv fn version_word(word: str) -> Option<str> {
+    let d: [u8] = word
+    let from: u64 = if here(b"ver:", d, 0, true) { 4 } else if here(b"version:", d, 0, true) { 8 } else { 0 }
+    let to = d.len()
+    while to > from && among(b";:,).", d[to - 1]) { to -= 1 }
+    let first = if from < to && (d[from] == 'v' || d[from] == 'V') { from + 1 } else { from }
+    if first >= to || !digit(d[first]) { return .None }
+    .Some(std.text.from_utf8_lossy(d[from..to]))
+}
+
+/// A name without the signs that led to its version.
+priv fn tidy(name: str) -> str {
+    let d: [u8] = name
+    let to = d.len()
+    while to > 0 && (d[to - 1] == ' ' || d[to - 1] == '-' || d[to - 1] == ',' || d[to - 1] == ':' || d[to - 1] == ';' || d[to - 1] == '|' || d[to - 1] == '(') { to -= 1 }
+    if to == 0 { return name.clone() }
+    std.text.from_utf8_lossy(d[..to])
+}
+
+priv fn Signs.record(s: Signs, mut out: Vec<Finding>, kind: str, name: str, data: str) {
+    let place = "$kind $name $data"
+    if kind == "MX" { for x in s.mx { if x.in_text(data).is_some() { put(mut out, x.kind, x.name, Place { words: place.clone() }) } } }
+    if kind == "NS" { for x in s.ns { if x.in_text(data).is_some() { put(mut out, x.kind, x.name, Place { words: place.clone() }) } } }
+    if kind == "CNAME" { for x in s.alias { if x.in_text(data).is_some() { put(mut out, x.kind, x.name, Place { words: place.clone() }) } } }
+    if kind != "TXT" { return }
+    if here(b"v=spf1", data, 0, true) {
+        for x in s.sends { if word_with(x, data) is .Some(by) { put(mut out, x.kind, x.name, Place { words: "TXT $name v=spf1 ... $by" }) } }
+        return
+    }
+    let told = "TXT $name ${short(data, 60)}"
+    for x in s.proof { if x.in_text(data).is_some() { put(mut out, x.kind, x.name, Place { words: told }); return } }
+    if named(data) is .Some(who) { if !names_nobody(who) { put(mut out, "account", who, Place { words: told }) } }
+}
+
+/// The first word that the sign stands in.
+priv fn word_with(x: Sign, text: str) -> Option<str> {
+    let d: [u8] = text
+    let at: u64 = 0
+    while at < d.len() {
+        let skip = blank_at(d, at)
+        if skip > 0 { at += skip; continue }
+        let from = at
+        while at < d.len() && blank_at(d, at) == 0 { at += 1 }
+        if x.in_text(d[from..at]).is_some() { return .Some(std.text.from_utf8_lossy(d[from..at])) }
+    }
+    .None
+}
+
+/// Words that name nobody.
+priv fn names_nobody(who: str) -> bool {
+    for w in ["domain", "site", "email", "sso", "workspace", "verify", "verification"] { if std.text.eq_ignore_ascii_case(who, w) { return true } }
+    false
+}
+
+/// Who put it up, out of a text like "some-name-domain-verification=...": the name in front, up to three words, each with a capital.
+priv fn named(text: str) -> Option<str> {
+    let d: [u8] = text
+    let from: u64 = if d.len() > 0 && d[0] == '_' { 1 } else { 0 }
+    if from >= d.len() || !letter(d[from]) { return .None }
+    let end = run_of(d, from + 1)
+    let n = end - from - 1
+    if n < 1 || n > 24 { return .None }
+    for _ in 0..3u64 {
+        if verifies(d, end) { return .Some(capitals(std.text.from_utf8_lossy(d[from..end]))) }
+        if end >= d.len() || (d[end] != ' ' && d[end] != '-') { return .None }
+        let next = run_of(d, end + 1)
+        if next == end + 1 || next - end - 1 > 16 { return .None }
+        end = next
+    }
+    .None
+}
+
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// Where the letters and digits that begin at `at` end.
+priv fn run_of(d: [u8], at: u64) -> u64 {
+    let to = at
+    while to < d.len() && (letter(d[to]) || digit(d[to])) { to += 1 }
+    to
+}
+
+/// Whether "-domain-verification=" or the like stands here.
+priv fn verifies(d: [u8], from: u64) -> bool {
+    if from >= d.len() || (d[from] != '-' && d[from] != '_' && d[from] != '.') { return false }
+    let at = from + 1
+    loop {
+        let on = after_one(d, at, ["domain", "site", "sso", "idp", "workspace", "email", "developer"])
+        if on == 0 || on >= d.len() || (d[on] != '-' && d[on] != '_') { break }
+        at = on + 1
+    }
+    at = after_one(d, at, ["verification", "verify", "validation", "confirmation"])
+    if at == 0 { return false }
+    let n: u64 = 0
+    while at < d.len() && Kind.Dash.has(d[at]) { at += 1; n += 1 }
+    if n > 30 { return false }
+    at = past_blanks(d, at)
+    at < d.len() && (d[at] == '=' || d[at] == ':')
+}
+
+/// The place behind the first of these words that stands at `at`, 0 when none does.
+priv fn after_one(d: [u8], at: u64, words: [str]) -> u64 {
+    if at > d.len() { return 0 }
+    for w in words { if here(w, d, at, true) { return at + w.len() } }
+    0
+}
+
+priv fn capitals(text: str) -> str {
+    let d: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let begins = true
+    for i in 0..d.len() {
+        let c = d[i]
+        out.push_byte(if c == '-' { ' ' } else if begins && c >= 'a' && c <= 'z' { c - 32 } else { c })
+        begins = c == '-' || c == ' '
+    }
+    out.into_str_lossy()
+}
+
+/// A short list, for the tests.
+priv const FEW: str = "[page]\nframework | Next.js | /_next/static/{path:0-60}\nframework | Qwik | <html{open:0-300}q:container\nframework | htmx | {blank}hx-(get|post|boost)=\" | htmx(.min|).js\nbuilder | WordPress | /wp-(content|includes)/{path:0-50}\nlibrary | jQuery | ~jquery(-|@|/){version:3-12} | ~jquery{file:0-30}.js\npayments | Stripe | js.stripe.com\n[headers]\nserver | nginx | server | ^nginx/{version:1-12} | ^nginx\nnetwork | Cloudflare | cf-ray\n[cookies]\nguard | Bots | ^__cf_bm$\n[sends]\nmail | SendGrid | sendgrid.net\n[proof]\naccount | OpenAI | ^openai-domain-verification=\n[folders]\nplugin | /wp-content/plugins/{dash:1-60}/\n[names]\nwoocommerce | WooCommerce\n"
+
+test "in a page only what no visitor reads counts" {
+    let s = Signs.new(FEW)?
+    let page = "<html q:container><meta name='Generator' content='x'><p ahx-get=\"\" hx-post=\"/a\">see js.stripe.com</p><a href=\"/wp-content/a.css\">x</a><script src=\"/_next/static/a.js\"></script><script type=\"application/ld+json\">js.stripe.com</script>/_next/static/b.js"
+    let d: [u8] = page
+    assert say(d, s.scan_page(d)).to_str()? == "{\"signs\":[[0,\"/_next/static/a.js\",\"\"],[1,\"<html q:container\",\"\"],[2,\"hx-post=\\\"\",\"\"]],\"folders\":[],\"made\":39}"
+    assert say(d, s.scan(d)).to_str()?.contains("js.stripe.com")
+}
+
+test "a later place counts when it tells the version, and every folder is told once" {
+    let s = Signs.new(FEW)?
+    let page = "<script src=/js/jquery.min.js></script><script src=/x/jquery-3.7.1.min.js></script><link href=/wp-content/plugins/woocommerce/a.css><link href=/wp-content/plugins/woocommerce/b.css><link href=/wp-content/plugins/my-own/b.css>"
+    let d: [u8] = page
+    assert say(d, s.scan_page(d)).to_str()? == "{\"signs\":[[3,\"/wp-content/plugins/woocommerce/a.css\",\"\"],[4,\"jquery-3.7.1.\",\"3.7.1\"]],\"folders\":[[0,\"/wp-content/plugins/woocommerce/\",\"woocommerce\"],[0,\"/wp-content/plugins/my-own/\",\"my-own\"]],\"made\":0}"
+}
+
+test "who made the page, by its name and version" {
+    for (line, name, version) in [("WordPress 6.4.2", "WordPress", "6.4.2"), ("WPML ver:4.6.15 stt:1,4;", "WPML", "4.6.15"), ("Docutils 0.19: https://docutils.sourceforge.io/", "Docutils", "0.19"), ("Powered by WPBakery Page Builder - drag and drop page builder for WordPress.", "WPBakery Page Builder", ""), ("Docusaurus v3.9.2", "Docusaurus", "v3.9.2"), ("Elementor 3.18.3; features: a, b", "Elementor", "3.18.3"), ("Drupal 10 (https://www.drupal.org)", "Drupal", "10"), ("TYPO3 CMS", "TYPO3 CMS", "")] {
+        let (n, v) = made_by(line)
+        assert n == name
+        assert v == version
+    }
+}
+
+test "headers, cookies, policy, records: each finding once and with its place" {
+    let s = Signs.new(FEW)?
+    let asked = std.json.Value.parse("{\"headers\":[[\"server\",\"nginx/1.2\"],[\"cf-ray\",\"9b2c\"],[\"content-security-policy\",\"script-src js.stripe.com\"]],\"cookies\":[[\"__cf_bm\"],[\"a__cf_bm\"]],\"signs\":[[3,\"/wp-content/a.css\",\"\"],[4,\"jquery-3.7.1.\",\"3.7.1\"]],\"folders\":[[0,\"/wp-content/plugins/woocommerce/\",\"woocommerce\"],[0,\"/wp-content/plugins/my-own/\",\"my-own\"]],\"made\":[[\"wordpress 6.4\"]],\"records\":[[\"TXT\",\"a.example\",\"v=spf1 include:sendgrid.net -all\"],[\"TXT\",\"a.example\",\"some-tool-domain-verification=1\"],[\"TXT\",\"a.example\",\"openai-domain-verification=x\"]]}")?
+    let text = s.tell(asked).to_str()?
+    for part in ["{\"kind\":\"server\",\"name\":\"nginx 1.2\",\"where\":\"header server: nginx/1.2\"}", "{\"kind\":\"network\",\"name\":\"Cloudflare\",\"where\":\"header cf-ray\"}", "{\"kind\":\"guard\",\"name\":\"Bots\",\"where\":\"cookie __cf_bm\"}", "{\"kind\":\"builder\",\"name\":\"wordpress 6.4\",", "{\"kind\":\"library\",\"name\":\"jQuery 3.7.1\",\"where\":\"page jquery-3.7.1.\"}", "{\"kind\":\"plugin\",\"name\":\"WooCommerce\",", "{\"kind\":\"plugin\",\"name\":\"My Own\",", "{\"kind\":\"payments\",\"name\":\"Stripe\",\"where\":\"header content-security-policy: js.stripe.com\"}", "\"where\":\"TXT a.example v=spf1 ... include:sendgrid.net\"", "\"name\":\"Some Tool\"", "\"name\":\"OpenAI\""] {
+        assert text.contains(part)
+    }
+    assert text.split("\"kind\"").len() == 12
+}

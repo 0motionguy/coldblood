@@ -1,0 +1,1031 @@
+/// A PDF as Markdown. The engine says which words stand where on a page and in which order a person reads them; from their places come the tables, the headings (whatever is
+/// set larger than the body), and the paragraphs, whose lines are joined again. No word is lost or changed: what is not understood stays a line of its own.
+namespace paper
+
+/// Words of one page that are looked at against each other; a page with more was made to be slow, or is a map.
+priv const MOST: u64 = 20_000
+/// Characters of a document whose places are looked at: some two thousand pages. What comes behind them stays as the engine reads it.
+priv const MANY: u64 = 4_000_000
+
+/// A page: its words, and its plain text when there are too many of them.
+priv struct Sheet { words: Vec<bpypdf.Word>, plain: Option<str> }
+/// What stands together at one height, with the words it is made of.
+priv struct Piece { s: str, x0: f64, x1: f64, words: Vec<u32> }
+priv struct Row { y: f64, size: f64, pieces: Vec<Piece> }
+priv struct Table { rows: Vec<Vec<str>>, words: Vec<u32> }
+/// A line as the engine counts them. `end`: where its last word ended; `open`: there is a gap in it that is no space; `heights`: those of the middles of its words, added up;
+/// `flat`: it runs from left to right; `gone`: it stands behind another one (`prices.blood`).
+priv struct Line { s: str, x0: f64, x1: f64, y: f64, size: f64, end: f64, open: bool, heights: f64, words: f64, flat: bool, gone: bool }
+
+/// The pages of a document, a zero byte behind each. The first one that cannot be read ends them, and is an error only when nothing stands before it; `most` letters end them as well.
+pub fn of_document(d: bpypdf.Doc, mut fonts: bpypdf.FontCache, most: u64) -> Vec<u8> fails { bpypdf.Error } {
+    let sheets: Vec<Sheet> = []
+    let letters: u64 = 0
+    let signs: u64 = 0
+    for i in 0..d.pages.len() {
+        let r = try { d.page_text(d.pages[i], mut fonts)? }
+        let t = match move r {
+            .Ok(t) => t
+            .Err(e) => { if letters == 0 { fail e }; break }
+        }
+        t.fix_rtl()
+        signs += t.glyphs.len()
+        if signs > MANY {
+            let s = t.plain()
+            letters += units(s)
+            sheets.push(Sheet { words: [], plain: .Some(s) })
+        } else {
+            let words = t.words()
+            for w in words { letters += units(w.text) + 1 }
+            sheets.push(Sheet { plain: if words.len() > MOST { .Some(t.plain()) } else { .None }, words })
+        }
+        if letters > most { break }
+    }
+    let body = body_size(sheets)
+    let gone = running(sheets)
+    let out = std.bytes.Bytes.with_capacity(letters + 1024)
+    for i in 0..sheets.len() {
+        let use: Vec<u32> = []
+        for k in 0..sheets[i].words.len() { if !gone[i].contains(sheets[i].words[k].line) { use.push(k.to_u32()) } }
+        match sheets[i].plain {
+            .Some(s) if use.len() > MOST || use.is_empty() => { let (a, b) = trimmed(s); push_all(mut out, s, a, b) }
+            _ => { let s = page(sheets[i].words, use, body); push_all(mut out, s, 0, s.len()) }
+        }
+        out.push_byte(0)
+    }
+    out.into_vec()
+}
+
+/// A text without the zero bytes that a broken font may put in it: they tell the pages apart.
+priv fn push_all(mut out: std.bytes.Bytes, s: str, from: u64, to: u64) {
+    let d: [u8] = s
+    let at = from
+    while at < to {
+        let end = std.bytes.find_byte(d, at, to, 0)
+        out.push_bytes(d[at..end])
+        at = end + 1
+    }
+}
+
+// --- letters ---
+
+@inline
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+@inline
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// How many letters JavaScript counts in it: none for the later bytes of one, two for those beyond U+FFFF.
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    let d: [u8] = s
+    for b in d { if b & 0xC0 != 0x80 { n += if b >= 0xF0 { 2 } else { 1 } } }
+    n
+}
+
+/// How many bytes the blank at `at` has; 0 when there is none.
+priv fn blank(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    let c = d[at]
+    if c < 0x80 { return if c == ' ' || (c >= 9 && c <= 13) { 1 } else { 0 } }
+    if c != 0xC2 && (c < 0xE1 || c > 0xEF) { return 0 }
+    let g = glyph(d, at)
+    let u = g.code
+    if u == 0xA0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200A) || u == 0x2028 || u == 0x2029 || u == 0x202F || u == 0x205F || u == 0x3000 || u == 0xFEFF { g.bytes } else { 0 }
+}
+
+/// A text without the blanks at its ends.
+priv fn trimmed(d: [u8]) -> (u64, u64) {
+    let a: u64 = 0
+    let b = d.len()
+    while a < b {
+        let n = blank(d, a)
+        if n == 0 { break }
+        a += n
+    }
+    while b > a {
+        let k = before(d, b)
+        if k < a || blank(d, k) != b - k { break }
+        b = k
+    }
+    (a, b)
+}
+
+/// A point that leads the eye: "." or its relatives.
+priv fn point(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    if d[at] == '.' { return 1 }
+    if d[at] == 0xC2 && at + 1 < d.len() && d[at + 1] == 0xB7 { return 2 }
+    if d[at] == 0xE2 && at + 2 < d.len() && d[at + 1] == 0x80 && d[at + 2] == 0xA6 { 3 } else { 0 }
+}
+
+/// Where a run of four such points or more ends that begins at `at`, each with a blank before it at the most; `at` when there is none.
+priv fn points(d: [u8], at: u64) -> u64 {
+    if d[at] > ' ' && d[at] != '.' && d[at] < 0x80 { return at }
+    let i = at
+    let n: u32 = 0
+    loop {
+        let gap = blank(d, i)
+        let k = point(d, i + gap)
+        if k == 0 { break }
+        i += gap + k
+        n += 1
+    }
+    if n < 4 { at } else { i + blank(d, i) }
+}
+
+/// The hyphen that nobody sees: it only says where a word may be broken.
+priv const SOFT: str = "\u{AD}"
+
+/// A line without the points that lead from a title to its page, and without the hyphens that nobody sees.
+priv fn without_leaders(s: str) -> str {
+    let d: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] == 0xC2 && i + 1 < d.len() && d[i + 1] == 0xAD { i += 2; continue }
+        let end = points(d, i)
+        if end > i { out.push_byte(' '); i = end; continue }
+        let n = glyph(d, i).bytes
+        out.push_bytes(d[i..i + n])
+        i += n
+    }
+    let (a, b) = trimmed(out.view_of())
+    if a > 0 || b < out.len() { base_text(out.view_range(a, b)) } else { out.into_str_lossy() }
+}
+
+priv fn base_text(d: [u8]) -> str { let out = std.bytes.Bytes.with_capacity(d.len()); out.push_bytes(d); out.into_str_lossy() }
+
+/// Whether points lead through it.
+priv fn led(s: str) -> bool {
+    let d: [u8] = s
+    for i in 0..d.len() { if points(d, i) > i { return true } }
+    false
+}
+
+/// The number of a paragraph, behind which there may be a gap: "(a)", "3.2.1", "12)".
+priv fn is_paragraph_number(s: str) -> bool {
+    let d: [u8] = s
+    let i: u64 = 0
+    if i < d.len() && d[i] == '(' { i += 1 }
+    let n: u32 = 0
+    while n < 3 && i < d.len() && (digit(d[i]) || is_letter(d, i)) { i += glyph(d, i).bytes; n += 1 }
+    if n == 0 { return false }
+    while i + 1 < d.len() && d[i] == '.' && digit(d[i + 1]) {
+        i += 1
+        while i < d.len() && digit(d[i]) { i += 1 }
+    }
+    if i < d.len() && (d[i] == '.' || d[i] == ')' || d[i] == ':') { i += 1 }
+    i == d.len()
+}
+
+priv fn middle(move numbers: Vec<f64>) -> f64 {
+    let n = move numbers
+    if n.is_empty() { return 0.0 }
+    n.sort_by_key { v => v }
+    n[n.len() / 2]
+}
+
+// --- tables ---
+
+/// What stands at one height, split where the gap is wider than any space between words.
+priv fn rows_of(words: [bpypdf.Word], use: [u32]) -> Vec<Row> {
+    let order: Vec<u32> = []
+    for i in use { if words[i].ux > 0.9 && words[i].size > 0.0 { order.push(i) } }
+    order.sort_by_key { i => 0.0 - (words[i].y0 + words[i].y1) }
+    let out: Vec<Row> = []
+    let from: u64 = 0
+    while from < order.len() {
+        let y = (words[order[from]].y0 + words[order[from]].y1) / 2.0
+        let size = words[order[from]].size
+        let to = from + 1
+        while to < order.len() {
+            let w: view bpypdf.Word = words[order[to]]
+            if y - (w.y0 + w.y1) / 2.0 >= std.num.min(size, w.size) * 0.42 { break }
+            to += 1
+        }
+        out.push(row_of(words, order[from..to], y, []))
+        from = to
+    }
+    out
+}
+
+priv fn row_of(words: [bpypdf.Word], one: [u32], y: f64, edges: [f64]) -> Row {
+    let size = middle([words[i].size for i in one])
+    let line: Vec<u32> = [i for i in one]
+    line.sort_by_key { i => words[i].x0 }
+    let pieces: Vec<Piece> = []
+    for i in line {
+        let w: view bpypdf.Word = words[i]
+        let k = pieces.len()
+        if k > 0 && w.x0 - pieces[k - 1].x1 < std.num.max(size, w.size) * 0.95 && !at_edge(edges, w.x0) {
+            if w.x0 - pieces[k - 1].x1 > w.size * 0.08 || w.x0 < pieces[k - 1].x0 { pieces[k - 1].s.push(" ") }
+            pieces[k - 1].s.push(w.text)
+            pieces[k - 1].x1 = std.num.max(pieces[k - 1].x1, w.x1)
+            pieces[k - 1].words.push(i)
+        } else { pieces.push(Piece { s: w.text.clone(), x0: w.x0, x1: w.x1, words: [i] }) }
+    }
+    Row { y, size, pieces }
+}
+
+/// How far apart two words begin at the most that begin at the same place, in points.
+priv const SAME: f64 = 0.6
+
+/// Whether there is a letter or a digit in it: a lone "$" or a bullet belongs to what follows.
+priv fn says(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() { if digit(d[i]) || is_letter(d, i) { return true }; i += glyph(d, i).bytes }
+    false
+}
+
+priv fn at_edge(edges: [f64], x: f64) -> bool { for e in edges { if x >= e && x < e + SAME { return true } }; false }
+
+/// Rows whose cells stand closer together than that: where a word begins at the same place in nearly all of them, behind more than a space, there is the edge of a column. Nothing when there is none.
+priv fn parted(words: [bpypdf.Word], run: [Row]) -> Vec<Row> {
+    // Where a word begins behind more than a space, and whether that is inside of a piece.
+    let starts: Vec<(f64, bool)> = []
+    for r in run { for q in 0..r.pieces.len() {
+        let p: view Piece = r.pieces[q]
+        if q > 0 { starts.push((p.x0, false)) }
+        for k in 1..p.words.len() {
+            let w: view bpypdf.Word = words[p.words[k]]
+            let b: view bpypdf.Word = words[p.words[k - 1]]
+            if w.x0 - b.x1 > w.size * 0.45 && says(b.text) { starts.push((w.x0, true)) }
+        }
+    } }
+    starts.sort_by_key { s => s.0 }
+    let edges: Vec<f64> = []
+    let i: u64 = 0
+    while i < starts.len() {
+        let inside = starts[i].1
+        let j = i + 1
+        while j < starts.len() && starts[j].0 - starts[i].0 < SAME { inside = inside || starts[j].1; j += 1 }
+        if inside && j - i > 4 && (j - i) * 5 >= run.len() * 4 { edges.push(starts[i].0) }
+        i = j
+    }
+    let out: Vec<Row> = []
+    if edges.is_empty() { return out }
+    for r in run {
+        let one: Vec<u32> = []
+        for p in r.pieces { for w in p.words { one.push(w) } }
+        out.push(row_of(words, one, r.y, edges))
+    }
+    out
+}
+
+/// The columns that a run of rows agrees on, from those rows that have the widest common number of pieces; none when they do not stand under each other.
+priv fn columns_of(rows: [Row]) -> Vec<(f64, f64)> {
+    let widest: u64 = 0
+    for r in rows { widest = std.num.max(widest, r.pieces.len()) }
+    let counts = Vec.filled<u64>(widest + 1, 0)
+    for r in rows { counts[r.pieces.len()] += 1 }
+    // The widest number that at least a third of the rows have, or four of them and a quarter: a row with an empty cell has fewer.
+    let n: u64 = 0
+    for k in 2..widest + 1 { if counts[k] >= 2 && counts[k] * 3 >= rows.len() || counts[k] >= 4 && counts[k] * 4 >= rows.len() { n = k } }
+    if n == 0 { return [] }
+    // What stands one under the other in the rows of that width and in wider ones: where other cells are empty, other columns show.
+    let all: Vec<(f64, f64)> = []
+    for r in rows { if r.pieces.len() >= n { for p in r.pieces { all.push((p.x0, p.x1)) } } }
+    all.sort_by_key { p => p.0 }
+    let places: Vec<(f64, f64, u32)> = []
+    for (a, b) in all {
+        let k = places.len()
+        if k > 0 && a < places[k - 1].1 + 1.0 { places[k - 1].1 = std.num.max(places[k - 1].1, b); places[k - 1].2 += 1 } else { places.push((a, b, 1)) }
+    }
+    let shown: Vec<(f64, f64)> = [(a, b) for (a, b, k) in places if k > 1]
+    if shown.len() >= n { return shown }
+    let columns: Vec<(f64, f64)> = []
+    for i in 0..n {
+        let a = std.f64.INFINITY
+        let b = 0.0 - std.f64.INFINITY
+        for r in rows { if r.pieces.len() == n { a = std.num.min(a, r.pieces[i].x0); b = std.num.max(b, r.pieces[i].x1) } }
+        if i > 0 && a < columns[i - 1].1 - 1.0 { return [] }
+        columns.push((a, b))
+    }
+    columns
+}
+
+/// A run of rows as a table; none when it is two columns of prose, a list of contents or the labels of a drawing.
+priv fn table_of(words: [bpypdf.Word], run: [Row]) -> Option<Table> {
+    let columns = columns_of(run)
+    if columns.is_empty() { return .None }
+    let n = columns.len()
+    let body: u64 = 0
+    let all: u64 = 0
+    let long: u64 = 0
+    let numbers: u64 = 0
+    let contents: u64 = 0
+    let dotted = false
+    for r in run {
+        if r.pieces.len() < 2 { continue }
+        body += 1
+        all += r.pieces.len()
+        let leads = false
+        // How many cells stand behind the points: in a list of contents it is one, the page.
+        let behind: u64 = 0
+        for p in r.pieces {
+            if leads { behind += 1 }
+            long += units(p.s)
+            let d: [u8] = p.s
+            for c in d { if digit(c) { numbers += 1; break } }
+            if !leads && led(p.s) { leads = true }
+        }
+        if leads { dotted = true; if behind < 2 { contents += 1 } }
+    }
+    if body < (if n > 3 { 2 } else { 3 }) || long > all * (if n > 2 { 45 } else { 30 }) || n == 2 && numbers * 4 < all && body < 4 || contents * 3 > body { return .None }
+    let t = Table { rows: [], words: [] }
+    for r in run {
+        let row = Vec.filled<str>(n, "")
+        for p in r.pieces {
+            for w in p.words { t.words.push(w) }
+            if across(words, p.words, columns) {
+                for i in p.words {
+                    let w: view bpypdf.Word = words[i]
+                    let to = column_of(columns, w.x0, w.x1)
+                    if !row[to].is_empty() { row[to].push(" ") }
+                    row[to].push(w.text)
+                }
+                continue
+            }
+            let to = column_of(columns, p.x0, p.x1)
+            if !row[to].is_empty() { row[to].push(" ") }
+            if dotted && led(p.s) { row[to].push(without_leaders(p.s)) } else { row[to].push(p.s) }
+        }
+        // One cell alone, not the first, close under one that is filled: that one goes on.
+        let filled: u64 = 0
+        let only: u64 = 0
+        for i in 0..n { if !row[i].is_empty() { filled += 1; only = i } }
+        let k = t.rows.len()
+        if filled == 1 && only > 0 && k > 0 && !t.rows[k - 1][only].is_empty() && !opens_value(row[only]) {
+            t.rows[k - 1][only].push(" ")
+            t.rows[k - 1][only].push(row[only])
+        } else { t.rows.push(move row) }
+    }
+    if is_prose(t.rows, n) { .None } else { .Some(t) }
+}
+
+/// Whether two of its columns or more are running text: much of what stands in them begins in the middle of a sentence, with a small letter. (The columns of a newspaper are narrow, and stand as straight as those of a table.)
+priv fn is_prose(rows: [Vec<str>], n: u64) -> bool {
+    let running: u64 = 0
+    for c in 0..n {
+        let filled: u64 = 0
+        let small: u64 = 0
+        let long: u64 = 0
+        for r in rows {
+            let d: [u8] = r[c]
+            if d.is_empty() { continue }
+            filled += 1
+            long += units(r[c])
+            if is_small(d, 0) { small += 1 }
+        }
+        if filled > 2 && small * 5 >= filled * 2 && long > filled * 16 { running += 1 }
+    }
+    running > 1
+}
+
+/// Whether a piece is nothing but numbers that stand in several columns: in this row they nearly touch.
+priv fn across(words: [bpypdf.Word], some: [u32], columns: [(f64, f64)]) -> bool {
+    let a: view bpypdf.Word = words[some[0]]
+    let b: view bpypdf.Word = words[some[some.len() - 1]]
+    if some.len() < 2 || column_of(columns, a.x0, a.x1) == column_of(columns, b.x0, b.x1) { return false }
+    for i in some { if !has_digit(words[i].text) { return false } }
+    true
+}
+
+priv fn has_digit(d: [u8]) -> bool { for c in d { if digit(c) { return true } }; false }
+
+/// The column a piece covers. A heading over several stands over the first of them, and what stands between two goes to the nearer one.
+priv fn column_of(columns: [(f64, f64)], x0: f64, x1: f64) -> u64 {
+    let to: u64 = 0
+    let near = std.f64.INFINITY
+    for i in 0..columns.len() {
+        let (a, b) = columns[i]
+        let over = std.num.min(b, x1) - std.num.max(a, x0)
+        let off = if over > std.num.min(b - a, x1 - x0) * 0.3 { 0.0 } else if over > 0.0 { 1.0 } else { 1.0 - over }
+        if off < near { to = i; near = off }
+    }
+    to
+}
+
+/// A cell that begins like a number or a price is one of its own.
+priv fn opens_value(s: str) -> bool {
+    let d: [u8] = s
+    digit(d[0]) || d[0] == '$' || d[0] == '+' || d[0] == '-' || s.starts_with("€") || s.starts_with("£") || s.starts_with("–")
+}
+
+priv fn close(a: Row, b: Row) -> bool {
+    let size = std.num.max(a.size, b.size)
+    let far = a.y - b.y
+    if far < size * (if a.pieces.len() > 3 && b.pieces.len() > 3 { 3.4 } else if a.pieces.len() > 1 && b.pieces.len() > 1 { 2.85 } else { 2.7 }) { return true }
+    // The rows of a slide are farther apart: their cells have to stand straight under each other, one for one.
+    if far >= size * 6.0 || a.pieces.len() < 3 || a.pieces.len() != b.pieces.len() { return false }
+    for i in 0..a.pieces.len() { if a.pieces[i].x0 >= b.pieces[i].x1 || b.pieces[i].x0 >= a.pieces[i].x1 { return false } }
+    true
+}
+
+/// "Table 3. Sizes", "Tabelle 2:", "Fig. 1": the line over or under a table or a drawing, never a row of one.
+priv fn is_caption(words: [bpypdf.Word], some: [u32]) -> bool {
+    if some.len() < 2 { return false }
+    let a: [u8] = words[some[0]].text
+    let b: [u8] = words[some[1]].text
+    if a.len() == 0 || b.len() == 0 { return false }
+    let end = if a[a.len() - 1] == '.' { a.len() - 1 } else { a.len() }
+    let known = false
+    for w in ["table", "tab", "tableau", "tabelle", "tabla", "tabela", "tabella", "figure", "fig", "abbildung", "abb", "figura", "exhibit"] { if std.bytes.eq_ignore_ascii_case(a, 0, end, w) { known = true } }
+    if !known { return false }
+    // Its number, as "3", "3.", "2.1:", "A.4", "IV", and then nothing, a point or a colon, or a word with a capital.
+    let i: u64 = 0
+    while i < b.len() && (digit(b[i]) || b[i] == '.' || b[i] == '-' || b[i] >= 'A' && b[i] <= 'Z') { i += 1 }
+    let colon = i < b.len() && b[i] == ':'
+    if i == 0 || i + (if colon { 1 } else { 0 }) < b.len() { return false }
+    if some.len() == 2 || colon || b[i - 1] == '.' { return true }
+    let c: [u8] = words[some[2]].text
+    c.len() > 0 && (is_capital(c, 0) || !is_letter(c, 0) && !digit(c[0]))
+}
+
+/// The lines these words stand in, each once, in the order of reading.
+priv fn lines_of(words: [bpypdf.Word], some: [u32]) -> Vec<u64> {
+    let own: Vec<u64> = [words[w].line for w in some]
+    own.sort_by_key { v => v }
+    own.dedup()
+    own
+}
+
+/// The engine reads one column of a page after the other: where it read much else between the cells, they stand side by side by chance. `lower`: how many lines have a smaller number.
+priv fn in_order(words: [bpypdf.Word], t: Table, lower: [u64]) -> bool {
+    let own = lines_of(words, t.words)
+    let from = own[0]
+    let to = own[own.len() - 1]
+    let others = if to > from { lower[to] - lower[from + 1] - (own.len() - 2) } else { 0 }
+    others < 3 || others * 4 <= own.len()
+}
+
+/// The words of a run of rows, apart where the engine read more than two other lines in between: a table that stands beside the text of another column.
+priv fn apart(words: [bpypdf.Word], run: [Row], lower: [u64]) -> Vec<Vec<u32>> {
+    let all: Vec<u32> = []
+    for r in run { for p in r.pieces { for w in p.words { all.push(w) } } }
+    let own = lines_of(words, all)
+    let part = Vec.filled<u32>(own[own.len() - 1] + 1, 0)
+    let n: u32 = 0
+    for k in 1..own.len() {
+        if lower[own[k]] - lower[own[k - 1] + 1] > 2 { n += 1 }
+        part[own[k]] = n
+    }
+    let out: Vec<Vec<u32>> = [[] for _ in 0..n + 1]
+    for w in all { out[part[words[w].line]].push(w) }
+    out
+}
+
+priv fn tables_of(words: [bpypdf.Word], rows: [Row], lower: [u64], whole: bool) -> Vec<Table> {
+    let out: Vec<Table> = []
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].pieces.len() < 2 || is_caption(words, rows[i].pieces[0].words) { i += 1; continue }
+        // As long as the next row stands close, is set in the same size, and has cells too or is a short one between two that have.
+        let j = i + 1
+        while j < rows.len() && close(rows[j - 1], rows[j]) && !is_caption(words, rows[j].pieces[0].words) {
+            let off = rows[j].size - rows[j - 1].size
+            if off >= rows[j].size * 0.16 || off <= 0.0 - rows[j].size * 0.16 { break }
+            if rows[j].pieces.len() < 2 && !(j + 1 < rows.len() && rows[j + 1].pieces.len() > 1 && close(rows[j], rows[j + 1]) && units(rows[j].pieces[0].s) < 60) { break }
+            j += 1
+        }
+        // All of them, or what is left when the first ones belong to something else.
+        let cut = parted(words, rows[i..j])
+        if !cut.is_empty() {
+            let more = tables_of(words, cut, lower, whole)
+            for t in move more { out.push(t) }
+            i = j
+            continue
+        }
+        let found = false
+        for from in i..std.num.min(j - 1, i + 4) {
+            if table_of(words, rows[from..j]) is .Some(t) { if in_order(words, t, lower) { out.push(t); found = true; break } }
+        }
+        if !found && whole && j > i + 1 {
+            let parts = apart(words, rows[i..j], lower)
+            if parts.len() > 1 { for p in parts { let more = tables_of(words, rows_of(words, p), lower, false); for t in move more { out.push(t) } } }
+        }
+        i = j
+    }
+    out
+}
+
+/// The tables that the engine read row by row, whatever stands beside them at other heights: lines with cells in them, one behind the other, a single short line between two of them at the most.
+priv fn row_by_row(words: [bpypdf.Word], use: [u32], lower: [u64]) -> Vec<Table> {
+    let out: Vec<Table> = []
+    let group: Vec<u32> = []
+    let rows: u64 = 0
+    // The line without cells behind them.
+    let single: Vec<u32> = []
+    let i: u64 = 0
+    while i < use.len() {
+        let k = i + 1
+        let gaps: u64 = 0
+        while k < use.len() && words[use[k]].line == words[use[i]].line {
+            let w: view bpypdf.Word = words[use[k]]
+            let b: view bpypdf.Word = words[use[k - 1]]
+            if w.x0 - b.x1 >= std.num.max(b.size, w.size) * 0.95 { gaps += 1 }
+            k += 1
+        }
+        let title = is_caption(words, use[i..k])
+        if title || gaps == 0 && (rows == 0 || !single.is_empty() || k - i > 9) {
+            if rows > 2 { let more = tables_of(words, rows_of(words, group), lower, false); for t in move more { out.push(t) } }
+            group = []
+            single = []
+            rows = 0
+        } else if gaps == 0 {
+            for j in i..k { single.push(use[j]) }
+        } else {
+            for w in single { group.push(w) }
+            single = []
+            for j in i..k { group.push(use[j]) }
+            rows += 1
+        }
+        i = k
+    }
+    if rows > 2 { let more = tables_of(words, rows_of(words, group), lower, false); for t in move more { out.push(t) } }
+    out
+}
+
+/// Those found by height, and in their place those found by reading that hold all of them and more rows.
+priv fn with_read(words: [bpypdf.Word], move found: Vec<Table>, move read: Vec<Table>) -> Vec<Table> {
+    if read.is_empty() { return found }
+    let home = Vec.filled<u32>(words.len(), 0)
+    for k in 0..found.len() { for w in found[k].words { home[w] = k.to_u32() + 1 } }
+    let size: Vec<u64> = [t.words.len() for t in found]
+    let gone = Vec.filled<bool>(found.len(), false)
+    let more: Vec<Table> = []
+    for t in move read {
+        let held = Vec.filled<u64>(found.len() + 1, 0)
+        for w in t.words { held[home[w]] += 1 }
+        let rows: u64 = 0
+        let whole_ones = true
+        for k in 0..size.len() { if held[k + 1] > 0 { rows += found[k].rows.len(); if held[k + 1] < size[k] || gone[k] { whole_ones = false } } }
+        if !whole_ones || rows >= t.rows.len() { continue }
+        for k in 0..size.len() { if held[k + 1] > 0 { gone[k] = true } }
+        more.push(t)
+    }
+    let k: u64 = 0
+    for t in move found { if !gone[k] { more.push(t) }; k += 1 }
+    more
+}
+
+priv fn push_table(mut out: std.bytes.Bytes, t: Table) {
+    for k in 0..t.rows.len() {
+        if k > 0 { out.push_byte('\n') }
+        out.push_byte('|')
+        for cell in t.rows[k] {
+            out.push_byte(' ')
+            let d: [u8] = cell
+            let (a, b) = trimmed(d)
+            for i in a..b { if d[i] == '|' && (i == 0 || d[i - 1] != '\\') { out.push_byte('\\') }; out.push_byte(d[i]) }
+            out.push_str(" |")
+        }
+        if k > 0 { continue }
+        out.push_str("\n|")
+        for _ in 0..t.rows[0].len() { out.push_str(" --- |") }
+    }
+}
+
+// --- a page ---
+
+priv const TEXT: u32 = 1
+priv const ITEM: u32 = 2
+priv const LED: u32 = 3
+priv const LARGE: u32 = 4
+
+/// Those of the words of a page that are in use, as Markdown; `body`: the size most of the document is set in.
+priv fn page(words: [bpypdf.Word], use: [u32], body: f64) -> str {
+    if use.is_empty() { return "" }
+    let count: u64 = 0
+    for i in use { count = std.num.max(count, words[i].line + 1) }
+    // How many lines have a smaller number than this one.
+    let lower = Vec.filled<u64>(count + 1, 0)
+    for i in use { lower[words[i].line + 1] = 1 }
+    for k in 1..count + 1 { lower[k] += lower[k - 1] }
+    let tables = with_read(words, tables_of(words, rows_of(words, use), lower, true), row_by_row(words, use, lower))
+    let home = Vec.filled<u32>(words.len(), 0)
+    for k in 0..tables.len() { for w in tables[k].words { home[w] = k.to_u32() + 1 } }
+    // In the engine's order, which is the order of reading; a table stands where its first word is read. A table is told by its number from 1 on, a line by its own beyond.
+    let lines: Vec<Line> = []
+    let line_at = Vec.filled<u32>(count, 0)
+    let placed = Vec.filled<bool>(tables.len() + 1, false)
+    let all: Vec<(bool, u32)> = []
+    for i in use {
+        let w: view bpypdf.Word = words[i]
+        let t = home[i]
+        if t > 0 {
+            if !placed[t] { placed[t] = true; all.push((true, t - 1)) }
+            continue
+        }
+        let at = line_at[w.line]
+        if at == 0 {
+            all.push((false, lines.len().to_u32()))
+            lines.push(Line { s: w.text.clone(), x0: w.x0, x1: w.x1, y: w.y0, size: w.size, end: w.x1, open: false, heights: (w.y0 + w.y1) / 2.0, words: 1.0, flat: w.ux > 0.99 && w.size > 0.0, gone: false })
+            line_at[w.line] = lines.len().to_u32()
+            continue
+        }
+        let l = at - 1
+        if !lines[l].open && w.x0 - lines[l].end > std.num.max(lines[l].size, w.size) * 1.4 && !is_paragraph_number(lines[l].s) { lines[l].open = true }
+        lines[l].s.push(" ")
+        lines[l].s.push(w.text)
+        lines[l].end = w.x1
+        lines[l].x0 = std.num.min(lines[l].x0, w.x0)
+        lines[l].x1 = std.num.max(lines[l].x1, w.x1)
+        lines[l].size = std.num.max(lines[l].size, w.size)
+        lines[l].heights += (w.y0 + w.y1) / 2.0
+        lines[l].words += 1.0
+        if w.ux <= 0.99 { lines[l].flat = false }
+    }
+    bring_prices_home(mut lines)
+    let steps: Vec<f64> = []
+    for k in 1..lines.len() {
+        let d = lines[k - 1].y - lines[k].y
+        if d > lines[k].size * 0.8 && d < lines[k].size * 2.5 { steps.push(d) }
+    }
+    let pitch = middle(move steps)
+    if pitch == 0.0 { pitch = body * 1.3 }
+    // How wide a line is at least that goes on in the next one: less than that in a narrow column of prose, where most of the lines so short begin in the middle of a sentence.
+    let short: u64 = 0
+    let small: u64 = 0
+    for l in lines { if !l.gone && !l.open && l.x1 - l.x0 > l.size * 9.0 && l.x1 - l.x0 < l.size * 14.0 { short += 1; if is_small(l.s, 0) { small += 1 } } }
+    let wide = if short > 7 && small * 2 > short { 9.0 } else { 14.0 }
+    let out = std.bytes.Bytes.with_capacity(4096)
+    // Where the last piece of the answer begins; there is one when `some` is set.
+    let start: u64 = 0
+    let some = false
+    let last = NO_LINE
+    let kind: u32 = 0
+    for (is_table, k) in all {
+        if is_table {
+            if some { out.push_byte('\n') }
+            some = true
+            start = out.len()
+            push_table(mut out, tables[k])
+            last = NO_LINE
+            continue
+        }
+        let l: view Line = lines[k]
+        if l.gone { continue }
+        let s = without_leaders(l.s)
+        let d: [u8] = s
+        let long = units(s)
+        let leads = long + 3 < units(l.s) && led(l.s)
+        let large = l.size > body * 1.17 && long < 160 && has_letter(d)
+        let sign = bullet(d)
+        let item = sign > 0 && blank(d, sign) > 0
+        let alike = false
+        let down = 0.0
+        if last != NO_LINE {
+            down = lines[last].y - l.y
+            let off = lines[last].size - l.size
+            alike = down > 0.0 && off < l.size * 0.12 && off > 0.0 - l.size * 0.12
+        }
+        let joins = large && kind == LARGE && alike && down < l.size * 1.8
+        if !joins && !large && !item && !leads && !l.open && alike && (kind == TEXT || kind == ITEM) && down < pitch * 1.22 {
+            // The next line of a paragraph: close under a long one that went about as far to the right, and not moved in like a first line.
+            let b: view Line = lines[last]
+            joins = !b.open && b.x1 - b.x0 > l.size * wide && b.x1 > l.x1 - l.size * 5.0 && l.x0 < b.x0 + l.size * (if kind == ITEM { 3.0 } else { 0.8 }) && l.x0 > b.x0 - l.size * 4.0
+        }
+        if joins {
+            let end = out.len()
+            let hyphen = end > start + 1 && out.byte(end - 1) == '-' && letter_before(out.view_range(start, end - 1), end - 1 - start) && d.len() > 0 && (digit(d[0]) || is_letter(d, 0))
+            if hyphen { if is_small(d, 0) && !written(lines, lines[last].s, d) { out.truncate(end - 1) } } else if !lines[last].s.ends_with(SOFT) { out.push_byte(' ') }
+            out.push_str(s)
+        } else {
+            if some { out.push_byte('\n') }
+            some = true
+            start = out.len()
+            if large { out.push_str("## "); out.push_str(s) } else if item {
+                let (a, b) = trimmed(d[sign..])
+                out.push_str("- ")
+                out.push_bytes(d[sign + a..sign + b])
+            } else { out.push_str(s) }
+        }
+        kind = if large { LARGE } else if leads { LED } else if item { ITEM } else { TEXT }
+        last = k
+    }
+    out.into_str_lossy()
+}
+priv const NO_LINE: u32 = 0xffff_ffff
+
+/// Whether the word that is broken between two lines stands with its hyphen inside of another line: then it is one of its own ("pocket-sprung").
+priv fn written(lines: [Line], a: str, b: [u8]) -> bool {
+    let d: [u8] = a
+    let i = d.len()
+    while i > 0 && blank(d, before(d, i)) == 0 { i = before(d, i) }
+    let k: u64 = 0
+    while k < b.len() && is_letter(b, k) { k += glyph(b, k).bytes }
+    let word = std.bytes.Bytes.with_capacity(d.len() - i + k)
+    word.push_bytes(d[i..])
+    word.push_bytes(b[..k])
+    for l in lines { let t: [u8] = l.s; if std.bytes.find(t, 0, t.len(), word.view_of()) < t.len() { return true } }
+    false
+}
+
+priv fn has_letter(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() { if is_letter(d, i) { return true }; i += glyph(d, i).bytes }
+    false
+}
+
+/// How long the sign is that opens an item of a list; 0 when there is none.
+priv fn bullet(d: [u8]) -> u64 { for w in ["•", "‣", "▪", "●", "◦", "–"] { let t: [u8] = w; if d.starts_with(t) { return t.len() } }; 0 }
+
+// --- a document ---
+
+/// The size most letters are set in, or the middle one where that is larger: on a page read off a picture every word has a size of its own.
+priv fn body_size(sheets: [Sheet]) -> f64 {
+    let place: Map<i64, u64> = Map.new()
+    let sizes: Vec<(f64, u64)> = []
+    for p in sheets { for w in p.words {
+        let k = floor(w.size * 4.0 + 0.5)
+        let at = place.get_cloned(k) ?? sizes.len()
+        if at == sizes.len() { place.insert(k, at); sizes.push((k.to_f64() / 4.0, 0)) }
+        sizes[at].1 += units(w.text)
+    } }
+    let best = 10.0
+    let most: u64 = 0
+    let all: u64 = 0
+    for (size, n) in sizes { all += n; if n > most { best = size; most = n } }
+    sizes.sort_by_key { s => s.0 }
+    let below: u64 = 0
+    for (size, n) in sizes { below += n; if below * 2 >= all { return std.num.max(best, size) } }
+    best
+}
+
+priv fn floor(x: f64) -> i64 { let n = x.to_i64(); if n.to_f64() > x { n - 1 } else { n } }
+
+/// A line at the head or foot of a page, with its numbers.
+priv struct Edge { page: u64, line: u64, numbers: Vec<f64> }
+
+/// What stands alike at the head or foot of many pages (a running title, the page's number) is told where it stands first and then no more; bare page numbers never.
+/// Only the two outermost lines of a page are asked, and only what is the same at the same height on at least three pages and on a quarter of all counts. A number in it
+/// has to stay the same as well, or to go up with the pages: rows of a table that goes on over many pages differ by their numbers, too. The answer: for every page the lines that go.
+priv fn running(sheets: [Sheet]) -> Vec<Vec<u64>> {
+    let gone: Vec<Vec<u64>> = [told_number(p.words) for p in sheets]
+    if sheets.len() < 3 { return gone }
+    let place: Map<str, u64> = Map.new()
+    let alike: Vec<Vec<Edge>> = []
+    let lettered: Vec<bool> = []
+    for p in 0..sheets.len() {
+        let words: view Vec<bpypdf.Word> = sheets[p].words
+        // The first word of every line, from the top of the page down.
+        let first: Vec<u64> = []
+        for i in 0..words.len() { if i == 0 || words[i].line != words[i - 1].line { first.push(i) } }
+        if first.len() <= 6 { continue }
+        first.sort_by_key { i => 0.0 - words[i].y0 }
+        let n = first.len()
+        for i in [first[0], first[1], first[n - 2], first[n - 1]] {
+            let key = std.bytes.Bytes.with_capacity(80)
+            key.push_i64(floor(words[i].y0 / 3.0 + 0.5))
+            let edge = Edge { page: p, line: words[i].line, numbers: [] }
+            let k = i
+            let some = false
+            while k < words.len() && words[k].line == words[i].line {
+                key.push_byte(' ')
+                let d: [u8] = words[k].text
+                if has_letter(d) { some = true }
+                push_numbers(mut key, d, mut edge.numbers)
+                k += 1
+            }
+            let s = key.into_str_lossy()
+            let at = place.get_cloned(s) ?? alike.len()
+            if at == alike.len() { place.insert(s, at); alike.push([]); lettered.push(some) }
+            alike[at].push(edge)
+        }
+    }
+    for k in 0..alike.len() {
+        let all: view Vec<Edge> = alike[k]
+        if all.len() < 3 || all.len() * 4 < sheets.len() { continue }
+        let same = true
+        for j in 0..all[0].numbers.len() {
+            let as_they_are = most_alike([a.numbers[j] for a in all])
+            let with_the_page = most_alike([a.numbers[j] - a.page.to_f64() for a in all])
+            if std.num.max(as_they_are, with_the_page).to_f64() < all.len().to_f64() * 0.7 { same = false; break }
+        }
+        if !same { continue }
+        for a in 0..all.len() { if a > 0 || !lettered[k] { gone[all[a].page].push(all[a].line) } }
+    }
+    gone
+}
+
+/// The line at the very head or foot of a page that says nothing but which page it is.
+priv fn told_number(words: [bpypdf.Word]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if words.is_empty() { return out }
+    let top = words[0].y0
+    let foot = words[0].y0
+    for w in words { top = std.num.max(top, w.y0); foot = std.num.min(foot, w.y0) }
+    if top - foot < 20.0 { return out }
+    let i: u64 = 0
+    while i < words.len() {
+        let k = i + 1
+        while k < words.len() && words[k].line == words[i].line { k += 1 }
+        if k - i < 9 && (words[i].y0 > top - 2.0 || words[i].y0 < foot + 2.0) {
+            let s = ""
+            for j in i..k { s.push(words[j].text); s.push(" ") }
+            if tells_page(s) { out.push(words[i].line) }
+        }
+        i = k
+    }
+    out
+}
+
+/// "Page 3 of 12", "Seite 3", "3 / 12", "- 3 -": the number of a page. A bare number may be anything.
+priv fn tells_page(d: [u8]) -> bool {
+    let numbers: Vec<i64> = []
+    let page = false
+    let of = false
+    let strokes: u32 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        let skip = blank(d, i)
+        if skip > 0 { i += skip; continue }
+        let line = stroke(d, i)
+        if line > 0 { strokes += 1; i += line; continue }
+        let end = digits(d, i, 5)
+        if end > i { numbers.push(whole(d[i..end])); i = end; continue }
+        if d[i] == '/' { of = true }
+        if d[i] == '/' || d[i] == '|' || d[i] == ':' || d[i] == '.' { i += 1; continue }
+        if !is_letter(d, i) { return false }
+        end = i
+        while is_letter(d, end) { end += glyph(d, end).bytes }
+        let known = false
+        for w in ["page", "pg", "p", "seite", "página", "pagina", "pág", "pag", "sida", "side", "strona", "halaman"] { if std.bytes.eq_ignore_ascii_case(d, i, end, w) { known = true; page = true } }
+        for w in ["of", "von", "de", "di", "sur", "av", "af", "van", "dari"] { if std.bytes.eq_ignore_ascii_case(d, i, end, w) { known = true; of = true } }
+        if !known { return false }
+        i = end
+    }
+    if numbers.len() == 1 { return numbers[0] >= 0 && (page || strokes == 2) }
+    numbers.len() == 2 && of && strokes == 0 && numbers[0] > 0 && numbers[0] <= numbers[1]
+}
+
+/// The text with a "#" for every number in it, and the numbers.
+priv fn push_numbers(mut out: std.bytes.Bytes, d: [u8], mut numbers: Vec<f64>) {
+    let i: u64 = 0
+    while i < d.len() {
+        if !digit(d[i]) { out.push_byte(d[i]); i += 1; continue }
+        let n: f64 = 0.0
+        while i < d.len() && digit(d[i]) { n = n * 10.0 + (d[i] - '0').to_f64(); i += 1 }
+        out.push_byte('#')
+        numbers.push(n)
+    }
+}
+
+/// How often the most common of them is there.
+priv fn most_alike(move numbers: Vec<f64>) -> u64 {
+    let n = move numbers
+    n.sort_by_key { v => v }
+    let most: u64 = 0
+    let run: u64 = 0
+    for i in 0..n.len() {
+        run = if i > 0 && n[i] == n[i - 1] { run + 1 } else { 1 }
+        most = std.num.max(most, run)
+    }
+    most
+}
+
+// --- its tests ---
+
+priv fn word(text: str, x0: f64, y0: f64, size: f64, line: u64) -> bpypdf.Word {
+    bpypdf.Word { text: text.clone(), x0, y0, x1: x0 + size * 0.5 * units(text).to_f64(), y1: y0 + size, size, line, font: 0, ux: 1.0, uy: 0.0 }
+}
+
+priv fn page_of(words: Vec<bpypdf.Word>) -> str { let use: Vec<u32> = [i.to_u32() for i in 0..words.len()]; page(words, use, 10.0) }
+
+test "a table, a heading, a list and a paragraph out of places" {
+    let words: Vec<bpypdf.Word> = []
+    let y: f64 = 700.0
+    let line: u64 = 0
+    for (a, b) in [("Ice", "6.50"), ("Snow", "14.00"), ("Wa|ter", "7.00")] {
+        words.push(word(a, 72.0, y, 10.0, line))
+        words.push(word(b, 300.0, y, 10.0, line + 1))
+        y -= 14.0
+        line += 2
+    }
+    assert page_of(words) == "| Ice | 6.50 |\n| --- | --- |\n| Snow | 14.00 |\n| Wa\\|ter | 7.00 |"
+    assert page_of([word("Head", 72.0, 700.0, 16.0, 0), word("•", 72.0, 660.0, 10.0, 1), word("one", 90.0, 660.0, 10.0, 1)]) == "## Head\n- one"
+    let long = "The ice of the north is measured every morn-"
+    assert page_of([word(long, 72.0, 700.0, 10.0, 0), word("ing at six.", 72.0, 688.0, 10.0, 1), word("New", 72.0, 640.0, 10.0, 2)]) == "The ice of the north is measured every morning at six.\nNew"
+}
+
+/// Rows of cells that stand at the same places, the engine reading one row after the other from the line `line` on; an empty text is no cell.
+priv fn cells(mut words: Vec<bpypdf.Word>, rows: [[str]], at: [f64], y: f64, line: u64) {
+    for i in 0..rows.len() { for k in 0..rows[i].len() { if !rows[i][k].is_empty() { words.push(word(rows[i][k], at[k], y - i.to_f64() * 12.0, 10.0, line + i)) } } }
+}
+
+test "the narrow columns of a newspaper are no table" {
+    let words: Vec<bpypdf.Word> = []
+    let left = ["The ice of the north is", "measured every morning at", "six, and the numbers are", "written into a book that", "nobody has read for years.", "since the station closed"]
+    let right = ["In the south the winds are", "stronger, and the ships", "wait for days before they", "can land. The birds do", "not mind the weather, and", "come back every spring"]
+    for i in 0..6 { words.push(word(left[i], 72.0, 700.0 - i.to_f64() * 12.0, 10.0, i)); words.push(word(right[i], 260.0, 700.0 - i.to_f64() * 12.0, 10.0, i)) }
+    assert !page_of(words).contains("| ---")
+}
+
+test "a table beside the text of another column is found by itself" {
+    let words: Vec<bpypdf.Word> = []
+    for i in 0..5 { words.push(word("The winds of the south are read", 72.0, 700.0 - i.to_f64() * 12.0, 10.0, i)) }
+    for i in 0..9 { words.push(word("Below it stands more of the text", 72.0, 600.0 - i.to_f64() * 12.0, 10.0, 5 + i)) }
+    cells(mut words, [["Ice", "6", "40"], ["Snow", "14", "41"], ["Water", "7", "42"], ["Steam", "8", "43"], ["Rain", "9", "44"]], [300.0, 380.0, 440.0], 700.0, 14)
+    let s = page_of(words)
+    assert s.contains("| Ice | 6 | 40 |\n| --- | --- | --- |\n| Snow | 14 | 41 |") && s.contains("| Rain | 9 | 44 |") && !s.contains("read |")
+}
+
+test "the title of a table ends the one above it" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["ML-KEM", "256", "3329", "2"], ["ML-KEM-7", "256", "3329", "3"]], [72.0, 200.0, 260.0, 320.0], 700.0, 0)
+    for s in ["Table", "3.", "Sizes", "of", "keys"] { words.push(word(s, 140.0 + words.len().to_f64() * 8.0, 676.0, 10.0, 2)) }
+    cells(mut words, [["Kind", "800", "1632", "768"], ["ML-KEM", "1184", "2400", "1088"]], [72.0, 200.0, 260.0, 320.0], 652.0, 3)
+    let s = page_of(words)
+    assert s.contains("| ML-KEM-7 | 256 | 3329 | 3 |\nTable 3. Sizes of keys\n| Kind | 800 | 1632 | 768 |")
+    let line: Vec<bpypdf.Word> = [word("Table", 0.0, 0.0, 10.0, 0), word("120", 30.0, 0.0, 10.0, 0), word("cm", 60.0, 0.0, 10.0, 0), word("Tabelle", 0.0, 0.0, 10.0, 0), word("2:", 30.0, 0.0, 10.0, 0), word("Tables", 0.0, 0.0, 10.0, 0), word("IV", 0.0, 0.0, 10.0, 0)]
+    assert !is_caption(line, [0, 1, 2]) && is_caption(line, [0, 1]) && is_caption(line, [3, 4]) && !is_caption(line, [5, 1]) && is_caption(line, [0, 6]) && !is_caption(line, [0])
+}
+
+test "a table beside a column whose lines fall between its rows" {
+    let words: Vec<bpypdf.Word> = []
+    for i in 0..9 { words.push(word("the winds of the south are read here", 72.0, 706.0 - i.to_f64() * 12.0, 10.0, i)) }
+    let rows = [["Entry", "R", "Yield"], ["1", "H", "68"], ["2", "Me", "95"], ["3", "Et", "78"], ["4", "Bu", "72"]]
+    for i in 0..5 { for k in 0..3 { words.push(word(rows[i][k], 320.0 + k.to_f64() * 60.0, 700.0 - i.to_f64() * 20.0, 8.0, 9 + i)) } }
+    assert page_of(words).contains("| Entry | R | Yield |\n| --- | --- | --- |\n| 1 | H | 68 |\n| 2 | Me | 95 |\n| 3 | Et | 78 |\n| 4 | Bu | 72 |")
+}
+
+test "a word keeps the hyphen it has elsewhere" {
+    let words: Vec<bpypdf.Word> = []
+    let line: u64 = 0
+    for s in ["the mattresses that are called pocket-", "sprung are the dear ones, and the pocket-sprung", "ones are said to last for longer than the oth-", "ers do in a house by the sea and in the snow"] { words.push(word(s, 60.0, 700.0 - line.to_f64() * 12.0, 10.0, line)); line += 1 }
+    assert page_of(words) == "the mattresses that are called pocket-sprung are the dear ones, and the pocket-sprung ones are said to last for longer than the others do in a house by the sea and in the snow"
+}
+
+test "the number of a page is told by its words" {
+    for yes in ["Page 3", "Page 11 of 15 ", "3 / 12", "1/4", "Seite 3 von 7", "- 3 -", "3 | Page", "Página 6 / 12", "p. 7"] { assert tells_page(yes) }
+    for no in ["", "3", "3.12", "3 - 12", "12/3", "Page", "of 3", "Page 3 of the report", "1 2 3", "3 EUR", "Page 12345"] { assert !tells_page(no) }
+    let words: Vec<bpypdf.Word> = [word("Ice cores", 60.0, 700.0, 10.0, 0), word("3 of 4", 60.0, 660.0, 10.0, 1), word("Page 3 of 4", 300.0, 30.0, 10.0, 2)]
+    assert told_number(words) == [2] && told_number([word("Page 3", 60.0, 700.0, 10.0, 0)]) == []
+}
+
+test "numbers that nearly touch in one row stand in their columns" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["Q3", "448", "427", "7%"], ["9 Months", "1,298,000.5", "1,263", "5%"], ["Q4", "440", "431", "2%"]], [72.0, 200.0, 260.0, 320.0], 700.0, 0)
+    assert page_of(words) == "| Q3 | 448 | 427 | 7% |\n| --- | --- | --- | --- |\n| 9 Months | 1,298,000.5 | 1,263 | 5% |\n| Q4 | 440 | 431 | 2% |"
+}
+
+test "the rows of a slide are far apart" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["Year", "17-18", "16-17"]], [72.0, 200.0, 280.0], 700.0, 0)
+    cells(mut words, [["Freshmen", "79.3%", "80.8%"]], [72.0, 200.0, 280.0], 655.0, 1)
+    cells(mut words, [["Transfers", "82.0%", "80.6%"]], [72.0, 200.0, 280.0], 610.0, 2)
+    assert page_of(words) == "| Year | 17-18 | 16-17 |\n| --- | --- | --- |\n| Freshmen | 79.3% | 80.8% |\n| Transfers | 82.0% | 80.6% |"
+}
+
+test "points that lead to numbers make no list of contents of a table" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["Short .........", "6", "3", "26"], ["Adequate ......", "71", "66", "67"], ["Surplus .......", "23", "31", "6"]], [72.0, 200.0, 260.0, 320.0], 700.0, 0)
+    assert page_of(words) == "| Short | 6 | 3 | 26 |\n| --- | --- | --- | --- |\n| Adequate | 71 | 66 | 67 |\n| Surplus | 23 | 31 | 6 |"
+}
+
+test "a list of contents stays lines, also when its chapters are numbered" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["2.1", "Terms and Acronyms ..........", "2"], ["2.2", "List of Functions ...........", "3"], ["2.3", "Parameters ..................", "4"]], [72.0, 110.0, 400.0], 700.0, 0)
+    assert page_of(words) == "2.1 Terms and Acronyms 2\n2.2 List of Functions 3\n2.3 Parameters 4"
+}
+
+test "columns that nearly touch are told apart by where their words begin" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["Labour Law", "12", "SECS-P/01"], ["Data and Statistics", "6", "SECS-S/03"], ["Systems", "9", "INF/01"], ["Resources", "6", "SECS-P/10"], ["Accounting", "9", "SECS-P/07"], ["Behaviour", "9", "M-PSI/06"]], [72.0, 300.0, 316.0], 700.0, 0)
+    assert page_of(words).starts_with("| Labour Law | 12 | SECS-P/01 |\n| --- | --- | --- |\n| Data and Statistics | 6 | SECS-S/03 |\n| Systems | 9 | INF/01 |")
+}
+
+test "rows whose empty cells differ show all the columns" {
+    let words: Vec<bpypdf.Word> = []
+    cells(mut words, [["Ice", "6", "", "1"], ["Snow", "", "14", "2"], ["Water", "7", "", "3"], ["Steam", "", "8", "4"]], [72.0, 160.0, 240.0, 320.0], 700.0, 0)
+    assert page_of(words) == "| Ice | 6 |  | 1 |\n| --- | --- | --- | --- |\n| Snow |  | 14 | 2 |\n| Water | 7 |  | 3 |\n| Steam |  | 8 | 4 |"
+}
+
+test "the lines of a narrow column are joined, also where a word was broken" {
+    let words: Vec<bpypdf.Word> = []
+    let line: u64 = 0
+    let columns: Vec<(f64, str)> = [(60.0, "ice of the north is mea-"), (240.0, "sured every morning at")]
+    for (x, s) in columns {
+        let y: f64 = 700.0
+        for _ in 0..6 { words.push(word(s, x, y, 10.0, line)); y -= 12.0; line += 1 }
+    }
+    let text = page_of(words)
+    assert text.starts_with("ice of the north is meaice of the north") && text.ends_with("sured every morning at sured every morning at")
+    let page_of_prose: Vec<bpypdf.Word> = []
+    for i in 0..9 { page_of_prose.push(word("measured every morning at six by one who writes it into a book", 60.0, 700.0 - i.to_f64() * 12.0, 10.0, i)) }
+    for s in ["Published: August 13, 2024", "Effective: August 13, 2024"] { let n = page_of_prose.len(); page_of_prose.push(word(s, 60.0, 700.0 - n.to_f64() * 12.0 - 40.0, 10.0, n)) }
+    assert page_of(page_of_prose).ends_with("a book\nPublished: August 13, 2024\nEffective: August 13, 2024")
+    let sheets = [Sheet { words: [word("aaaa", 0.0, 0.0, 8.0, 0), word("bbb", 0.0, 0.0, 10.0, 0), word("ccc", 0.0, 0.0, 12.0, 0)], plain: .None }]
+    assert body_size(sheets) == 10.0
+}
+
+test "letters and points of a line" {
+    assert without_leaders("vor\u{AD}teil\u{AD}") == "vorteil"
+    assert without_leaders("1 Snow . . . . . 17") == "1 Snow 17" && without_leaders("a...b") == "a...b" && without_leaders(" .... ") == "" && without_leaders("x ···· y") == "x y"
+    for yes in ["1", "(a)", "3.2.1", "12)", "ab:", "é"] { assert is_paragraph_number(yes) }
+    for no in ["", "word", "1.a", "(", "3.2.1x", "1..", "§1"] { assert !is_paragraph_number(no) }
+    assert units("aé€😀") == 5 && trimmed(b" \xC2\xA0x ") == (3, 4) && middle([3.0, 1.0, 2.0]) == 2.0 && middle([]) == 0.0 && floor(0.0 - 0.5) == -1 && floor(2.0) == 2
+    assert most_alike([1.0, 2.0, 1.0]) == 2 && most_alike([]) == 0
+}

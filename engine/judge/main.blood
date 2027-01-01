@@ -1,0 +1,1050 @@
+/// Which blocks of a page are its content, called from JavaScript (src/judge.ts). Needs nothing from its host: no files, no network, no clock.
+///
+/// A page comes as the Markdown that the page engine made of it. Every block of it (a paragraph, a heading, a list, a table) is measured: how long it is, how
+/// much of it is links, where it stands, what stands around it and what the page is like as a whole. A small model (trees.blood) says from these numbers how
+/// likely a block is content; it was taught on pages whose content people have marked by hand (engine/judge/README.md). The blocks then stay for which the page
+/// as a whole comes out best.
+namespace judge
+
+/// Numbers that are measured of each block.
+pub const TRAITS: u64 = 70
+/// The last ones of them the host tells: the size of the page, and what it says of itself where nobody sees it (src/judge.ts).
+const FACTS: u64 = 10
+
+/// The traits of every block, for teaching: `TRAITS` numbers a block, where it stands in the text and whether it holds a fact. Tells how many blocks there
+/// are; what `out` has no room for is not written.
+@export("judge_traits")
+pub fn judge_traits(text: [u8], title: [u8], facts: [f32], mut out: [f32]) -> u32 {
+    let page = measure(text, title)
+    let row: [f32; 70] = [0.0; 70]
+    for i in 0..page.blocks.len() {
+        traits(page, facts, i, mut row)
+        let at = i * (TRAITS + 3)
+        if at + TRAITS + 3 <= out.len() {
+            for k in 0..TRAITS { out[at + k] = row[k] }
+            out[at + TRAITS] = page.blocks[i].from.to_f32()
+            out[at + TRAITS + 1] = page.blocks[i].to.to_f32()
+            out[at + TRAITS + 2] = if page.blocks[i].fact { 1.0 } else { 0.0 }
+        }
+    }
+    page.blocks.len().to_u32()
+}
+
+/// The blocks that stay, as Markdown: the content, and whatever else holds a fact people come for (a telephone, an address for mail, hours,
+/// a price that is no link), and whatever would leave a hole in a list. Tells how many letters; when that is more than `out` holds, nothing is written.
+@export("judge_keep")
+pub fn judge_keep(text: [u8], title: [u8], facts: [f32], mut out: [u8]) -> u32 { keep(text, title, facts, mut out).to_u32() }
+
+priv fn keep(text: [u8], title: [u8], facts: [f32], mut out: [u8]) -> u64 {
+    let page = measure(text, title)
+    let said = asked(page, facts)
+    let bar = best_bar(page, said)
+    // (on a shop's page for one of its goods the other prices belong to other goods)
+    let shop = facts.len() > 10 && (facts[7] > 0.0 || facts[10] > 0.0)
+    let stays: Vec<bool> = Vec.with_capacity<bool>(page.blocks.len())
+    for i in 0..page.blocks.len() {
+        let price = !shop && (page.blocks[i].price || (page.blocks[i].words <= 25.0 && ((i > 0 && page.blocks[i - 1].price) || (i + 1 < page.blocks.len() && page.blocks[i + 1].price))))
+        stays.push(said[i] > bar || page.blocks[i].fact || price)
+    }
+    close_holes(page, mut stays)
+    keep_heads(page, mut stays)
+    let answer = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..page.blocks.len() {
+        let b = page.blocks[i]
+        if !stays[i] { continue }
+        if answer.len() > 0 { answer.push_str("\n\n") }
+        answer.push_bytes(text[b.from..b.to])
+    }
+    if answer.len() <= out.len() { let _ = out.copy_bytes(answer) }
+    answer.len()
+}
+
+/// Small blocks in a row are a menu, a list of prices or of hours. One that would go from their middle comes back when most of those around it stay: a list with
+/// holes is worse than a line too many.
+const SMALL: f32 = 40.0
+const ROW: u64 = 6
+const AROUND: u64 = 6
+
+priv fn close_holes(page: Page, mut stays: Vec<bool>) {
+    let n = page.blocks.len()
+    let from: u64 = 0
+    while from < n {
+        if page.blocks[from].words > SMALL {
+            from += 1
+            continue
+        }
+        let to = from
+        while to < n && page.blocks[to].words <= SMALL { to += 1 }
+        if to - from >= ROW {
+            // how many stay up to each place, counted before one comes back
+            let up_to: Vec<u64> = Vec.with_capacity<u64>(to - from + 1)
+            let sum: u64 = 0
+            up_to.push(0)
+            for i in from..to {
+                if stays[i] { sum += 1 }
+                up_to.push(sum)
+            }
+            for i in from..to {
+                if stays[i] { continue }
+                let first = if i >= from + AROUND { i - AROUND } else { from }
+                let last = if i + AROUND + 1 < to { i + AROUND + 1 } else { to }
+                if (up_to[last - from] - up_to[first - from]) * 2 > last - first - 1 { stays[i] = true }
+            }
+        }
+        from = to
+    }
+}
+/// The page's own heading stays, and the one above a block that stays.
+priv fn keep_heads(page: Page, mut stays: Vec<bool>) {
+    let n = page.blocks.len()
+    for k in 0..n {
+        let i = n - 1 - k
+        if stays[i] || page.blocks[i].kind != 1.0 { continue }
+        if page.blocks[i].level == 1.0 || (i + 1 < n && stays[i + 1] && page.blocks[i + 1].kind != 1.0) { stays[i] = true }
+    }
+}
+
+/// Where the bar lies for this page: a block stays when it is more likely content than half of what the page can reach (the choice with the highest F1 to be
+/// expected). One block stays in any case.
+priv fn best_bar(page: Page, said: Vec<f32>) -> f32 {
+    let good: f32 = 0.0
+    let top: f32 = 0.0
+    for i in 0..said.len() {
+        good += said[i] * page.blocks[i].words
+        if said[i] > top { top = said[i] }
+    }
+    good = good / 0.97
+    let reach: f32 = 1.0
+    for _ in 0..12 {
+        let hit: f32 = 0.0
+        let all: f32 = 0.0
+        for i in 0..said.len() {
+            if said[i] > reach / 2.0 {
+                hit += said[i] * page.blocks[i].words
+                all += page.blocks[i].words
+            }
+        }
+        reach = 2.0 * hit / (if all + good > 1.0 { all + good } else { 1.0 })
+    }
+    let bar = reach / 2.0
+    if bar >= top { top * 0.999 } else { bar }
+}
+
+/// The model again, in the order that four blocks can be asked in at once. Of every tree, one behind the other: its questions (which trait of the block, times four, and
+/// the most it may be), and which of its answers are still possible when it is more: all but those between the question and the place in NEXT. Of the answers that are left when all
+/// questions of a tree are put, the first is the one that walking down the tree finds.
+priv const TREES: u64 = 80
+priv const ASKED: u64 = 23
+priv const SAID: u64 = 24
+priv const QUESTION: [u16; 1840] = questions()
+priv const LIMIT: [f32; 1840] = limits()
+priv const LEFT: [u32; 1840] = answers_left()
+priv const ANSWER: [f32; 1920] = answers()
+
+priv fn questions() -> [u16; 1840] {
+    let t: [u16; 1840] = [0; 1840]
+    let n: u64 = 0
+    for i in 0..TRAIT.len() { if TRAIT[i] != LEAF { t[n] = TRAIT[i].to_u16() * 4; n += 1 } }
+    t
+}
+
+priv fn limits() -> [f32; 1840] {
+    let t: [f32; 1840] = [0.0; 1840]
+    let n: u64 = 0
+    for i in 0..TRAIT.len() { if TRAIT[i] != LEAF { t[n] = VALUE[i]; n += 1 } }
+    t
+}
+
+priv fn answers() -> [f32; 1920] {
+    let t: [f32; 1920] = [0.0; 1920]
+    let n: u64 = 0
+    for i in 0..TRAIT.len() { if TRAIT[i] == LEAF { t[n] = VALUE[i]; n += 1 } }
+    t
+}
+
+priv fn answers_left() -> [u32; 1840] {
+    let t: [u32; 1840] = [0; 1840]
+    let n: u64 = 0
+    // Answers of this tree that stand before this place.
+    let before: u32 = 0
+    for i in 0..TRAIT.len() {
+        if i % (ASKED + SAID) == 0 { before = 0 }
+        if TRAIT[i] == LEAF { before += 1; continue }
+        let gone: u32 = 0
+        let k = before
+        for j in i + 1..NEXT[i].to_u64() { if TRAIT[j] == LEAF { gone |= 1u32 << k; k += 1 } }
+        t[n] = ~gone
+        n += 1
+    }
+    t
+}
+
+/// What the model says to every block, from 0 to 1.
+priv fn asked(page: Page, facts: [f32]) -> Vec<f32> {
+    let n = page.blocks.len()
+    let out: Vec<f32> = Vec.with_capacity<f32>(n + 4)
+    let row: [f32; 70] = [0.0; 70]
+    // Every trait of four blocks, side by side.
+    let four: [f32; 280] = [0.0; 280]
+    let every = std.simd.u32x4.splat(0xFFFF_FFFF)
+    let i: u64 = 0
+    while i < n {
+        for k in 0..4u64 {
+            if i + k < n { traits(page, facts, i + k, mut row) }
+            for t in 0..TRAITS { four[t * 4 + k] = row[t] }
+        }
+        let sum = std.simd.f32x4.splat(BASE)
+        for t in 0..TREES {
+            let left = every
+            for q in t * ASKED..t * ASKED + ASKED {
+                let few = std.simd.f32x4.load_slice(four, QUESTION[q].to_u64()) <= std.simd.f32x4.splat(LIMIT[q])
+                left = left & std.simd.u32x4.select(few, every, std.simd.u32x4.splat(LEFT[q]))
+            }
+            let a = left.to_array()
+            let at = t * SAID
+            sum = sum + std.simd.f32x4.from_array([ANSWER[at + a[0].trailing_zeros().to_u64()], ANSWER[at + a[1].trailing_zeros().to_u64()], ANSWER[at + a[2].trailing_zeros().to_u64()], ANSWER[at + a[3].trailing_zeros().to_u64()]])
+        }
+        let four_sums = sum.to_array()
+        for k in 0..4u64 { if i + k < n { out.push(if four_sums[k] < 0.0 { 0.0 } else if four_sums[k] > 1.0 { 1.0 } else { four_sums[k] }) } }
+        i += 4
+    }
+    out
+}
+
+/// One block: where it stands in the text and what was counted in it.
+@derive(Copy)
+struct Block {
+    from: u64 = 0, to: u64 = 0,
+    kind: f32 = 0.0, level: f32 = 0.0, words: f32 = 0.0, letters: f32 = 0.0, lines: f32 = 0.0, links: f32 = 0.0, linked: f32 = 0.0, images: f32 = 0.0, said: f32 = 0.0, commas: f32 = 0.0, digits: f32 = 0.0,
+    upper: f32 = 0.0, bold: f32 = 0.0, money: f32 = 0.0, reach: f32 = 0.0, bars: f32 = 0.0, colon: f32 = 0.0, clutter: f32 = 0.0, replies: f32 = 0.0, title: f32 = 0.0, hash: u64 = 0, head: u64 = NONE, price: bool = false, fact: bool = false,
+}
+const NONE: u64 = 0xffff_ffff
+
+struct Page { blocks: Vec<Block>, before: Vec<f32>, long_before: Vec<f32>, long_after: Vec<f32>, sections: Vec<Section>, section: Vec<u64>, hashes: Vec<u64>, words: f32, letters: f32, linked: f32, said: f32, heads: f32, money: f32, lists: f32, best: f32 }
+/// The blocks between two headings, with the heading.
+@derive(Copy)
+struct Section { words: f32 = 0.0, letters: f32 = 0.0, linked: f32 = 0.0, said: f32 = 0.0, blocks: f32 = 0.0 }
+
+priv fn share(part: f32, all: f32) -> f32 { if all > 0.0 { part / all } else { 0.0 } }
+
+priv fn measure(text: [u8], title: [u8]) -> Page {
+    let known = words_of(title)
+    let page = Page { blocks: [], before: [], long_before: [], long_after: [], sections: [], section: [], hashes: [], words: 0.0, letters: 0.0, linked: 0.0, said: 0.0, heads: 0.0, money: 0.0, lists: 0.0, best: 1.0 }
+    let low = Low { bytes: std.bytes.Bytes.with_capacity(4096), begins: Vec.with_capacity(1024) }
+    let at: u64 = 0
+    while next_block(text, mut at) is .Some(cut) {
+        let b = Block { from: cut.0, to: cut.1 }
+        count(text, mut b, mut low)
+        b.fact = facts_in(text[b.from..b.to]) || (b.words <= 8.0 && day_in(low)) || (b.links > 0.0 && leads_to_map(text[b.from..b.to]))
+        // (one that is a link belongs to something on another page)
+        b.price = (b.money > 0.0 || amount(text[b.from..b.to])) && share(b.linked, b.letters) < 0.3
+        let (clutter, replies) = find_words(low)
+        b.clutter = many(clutter)
+        b.replies = many(replies)
+        b.title = known_share(known, low)
+        b.hash = hash_of(low.bytes)
+        page.blocks.push(b)
+    }
+    let n = page.blocks.len()
+    let head: u64 = NONE
+    let longest: f32 = 0.0
+    page.sections.push(Section {})
+    for i in 0..n {
+        let b = page.blocks[i]
+        if b.kind == 1.0 {
+            head = i
+            page.sections.push(Section {})
+            page.heads += 1.0
+        }
+        if b.kind == 2.0 { page.lists += 1.0 }
+        page.blocks[i].head = head
+        let s = page.sections.len() - 1
+        page.section.push(s)
+        page.sections[s].words += b.words
+        page.sections[s].letters += b.letters
+        page.sections[s].linked += b.linked
+        page.sections[s].said += b.said
+        page.sections[s].blocks += 1.0
+        page.before.push(page.words)
+        page.long_before.push(longest)
+        page.words += b.words
+        page.letters += b.letters
+        page.linked += b.linked
+        page.said += b.said
+        page.money += b.money
+        page.hashes.push(b.hash)
+        if share(b.linked, b.letters) < 0.5 {
+            if b.kind != 1.0 && b.words > longest { longest = b.words }
+            if (b.kind == 0.0 || b.kind == 5.0) && b.words > page.best { page.best = b.words }
+        }
+    }
+    page.hashes.sort()
+    page.long_after = Vec.filled<f32>(n, 0.0)
+    longest = 0.0
+    for k in 0..n {
+        let i = n - 1 - k
+        page.long_after[i] = longest
+        let b = page.blocks[i]
+        if b.kind != 1.0 && b.words > longest && share(b.linked, b.letters) < 0.5 { longest = b.words }
+    }
+    page
+}
+
+/// The numbers of one block, in the order the model knows them.
+priv fn traits(page: Page, facts: [f32], i: u64, mut row: [f32]) {
+    let n = page.blocks.len()
+    let b: view Block = page.blocks[i]
+    let none = Block { kind: -1.0 }
+    let all = if page.words > 0.0 { page.words } else { 1.0 }
+    let head: view Block = if b.head == NONE { none } else { page.blocks[b.head] }
+    let s: view Section = page.sections[page.section[i]]
+    let before: view Block = if i > 0 { page.blocks[i - 1] } else { none }
+    let before_2: view Block = if i > 1 { page.blocks[i - 2] } else { none }
+    let behind: view Block = if i + 1 < n { page.blocks[i + 1] } else { none }
+    let behind_2: view Block = if i + 2 < n { page.blocks[i + 2] } else { none }
+    let around = Section {}
+    let from = if i > 3 { i - 3 } else { 0 }
+    let to = if i + 4 < n { i + 4 } else { n }
+    for k in from..to {
+        let x: view Block = page.blocks[k]
+        around.words += x.words
+        around.letters += x.letters
+        around.linked += x.linked
+        around.said += x.said
+    }
+    row[0] = b.kind
+    row[1] = b.level
+    row[2] = b.words
+    row[3] = share(b.letters, b.words)
+    row[4] = b.lines
+    row[5] = share(b.words, b.lines)
+    row[6] = b.links
+    row[7] = share(b.linked, b.letters)
+    row[8] = b.images
+    row[9] = b.said
+    row[10] = share(b.said, b.words)
+    row[11] = share(b.commas, b.words)
+    row[12] = share(b.digits, b.letters)
+    row[13] = share(b.upper, b.letters)
+    row[14] = b.bold
+    row[15] = b.money
+    row[16] = b.reach
+    row[17] = b.bars
+    row[18] = b.colon
+    row[19] = b.clutter
+    row[20] = share(b.clutter, b.words)
+    row[21] = b.title
+    row[22] = same(page.hashes, b.hash)
+    row[23] = i.to_f32() / n.to_f32()
+    row[24] = i.to_f32()
+    row[25] = (n - 1 - i).to_f32()
+    row[26] = page.before[i] / all
+    row[27] = (all - page.before[i] - b.words) / all
+    row[28] = before.kind
+    row[29] = before.words
+    row[30] = share(before.linked, before.letters)
+    row[31] = before_2.words
+    row[32] = behind.kind
+    row[33] = behind.words
+    row[34] = share(behind.linked, behind.letters)
+    row[35] = behind_2.words
+    row[36] = head.words
+    row[37] = share(head.linked, head.letters)
+    row[38] = head.level
+    row[39] = head.clutter
+    row[40] = head.replies
+    row[41] = if b.head == NONE { i.to_f32() + 100.0 } else { (i - b.head).to_f32() }
+    row[42] = s.words
+    row[43] = share(s.linked, s.letters)
+    row[44] = s.blocks
+    row[45] = s.said
+    row[46] = around.words
+    row[47] = share(around.linked, around.letters)
+    row[48] = around.said
+    row[49] = page.words
+    row[50] = n.to_f32()
+    row[51] = share(page.linked, page.letters)
+    row[52] = share(page.said, page.words)
+    row[53] = page.heads
+    row[54] = page.money
+    row[55] = page.lists
+    row[56] = page.best
+    row[57] = b.words / page.best
+    row[58] = page.long_before[i]
+    row[59] = page.long_after[i]
+    for k in 0..FACTS { row[TRAITS - FACTS + k] = if k < facts.len() { facts[k] } else { 0.0 } }
+}
+
+/// How often this very block stands on the page.
+priv fn same(sorted: Vec<u64>, x: u64) -> f32 {
+    let low: u64 = 0
+    let high = sorted.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if sorted[mid] < x { low = mid + 1 } else { high = mid }
+    }
+    let n: f32 = 0.0
+    while low < sorted.len() && sorted[low] == x && n < 50.0 {
+        n += 1.0
+        low += 1
+    }
+    n
+}
+
+// ---------- blocks ----------
+
+priv fn blank(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+/// The next stretch between empty lines, with a listing from fence to fence in one piece.
+priv fn next_block(d: [u8], mut at: u64) -> Option<(u64, u64)> {
+    while at < d.len() && blank(d[at]) { at += 1 }
+    if at >= d.len() { return .None }
+    let from = at
+    let fence = fenced(d, from)
+    let end = from
+    while at < d.len() {
+        let line = std.bytes.find_byte(d, at, d.len(), '\n')
+        let k = at
+        while k < line && blank(d[k]) { k += 1 }
+        let empty = k == line
+        if empty && !fence { break }
+        let first = at == from
+        if !empty { end = line }
+        let closes = fence && !first && fenced(d, at)
+        at = if line < d.len() { line + 1 } else { line }
+        if closes { break }
+    }
+    .Some((from, end))
+}
+
+priv fn fenced(d: [u8], at: u64) -> bool { at + 3 <= d.len() && (d[at..at + 3].eq(b"```") || d[at..at + 3].eq(b"~~~")) }
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Heading, list, table, listing, quote, picture alone, or a paragraph.
+priv fn kind_of(d: [u8], mut b: Block) {
+    let c = d[b.from]
+    let e = b.to
+    if c == '#' {
+        let i = b.from
+        while i < e && d[i] == '#' { i += 1 }
+        if i - b.from <= 6 && i < e && d[i] == ' ' {
+            b.kind = 1.0
+            b.level = (i - b.from).to_f32()
+        }
+    } else if (c == '-' || c == '*' || c == '+') && b.from + 1 < e && d[b.from + 1] == ' ' {
+        b.kind = 2.0
+    } else if is_digit(c) {
+        let i = b.from
+        while i < e && i < b.from + 4 && is_digit(d[i]) { i += 1 }
+        if i + 1 < e && (d[i] == '.' || d[i] == ')') && d[i + 1] == ' ' { b.kind = 2.0 }
+    } else if c == '|' {
+        b.kind = 3.0
+    } else if fenced(d, b.from) {
+        b.kind = 4.0
+    } else if c == '>' {
+        b.kind = 5.0
+    }
+}
+
+/// What a letter of ASCII is for `count`: part of a word, and then a digit or large; or a blank within a line.
+priv const WORD: u8 = 1
+priv const NUMBER: u8 = 2
+priv const LARGE: u8 = 4
+priv const GAP: u8 = 8
+priv const CLASS: [u8; 256] = classes()
+
+priv fn classes() -> [u8; 256] {
+    let t: [u8; 256] = [0; 256]
+    for i in 0..128u64 {
+        let c = i.to_u8()
+        if is_digit(c) { t[i] = WORD | NUMBER }
+        if c >= 'a' && c <= 'z' { t[i] = WORD }
+        if c >= 'A' && c <= 'Z' { t[i] = WORD | LARGE }
+        if blank(c) && c != '\n' { t[i] = GAP }
+    }
+    t
+}
+
+/// The words of a block in small letters, one blank between two, and where each of them begins.
+struct Low { bytes: std.bytes.Bytes, begins: Vec<u32> }
+
+priv fn Low.begin(mut low: Low) {
+    if low.bytes.len() > 0 { low.bytes.push_byte(' ') }
+    low.begins.push(low.bytes.len().to_u32())
+}
+
+/// How many, as the model knows numbers. Counting one by one it would stop here as well.
+priv fn many(n: u32) -> f32 { std.num.min(n, 16_777_216).to_f32() }
+
+/// Counts what stands in a block, and writes its words into `low`, for the lists of words.
+priv fn count(d: [u8], mut b: Block, mut low: Low) {
+    kind_of(d, mut b)
+    low.bytes.clear()
+    low.begins.clear()
+    let i = b.from
+    let end = b.to
+    let link_end: u64 = 0
+    let in_word = false
+    let line_said = false
+    let (words, letters, lines, links, linked, images) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32)
+    let (said, commas, digits, upper, halves, money_signs, reach, bars) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32)
+    while i < end {
+        let c = d[i]
+        let class = CLASS[c]
+        // Most of a page is one of these two.
+        if class & WORD != 0 {
+            line_said = true
+            if !in_word {
+                if c == 'h' && (stands(d, i, end, b"http://") || stands(d, i, end, b"https://")) {
+                    while i < end && !blank(d[i]) && d[i] != ')' && i != link_end { i += 1 }
+                    continue
+                }
+                words += 1
+                low.begin()
+                in_word = true
+            }
+            let from = i
+            while i < end {
+                let k = CLASS[d[i]]
+                if k & WORD == 0 { break }
+                digits += (k >> 1 & 1).to_u32()
+                upper += (k >> 2 & 1).to_u32()
+                low.bytes.push_byte(if k & LARGE != 0 { d[i] + 32 } else { d[i] })
+                i += 1
+            }
+            letters += (i - from).to_u32()
+            if link_end > 0 { linked += (i - from).to_u32() }
+            continue
+        }
+        if class & GAP != 0 { in_word = false; i += 1; continue }
+        if link_end > 0 && i == link_end {
+            i = after_address(d, i + 1, end)
+            link_end = 0
+            in_word = false
+            continue
+        }
+        if c == '\n' {
+            if line_said { lines += 1 }
+            line_said = false
+            in_word = false
+            i += 1
+            continue
+        }
+        line_said = true
+        if c == '!' && i + 1 < end && d[i + 1] == '[' {
+            let close = closing(d, i + 1, end)
+            if close > 0 && close + 1 < end && d[close + 1] == '(' {
+                images += 1
+                i = after_address(d, close + 1, end)
+                in_word = false
+                continue
+            }
+        }
+        if c == '[' && link_end == 0 {
+            let close = closing(d, i, end)
+            if close > 0 && close + 1 < end && d[close + 1] == '(' {
+                links += 1
+                link_end = close
+                in_word = false
+                i += 1
+                continue
+            }
+        }
+        let size: u64 = if c < 128 { 0 } else { letter(d, i, end) }
+        if size > 0 {
+            if !in_word {
+                words += 1
+                low.begin()
+                in_word = true
+            }
+            letters += 1
+            if link_end > 0 { linked += 1 }
+            if size == 2 && large(c, d[i + 1]) { upper += 1 }
+            for k in i..i + size { low.bytes.push_byte(d[k]) }
+            i += size
+            continue
+        }
+        in_word = false
+        if c == '*' && i + 1 < end && d[i + 1] == '*' {
+            halves += 1
+            i += 2
+            continue
+        }
+        if c == ',' || c == ';' { commas += 1 }
+        if c == '|' || c == 226 || c == 194 { bars += 1 }
+        if (c == '.' || c == '!' || c == '?') && (i + 1 >= end || blank(d[i + 1]) || i + 1 == link_end) { said += 1 }
+        if c == 227 && i + 2 < end && d[i + 1] == 128 && d[i + 2] == 130 { said += 1 }
+        if (c == '$' || c >= 194) && money(d, i, b.from, end) { money_signs += 1 }
+        if c == '@' && i + 1 < end && letter(d, i + 1, end) > 0 { reach += 1 }
+        if c == '+' && i + 1 < end && is_digit(d[i + 1]) { reach += 1 }
+        i += if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+    }
+    if line_said { lines += 1 }
+    b.words = many(words)
+    b.letters = many(letters)
+    b.lines = many(lines)
+    b.links = many(links)
+    b.linked = many(linked)
+    b.images = many(images)
+    b.said = many(said)
+    b.commas = many(commas)
+    b.digits = many(digits)
+    b.upper = many(upper)
+    b.bold = many(halves) * 0.5
+    b.money = many(money_signs)
+    b.reach = many(reach)
+    b.bars = many(bars)
+    let last = end
+    while last > b.from && (blank(d[last - 1]) || d[last - 1] == '*' || d[last - 1] == '_') { last -= 1 }
+    if last > b.from && d[last - 1] == ':' { b.colon = 1.0 }
+    if b.words == 0.0 && b.images > 0.0 { b.kind = 6.0 }
+}
+
+priv fn stands(d: [u8], at: u64, end: u64, word: [u8]) -> bool { at + word.len() <= end && d[at..at + word.len()].eq(word) }
+
+/// The bracket that closes the one at `at`, or 0.
+priv fn closing(d: [u8], at: u64, end: u64) -> u64 {
+    let deep: u64 = 0
+    let i = at
+    while i < end && i < at + 3000 {
+        let c = d[i]
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '[' { deep += 1 }
+        if c == ']' {
+            deep -= 1
+            if deep == 0 { return i }
+        }
+        i += 1
+    }
+    0
+}
+
+/// Behind the address in round brackets that begins at `at`.
+priv fn after_address(d: [u8], at: u64, end: u64) -> u64 {
+    let deep: u64 = 0
+    let i = at
+    while i < end && i < at + 4000 {
+        let c = d[i]
+        if c == '\n' { return i }
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '(' { deep += 1 }
+        if c == ')' {
+            if deep <= 1 { return i + 1 }
+            deep -= 1
+        }
+        i += 1
+    }
+    if i < end { i } else { end }
+}
+
+/// How many bytes the letter here has, 0 when it is none. Signs and pictures beyond the ASCII ones are none.
+priv fn letter(d: [u8], i: u64, end: u64) -> u64 {
+    let c = d[i]
+    if c < 128 { return if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) { 1 } else { 0 } }
+    let size: u64 = if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+    if i + size > end || c < 194 { return 0 }
+    let x = d[i + 1]
+    if c == 194 || size == 4 || (c == 226 && x < 176) || (c == 227 && x == 128) || (c == 239 && x >= 184) { return 0 }
+    size
+}
+
+/// Large letters of two bytes: Latin with marks, Greek, Cyrillic.
+priv fn large(a: u8, b: u8) -> bool { (a == 195 && b <= 158) || (a == 206 && b >= 145 && b <= 169) || (a == 208 && b >= 144 && b <= 175) }
+
+/// A sign of money beside a number: $5, 5 €, £5.
+priv fn money(d: [u8], i: u64, from: u64, end: u64) -> bool {
+    let size: u64 = if d[i] == '$' { 1 } else if d[i] == 194 && i + 1 < end && (d[i + 1] == 163 || d[i + 1] == 165) { 2 } else if d[i] == 226 && i + 2 < end && d[i + 1] == 130 && d[i + 2] >= 160 { 3 } else { 0 }
+    if size == 0 { return false }
+    let k = i + size
+    if k < end && d[k] == ' ' { k += 1 }
+    if k < end && is_digit(d[k]) { return true }
+    let p = if i > from && d[i - 1] == ' ' { i - 1 } else { i }
+    p > from && is_digit(d[p - 1])
+}
+
+// ---------- facts ----------
+
+/// A telephone, an address for mail, or hours from to: what many come to a page for, wherever it stands.
+priv fn facts_in(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        if c == '@' && mail(d, i) { return true }
+        if (is_digit(c) || c == '+') && (i == 0 || !(is_digit(d[i - 1]) || d[i - 1] == '.' || d[i - 1] == '/' || d[i - 1] == '-' || d[i - 1] == '=' || d[i - 1] == '_' || letter(d, i - 1, d.len()) > 0)) {
+            if hours(d, i) || phone(d, i) { return true }
+            while i < d.len() && (is_digit(d[i]) || d[i] == '+') { i += 1 }
+            continue
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn mail(d: [u8], at: u64) -> bool {
+    if at == 0 || letter(d, at - 1, d.len()) == 0 || at + 3 >= d.len() { return false }
+    let i = at + 1
+    while i < d.len() && (letter(d, i, d.len()) == 1 || d[i] == '-') { i += 1 }
+    i > at + 1 && i + 1 < d.len() && d[i] == '.' && letter(d, i + 1, d.len()) == 1
+}
+
+/// Eight to fifteen digits in groups, or in one with a plus or a nought before them. A number with a long fraction is a place on a map.
+priv fn phone(d: [u8], at: u64) -> bool {
+    let digits: u64 = 0
+    let groups: u64 = 1
+    let run: u64 = 0
+    let gap: u64 = 0
+    let dots = true
+    let i = if d[at] == '+' { at + 1 } else { at }
+    while i < d.len() && digits < 17 {
+        let c = d[i]
+        if is_digit(c) {
+            if gap > 0 { groups += 1 }
+            digits += 1
+            run = if gap > 0 { 1 } else { run + 1 }
+            gap = 0
+            if run > 4 && groups == 2 && i >= run && d[i - run] == '.' { return false }
+        } else if c == ' ' || c == '-' || c == '.' || c == '(' || c == ')' || c == '/' {
+            gap += 1
+            if gap > 2 { break }
+            if c != '.' { dots = false }
+        } else {
+            break
+        }
+        i += 1
+    }
+    if dots && run == 3 && groups > 1 { return false } // 12.345.678
+    digits >= 8 && digits <= 15 && (groups >= 3 || d[at] == '+' || d[at] == '0')
+}
+
+/// How many bytes a time of day has that begins here: 9:30, 17.00, 9am, 8:30 pm. 0 when it is none.
+priv fn time_of(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && i < at + 2 && is_digit(d[i]) { i += 1 }
+    if i == at { return 0 }
+    let minutes = i + 2 < d.len() + 0 && (d[i] == ':' || d[i] == '.' || d[i] == 'h') && is_digit(d[i + 1]) && is_digit(d[i + 2]) && (i + 3 >= d.len() || !is_digit(d[i + 3]))
+    if minutes { i += 3 }
+    let k = if i < d.len() && d[i] == ' ' { i + 1 } else { i }
+    if k + 1 < d.len() && ((d[k] | 32) == 'a' || (d[k] | 32) == 'p') && (d[k + 1] | 32) == 'm' { return k + 2 - at }
+    if minutes { i - at } else { 0 }
+}
+
+/// Two times of day with little between them: "9:00 - 17:00", "8.30 bis 18.00", "9am to 5pm".
+priv fn hours(d: [u8], at: u64) -> bool {
+    let one = time_of(d, at)
+    if one == 0 { return false }
+    let i = at + one
+    let end = if i + 9 < d.len() { i + 9 } else { d.len() }
+    while i < end {
+        if is_digit(d[i]) { return time_of(d, i) > 0 }
+        if d[i] == 10 || d[i] == ',' || d[i] == ';' { return false }
+        i += 1
+    }
+    false
+}
+
+/// An address that is linked to a map.
+priv fn leads_to_map(d: [u8]) -> bool {
+    // (every one of them has this word)
+    if std.bytes.find(d, 0, d.len(), b"maps") == d.len() { return false }
+    for name in ["google.com/maps", "maps.google.", "goo.gl/maps", "maps.app.goo.gl", "maps.apple.com"] { if std.bytes.find(d, 0, d.len(), name) < d.len() { return true } }
+    false
+}
+
+/// An amount whose money is written in letters: "4,07 zł", "KSh 9,000", "R739,99".
+priv fn amount(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() {
+        if !is_digit(d[i]) {
+            i += 1
+            continue
+        }
+        let end = i
+        let cents = false
+        while end < d.len() && (is_digit(d[end]) || ((d[end] == '.' || d[end] == ',' || d[end] == ' ') && end + 1 < d.len() && is_digit(d[end + 1]))) {
+            if d[end] == '.' || d[end] == ',' { cents = end + 3 <= d.len() && is_digit(d[end + 1]) && is_digit(d[end + 2]) && (end + 3 == d.len() || !is_digit(d[end + 3])) }
+            end += 1
+        }
+        let to = if i > 0 && d[i - 1] == ' ' { i - 1 } else { i }
+        let from = to
+        while from > 0 && to - from < 4 && (letter(d, from - 1, d.len()) == 1 || d[from - 1] == '.') { from -= 1 }
+        if from < to && (from == 0 || letter(d, from - 1, d.len()) == 0) {
+            if can_be(BEFORE_LENGTHS, d[from..to]) && one_of(BEFORE, d[from..to]) || (cents && d[from..to].eq(b"R")) { return true }
+        }
+        let a = if end < d.len() && d[end] == ' ' { end + 1 } else { end }
+        let b = a
+        while b < d.len() && b - a < 8 && letter(d, b, d.len()) > 0 { b += letter(d, b, d.len()) }
+        if b > a && can_be(BEHIND_LENGTHS, d[a..b]) && one_of(BEHIND, d[a..b]) { return true }
+        i = end
+    }
+    false
+}
+const BEFORE: str = "KSh|Ksh|KSH|KES|Rs|Rs.|USD|EUR|GBP|CHF|AED|Rp|RM|NGN|PLN|INR|SAR|QAR"
+const BEHIND: str = "zł|kr|Kr|Kč|lei|Ft|TL|руб|грн|PLN|EUR|USD|GBP|CHF|SEK|NOK|DKK|CZK|HUF|RON|KES|ZAR|AED|INR|TRY|BRL|MXN|Euro|euro|euros|dollars"
+priv fn one_of(list: str, word: [u8]) -> bool {
+    let l: [u8] = list
+    let from: u64 = 0
+    while from < l.len() {
+        let end = std.bytes.find_byte(l, from, l.len(), '|')
+        if l[from..end].eq(word) { return true }
+        from = end + 1
+    }
+    false
+}
+
+/// The name of a day of the week, among the words as `count` writes them (small letters where they are ASCII).
+priv fn day_in(low: Low) -> bool {
+    let d: [u8] = low.bytes
+    for k in 0..low.begins.len() {
+        let at = low.begins[k].to_u64()
+        let end = if k + 1 < low.begins.len() { low.begins[k + 1].to_u64() - 1 } else { d.len() }
+        if end - at > 3 && can_be(DAY_LENGTHS, d[at..end]) && one_of(DAYS, d[at..end]) { return true }
+    }
+    false
+}
+/// By first letter, a bit for every length that a word of the list has: nearly every other word is ruled out by it.
+priv const DAY_LENGTHS: [u32; 256] = word_lengths(DAYS)
+priv const BEFORE_LENGTHS: [u32; 256] = word_lengths(BEFORE)
+priv const BEHIND_LENGTHS: [u32; 256] = word_lengths(BEHIND)
+
+priv fn word_lengths(list: str) -> [u32; 256] {
+    let t: [u32; 256] = [0; 256]
+    let d: [u8] = list
+    let from: u64 = 0
+    for i in 0..d.len() + 1 {
+        if i < d.len() && d[i] != '|' { continue }
+        t[d[from]] |= 1u32 << ((i - from) & 31).to_u32()
+        from = i + 1
+    }
+    t
+}
+
+@inline
+priv fn can_be(lengths: [u32; 256], word: [u8]) -> bool { (lengths[word[0]] >> (word.len() & 31).to_u32()) & 1 != 0 }
+const DAYS: str = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekdays|weekends|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|lunes|martes|miércoles|jueves|viernes|sábado|sábados|domingo|domingos|lunedì|martedì|mercoledì|giovedì|venerdì|sabato|domenica|segunda|terça|feira|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|poniedziałek|wtorek|środa|Środa|czwartek|piątek|sobota|niedziela|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag|mandag|tirsdag|lørdag|søndag|maanantai|tiistai|keskiviikko|torstai|perjantai|lauantai|sunnuntai|hétfő|kedd|szerda|csütörtök|péntek|szombat|vasárnap|pondělí|úterý|středa|čtvrtek|pátek|neděle|pazartesi|çarşamba|perşembe|cuma|cumartesi|senin|selasa|rabu|kamis|jumat|sabtu|понедельник|вторник|среда|четверг|пятница|суббота|воскресенье|Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье|Δευτέρα|Τρίτη|Τετάρτη|Πέμπτη|Παρασκευή|Σάββατο|Κυριακή"
+
+// ---------- words ----------
+
+/// A number that only the same letters give, eight of them at a time.
+@overflow(wrap)
+priv fn hash_of(d: [u8]) -> u64 {
+    let h: u64 = d.len() * 0x9E37_79B9_7F4A_7C15
+    let i: u64 = 0
+    while i + 8 <= d.len() {
+        h = (h ^ std.bytes.load_u64_le(d, i)) * 0xD6E8_FEB8_6659_FD93
+        h = h ^ h >> 32
+        i += 8
+    }
+    let rest: u64 = 0
+    while i < d.len() { rest = rest << 8 | d[i].to_u64(); i += 1 }
+    h = (h ^ rest) * 0xD6E8_FEB8_6659_FD93
+    h ^ h >> 32
+}
+
+/// The words of the title with three bytes and more, as numbers in order, and the letters that one of them begins with.
+struct Known { words: Vec<u64>, begins: u64 = 0 }
+
+priv fn words_of(title: [u8]) -> Known {
+    let known = Known { words: [] }
+    if title.len() == 0 { return known }
+    let b = Block { from: 0, to: title.len() }
+    let low = Low { bytes: std.bytes.Bytes.with_capacity(title.len() + 1), begins: [] }
+    count(title, mut b, mut low)
+    let d: [u8] = low.bytes
+    for k in 0..low.begins.len() {
+        let at = low.begins[k].to_u64()
+        let end = if k + 1 < low.begins.len() { low.begins[k + 1].to_u64() - 1 } else { d.len() }
+        if end - at < 3 { continue }
+        known.words.push(hash_of(d[at..end]))
+        known.begins |= 1u64 << (d[at] & 63).to_u64()
+    }
+    known.words.sort()
+    known
+}
+
+/// How many of a block's words the title has as well.
+priv fn known_share(known: Known, low: Low) -> f32 {
+    if known.words.len() == 0 { return 0.0 }
+    let d: [u8] = low.bytes
+    let hit: u32 = 0
+    let all: u32 = 0
+    for k in 0..low.begins.len() {
+        if all == 300 { break }
+        let at = low.begins[k].to_u64()
+        let end = if k + 1 < low.begins.len() { low.begins[k + 1].to_u64() - 1 } else { d.len() }
+        if end - at < 3 { continue }
+        all += 1
+        if known.begins >> (d[at] & 63).to_u64() & 1 != 0 && same(known.words, hash_of(d[at..end])) > 0.0 { hit += 1 }
+    }
+    share(many(hit), many(all))
+}
+
+/// Both lists of words, looked for at once: a word is found by its first two bytes. CLUTTER stands first; words are numbered from 1.
+priv const LISTED: u64 = 155
+priv const OF_CLUTTER: u64 = 144
+priv const WORD_AT: [u16; 156] = word_places(false)
+priv const WORD_SIZE: [u16; 156] = word_places(true)
+/// The first word of a slot, and the next one of the same slot; 0 when there is none.
+priv const FIRST: [u8; 256] = first_words()
+priv const MORE: [u8; 156] = more_words()
+
+priv fn word_places(sizes: bool) -> [u16; 156] {
+    let t: [u16; 156] = [0; 156]
+    let n: u64 = 1
+    for list in [CLUTTER, REPLIES] {
+        let d: [u8] = list
+        let from: u64 = 0
+        for i in 0..d.len() + 1 {
+            if i < d.len() && d[i] != '|' { continue }
+            t[n] = if sizes { (i - from).to_u16() } else { from.to_u16() }
+            n += 1
+            from = i + 1
+        }
+    }
+    t
+}
+
+priv fn listed(word: u64, k: u64) -> u8 {
+    let d: [u8] = if word <= OF_CLUTTER { CLUTTER } else { REPLIES }
+    d[WORD_AT[word].to_u64() + k]
+}
+
+priv fn first_words() -> [u8; 256] {
+    let t: [u8; 256] = [0; 256]
+    for w in 1..LISTED + 1 {
+        let s = slot(listed(w, 0), listed(w, 1))
+        if t[s] == 0 { t[s] = w.to_u8() }
+    }
+    t
+}
+
+priv fn more_words() -> [u8; 156] {
+    let t: [u8; 156] = [0; 156]
+    for w in 1..LISTED + 1 {
+        let s = slot(listed(w, 0), listed(w, 1))
+        for next in w + 1..LISTED + 1 { if t[w] == 0 && slot(listed(next, 0), listed(next, 1)) == s { t[w] = next.to_u8() } }
+    }
+    t
+}
+
+priv fn slot(a: u8, b: u8) -> u64 { ((a.to_u32() * 33 + b.to_u32()) & 255).to_u64() }
+
+/// How often a word of CLUTTER begins at the beginning of a word of the block, and how often one of REPLIES.
+priv fn find_words(low: Low) -> (u32, u32) {
+    let d: [u8] = low.bytes
+    let clutter: u32 = 0
+    let replies: u32 = 0
+    for k in 0..low.begins.len() {
+        let at = low.begins[k].to_u64()
+        if at + 1 >= d.len() { break }
+        let w = FIRST[slot(d[at], d[at + 1])].to_u64()
+        let (is_clutter, is_reply) = (false, false)
+        while w != 0 {
+            let size = WORD_SIZE[w].to_u64()
+            if at + size <= d.len() {
+                let i: u64 = 0
+                while i < size && d[at + i] == listed(w, i) { i += 1 }
+                if i == size { if w <= OF_CLUTTER { is_clutter = true } else { is_reply = true } }
+            }
+            w = MORE[w].to_u64()
+        }
+        if is_clutter { clutter += 1 }
+        if is_reply { replies += 1 }
+    }
+    (clutter, replies)
+}
+
+/// Words of what stands beside the content, in small letters as `count` writes them.
+const CLUTTER: str = "share|tweet|facebook|whatsapp|pinterest|linkedin|instagram|teilen|partager|compartir|condividi|follow us|folgen|suivez|join us|subscribe|newsletter|sign up|signup|abonnieren|abonnez|suscr|iscriviti|mailing list|your email|related|you may also|you might also|more from|more like|recommended|similar|articles similaires|relacionad|correlati|see also|read next|up next|keep reading|further reading|trending|popular|most read|latest|recent posts|comment|reply|replies|kommentar|commentaire|comentario|leave a|log in|login|cookie|consent|privacy|terms of|imprint|impressum|datenschutz|disclaimer|copyright|all rights reserved|alle rechte|sign in|register|create account|my account|anmelden|forgot password|read more|learn more|continue reading|view all|see all|show more|load more|weiterlesen|mehr erfahren|lire la suite|find out more|click here|advert|sponsored|promotion|anzeige|affiliate|tags|tagged|categor|filed under|topics|written by|posted by|author|updated|published|min read|minutes ago|hours ago|days ago|views|likes|add to cart|add to bag|buy now|in den warenkorb|wishlist|checkout|shipping|delivery|returns|in stock|sold out|quantity|contact|call us|opening hours|get in touch|download|app store|google play|menu|home|about us|skip to|back to top|sitemap|navigation|search|filter|sort by|showing|results|rating|review|stars|verified|helpful|faq|question|answer|support"
+const REPLIES: str = "comment|reply|replies|kommentar|commentaire|comentario|leave a|log in|login|discussion|thoughts on"
+
+test "a page falls into blocks at its empty lines, a listing stays in one piece" {
+    let page = measure("# Title\n\nOne two three.\n\n- a\n- b\n \n```\nx = 1\n\ny = 2\n```\nafter\n", "Title")
+    assert page.blocks.len() == 5
+    assert page.blocks[0].kind == 1.0 && page.blocks[0].level == 1.0 && page.blocks[0].title == 1.0
+    assert page.blocks[2].kind == 2.0 && page.blocks[2].lines == 2.0
+    assert page.blocks[3].kind == 4.0 && page.blocks[3].lines == 4.0
+    assert page.blocks[4].words == 1.0 && page.blocks[4].head == 0
+}
+
+test "amounts with their money in letters, days, addresses on a map" {
+    assert amount("4,07 zł") && amount("KSh 9,000") && amount("R739,99") && amount("from 1 250 kr") && amount("Rs. 500") && amount("12 EUR")
+    assert !amount("R2 D2") && !amount("R134 gas") && !amount("12 euroclear") && !amount("BMW 320") && !amount("in 2024 people") && !amount("krona 5")
+    let page = measure("Sunday: Closed\n\n[12 High Street](https://www.google.com/maps/place/x)\n\nThe long story of a Sunday that began like any other one\n\nmon ami", "")
+    assert page.blocks[0].fact && page.blocks[1].fact && !page.blocks[2].fact && !page.blocks[3].fact
+}
+
+test "a list keeps no holes, and a heading stays with what stands under it" {
+    let text = std.bytes.Bytes.new()
+    for i in 0..12 { text.push_str("Dish number $i\n\n") }
+    let page = measure(text, "")
+    let stays: Vec<bool> = []
+    for i in 0..12 { stays.push(i % 3 != 1) }
+    close_holes(page, mut stays)
+    for i in 0..12 { assert stays[i] }
+    for i in 0..12 { stays[i] = i < 3 }
+    close_holes(page, mut stays)
+    for i in 3..12 { assert !stays[i] }
+    let two = measure("# The page\n\n[a](/a)\n\n### Opening hours\n\n9:00 - 17:00\n\n### Others\n\n[b](/b)", "")
+    let kept: Vec<bool> = [false, false, false, true, false, false]
+    keep_heads(two, mut kept)
+    assert kept[0] && !kept[1] && kept[2] && kept[3] && !kept[4] && !kept[5]
+}
+
+test "what is counted in a block" {
+    let page = measure("Read **[more here](https://a.example/b_(c))** now, 5 € or $7. ![a cat](/cat.png) Größe!", "")
+    let b = page.blocks[0]
+    assert b.words == 8.0
+    assert b.links == 1.0 && b.linked == 8.0 && b.images == 1.0
+    assert b.money == 2.0 && b.digits == 2.0 && b.bold == 1.0
+    assert b.said == 2.0 && b.commas == 1.0 && b.upper == 2.0
+}
+
+test "facts are telephones, mails and hours, not places on a map, numbers or years" {
+    for yes in ["Call 020 7946 0958", "+441179298009", "Open 9:00 - 17:00", "9am to 5pm", "Mo-Fr 8.30 bis 18.00 Uhr", "mail a.b@c.example", "(503) 228-7281", "503.228.7281"] { assert facts_in(yes) }
+    for no in ["53.3557053, 6.2646774", "1753771557121", "2019 - 2024", "v1.2.3", "10.000 - 20.000", "at 12.30", "@home", "a@b", "12.345.678", ""] { assert !facts_in(no) }
+}
+
+test "content stays, clutter goes, and what holds a fact stays with it" {
+    let text = "# How bread is made\n\nBread is made of flour, water, salt and time. The dough rests for a night, and in the morning it is shaped, scored and baked until its crust sings. Nobody can hurry it.\n\nThe flour matters more than the oven. A strong flour holds the gas, a weak one lets it go, and the loaf falls flat. Ask your miller which one to take.\n\n[Home](/) [Shop](/shop) [Login](/login)\n\nShare on Facebook\n\nCall us: 020 7946 0958"
+    let out: [u8; 1000] = [0; 1000]
+    let none: [f32; 0] = []
+    let n = keep(text, "How bread is made", none, mut out)
+    let said = std.bytes.to_str(out[..n]) ?? ""
+    assert said.starts_with("# How bread is made") && said.contains("The flour matters") && said.ends_with("020 7946 0958")
+    let small: [u8; 10] = [7; 10]
+    assert keep(text, "How bread is made", none, mut small) == n && small[0] == 7
+    assert keep("", "", none, mut out) == 0
+}
+
+/// The model as it is written down: from question to question. `asked` has to say the same.
+priv fn walked(row: [f32]) -> f32 {
+    let sum: f32 = BASE
+    for t in 0..ROOT.len() {
+        let i = ROOT[t].to_u64()
+        while TRAIT[i] != LEAF { i = if row[TRAIT[i].to_u64()] <= VALUE[i] { i + 1 } else { NEXT[i].to_u64() } }
+        sum += VALUE[i]
+    }
+    if sum < 0.0 { 0.0 } else if sum > 1.0 { 1.0 } else { sum }
+}
+
+test "four blocks at once are told the same as each alone" {
+    for t in 0..ROOT.len() { assert ROOT[t].to_u64() == t * (ASKED + SAID) }
+    let text = "# One\n\nTwo words here. [Three](https://example.org) and four, five.\n\n- six\n- seven $8\n\nShare this: call +49 30 1234567\n\n## Related\n\n[Nine](a) [ten](b)\n\n" .repeat(3)
+    let page = measure(text, "One two")
+    let row: [f32; 70] = [0.0; 70]
+    for most in [0.0f32, 3.0, 800.0] {
+        let facts: Vec<f32> = [most, most * 2.0, 1.0, 0.0, most, 0.5, 0.0, 0.0, 7.0, most]
+        let all = asked(page, facts)
+        for i in 0..page.blocks.len() {
+            traits(page, facts, i, mut row)
+            assert all[i] == walked(row)
+        }
+    }
+}

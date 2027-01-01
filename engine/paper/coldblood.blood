@@ -1,0 +1,61 @@
+/// The way in from JavaScript (src/pdf.ts): a PDF in, its pages as Markdown out. Sealed: no files, no network, no clock. Everything else in this folder is bloodparse
+/// (https://github.com/doug-andrade/bloodparse, Apache-2.0), unchanged: its own reader of PDFs, its tables and its Markdown, without PDFium, OCR and Office; see NOTICE.
+namespace bloodparse;
+
+/// Reads `most` pages behind the first `first`. The answer: "+" and how many pages the file has, and then those pages, a zero byte before each. A page that bloodparse's reader does not
+/// understand in full is a single byte 1, for the older engine to read. A lone "-" when that is so for the file as a whole. Tells how long the answer is; when that is more than `out`
+/// holds, nothing is written.
+@export("paper_read")
+pub fn paper_read(data: [u8], mut out: [u8], first: u32, most: u32) -> u32 {
+    let all = std.bytes.Bytes.new()
+    provide { std.tasks.PoolTasks, std.sys.Fs.Empty } {
+        if !read_paper(data, first, most, mut all) {
+            all.clear()
+            all.push_byte('-')
+        }
+    }
+    if all.len() <= out.len() { let _ = out.copy_bytes(all) }
+    all.len().to_u32()
+}
+
+/// `read_document_alone` and `lay_out_document` of parser.blood without a model for tables, for a part of the pages, and without giving up a whole document for one page.
+priv fn read_paper(data: [u8], first: u32, most: u32, mut all: std.bytes.Bytes) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
+    let config = LiteParseConfig { ocr_enabled: false, output_format: .Markdown, image_mode: .Off, normalize_punctuation: false, quiet: true, pages_unused: true, details_unused: true, max_pages: most.to_u64() }
+    let input = PdfInput.Bytes(data)
+    // (opened first: what it refuses as a whole costs nearly nothing then)
+    let opened: Option<Option<OwnFile>> = try OwnFile.open(input, config)
+    let .Some(.Some(own)) = move opened else { return false }
+    if checked_pages(input, config) is .Some(s) && s.is_suspicious() { return false }
+    let bookmarks = own.bookmarks.clone()
+    let wanted: Set<u32> = Set.new()
+    for number in first + 1..first + most + 1 { let _ = wanted.insert(number) }
+    let parts = provide { SystemAngle.Of(.Short) } { own.read_parts(input, config, .Some(wanted), most.to_u64(), false) }
+    if parts.pages.is_empty() { return false }
+    let total = parts.total_pages
+    let pages: Vec<Page> = []
+    let geometries: Map<u64, PageGeometry> = Map.new()
+    for p in move parts.pages {
+        geometries.insert(p.page.page_number, p.geometry)
+        pages.push(p.page)
+    }
+    pages.sort_by { a, b => a.page_number.cmp(b.page_number) }
+    let outline = outline_on_pages(bookmarks, geometries)
+    filter_content(mut pages, config)
+    let parsed: Vec<ParsedPage> = []
+    for p in move pages {
+        let laid = lay_out_page(move p, true, true, false)
+        parsed.push(move laid.page)
+    }
+    let _ = apply_layout(mut parsed, outline, config, true)
+    leave_out_page_numbers(mut parsed, total == 1)
+    all.push_str("+$total")
+    let k: u64 = 0
+    for number in first + 1..std.num.min(first + most, total) + 1 {
+        all.push_byte(0)
+        if k < parsed.len() && parsed[k].page_number == number.to_u64() {
+            all.push_str(parsed[k].markdown.replace("\u{0}", "").replace("<u>", "").replace("</u>", ""))
+            k += 1
+        } else { all.push_byte(1) }
+    }
+    true
+}

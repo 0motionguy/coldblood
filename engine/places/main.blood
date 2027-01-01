@@ -1,0 +1,509 @@
+/// Where the words of the deep look may stand in a program, called from JavaScript (src/drill.ts). Needs nothing from its host: no files, no network, no clock.
+///
+/// One walk over the program, sixteen letters at a time. Each word is known by three letters of it, and all of them are asked for at once: they lie in eight
+/// groups, and six small tables tell for the lower and the upper half of each of the three letters which groups have it. Only where a group has all three it is
+/// looked at. A pattern of the look then decides what stands there, so a place too many costs a moment and nothing else; a place too few would be a fault, and
+/// test/drill.test.ts holds this walk against the patterns alone.
+namespace places
+
+// What stands there, in the order of ASKS in src/drill.ts.
+const FETCH: u32 = 0
+const CALL: u32 = 1
+const TEMPLATE: u32 = 2
+const TEXT: u32 = 3
+const MADE: u32 = 4
+const HOST: u32 = 5
+const WORD: u32 = 6
+const NAVIGATOR: u32 = 7
+const OPEN: u32 = 8
+const WASM: u32 = 9
+const CONTEXT: u32 = 10
+const VERSION: u32 = 11
+const NAMED: u32 = 12
+const SENTRY: u32 = 13
+const BANNER: u32 = 14
+const QUESTION: u32 = 15
+const OPERATION: u32 = 16
+const SERVER: u32 = 17
+const PATH: u32 = 18
+const FILE: u32 = 19
+const PARTS: u32 = 20
+
+// Made by table.mjs.
+const LOW_1: [u8; 16] = [160, 0, 228, 64, 8, 146, 17, 160, 0, 98, 68, 0, 40, 0, 79, 138]
+const HIGH_1: [u8; 16] = [0, 0, 175, 0, 2, 0, 253, 107, 0, 0, 0, 0, 0, 0, 0, 0]
+const LOW_2: [u8; 16] = [0, 72, 82, 15, 131, 19, 34, 48, 40, 65, 128, 0, 0, 96, 14, 136]
+const HIGH_2: [u8; 16] = [0, 0, 226, 0, 73, 66, 61, 118, 0, 0, 0, 0, 0, 0, 0, 0]
+const LOW_3: [u8; 16] = [220, 147, 132, 230, 176, 229, 128, 197, 160, 130, 138, 129, 132, 130, 128, 139]
+const HIGH_3: [u8; 16] = [128, 0, 212, 138, 130, 134, 223, 248, 0, 0, 128, 0, 0, 0, 0, 0]
+
+/// Writes one number for each place, its lowest byte first: what it may be in the upper five bits, where it stands in the lower 27. Within one kind the places
+/// rise. Tells how many there are; what `out` has no room for is counted all the same, and the caller asks again with more.
+@export("places_find")
+pub fn places_find(d: [u8], mut out: [u8]) -> u32 { walk(d, mut out).to_u32() }
+
+/// The walk itself.
+priv fn walk(d: [u8], mut out: [u8]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    let len = d.len()
+    if len >= 18 {
+        let low_1 = std.simd.u8x16.from_array(LOW_1)
+        let high_1 = std.simd.u8x16.from_array(HIGH_1)
+        let low_2 = std.simd.u8x16.from_array(LOW_2)
+        let high_2 = std.simd.u8x16.from_array(HIGH_2)
+        let low_3 = std.simd.u8x16.from_array(LOW_3)
+        let high_3 = std.simd.u8x16.from_array(HIGH_3)
+        let half = std.simd.u8x16.splat(15)
+        let four = std.simd.u8x16.splat(4)
+        let last = len - 18
+        while i <= last {
+            let one = std.simd.u8x16.load(d, i)
+            let two = std.simd.u8x16.load(d, i + 1)
+            let three = std.simd.u8x16.load(d, i + 2)
+            let groups = std.simd.u8x16.swizzle(low_1, one & half)
+                & std.simd.u8x16.swizzle(high_1, one >> four)
+                & std.simd.u8x16.swizzle(low_2, two & half)
+                & std.simd.u8x16.swizzle(high_2, two >> four)
+                & std.simd.u8x16.swizzle(low_3, three & half)
+                & std.simd.u8x16.swizzle(high_3, three >> four)
+            let bits: u32 = (groups != 0).bitmask()
+            while bits != 0 {
+                look(d, i + bits.trailing_zeros().to_u64(), mut out, mut n)
+                bits = bits & (bits - 1)
+            }
+            i += 16
+        }
+    }
+    while i < len {
+        look(d, i, mut out, mut n)
+        i += 1
+    }
+    n
+}
+
+priv fn put(mut out: [u8], mut n: u64, kind: u32, at: u64) {
+    let p = n * 4
+    if p + 4 <= out.len() {
+        let x = (kind << 27) | at.to_u32()
+        out[p] = (x & 255).to_u8()
+        out[p + 1] = ((x >> 8) & 255).to_u8()
+        out[p + 2] = ((x >> 16) & 255).to_u8()
+        out[p + 3] = (x >> 24).to_u8()
+    }
+    n += 1
+}
+
+/// Whether `word` stands here.
+priv fn here(d: [u8], at: u64, word: [u8]) -> bool {
+    let end = at + word.len()
+    end <= d.len() && d[at..end].eq(word)
+}
+
+/// Whether `word` stands so that these are its letters from the `back`th on.
+priv fn around(d: [u8], at: u64, back: u64, word: [u8]) -> bool {
+    at >= back && here(d, at - back, word)
+}
+
+/// Whether `word` ends right before `at`.
+priv fn ends(d: [u8], at: u64, word: [u8]) -> bool {
+    at >= word.len() && here(d, at - word.len(), word)
+}
+
+/// The same as `here`, large letters as small ones.
+priv fn like(d: [u8], at: u64, word: [u8]) -> bool {
+    if at + word.len() > d.len() { return false }
+    for i in 0..word.len() {
+        if (d[at + i] | 32) != (word[i] | 32) { return false }
+    }
+    true
+}
+
+/// `\w` of a pattern.
+priv fn named(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// `[\w$-]` of a pattern.
+priv fn letter(c: u8) -> bool {
+    named(c) || c == '$' || c == '-'
+}
+
+/// `\s` of a pattern, as far as one byte can be one.
+priv fn blank(c: u8) -> bool {
+    c == ' ' || (c >= 9 && c <= 13) || c == 160
+}
+
+/// `\b` of a pattern before a letter.
+priv fn edge(d: [u8], at: u64) -> bool {
+    at == 0 || !named(d[at - 1])
+}
+
+/// Whether a quote stands at `at`, with a letter from `low` to `high` behind it; one blank may stand before it.
+priv fn said(d: [u8], at: u64, low: u8, high: u8) -> bool {
+    let i = at
+    if i < d.len() && blank(d[i]) { i += 1 }
+    i + 1 < d.len() && d[i] == '"' && d[i + 1] >= low && d[i + 1] <= high
+}
+
+/// One place where a group has the three letters: which word it is, if any.
+priv fn look(d: [u8], at: u64, mut out: [u8], mut n: u64) {
+    if at + 2 >= d.len() { return }
+    let a = d[at]
+    let b = d[at + 1]
+    let c = d[at + 2]
+    if a == '"' || a == '\'' || a == '`' {
+        quoted(d, at, mut out, mut n)
+        return
+    }
+    if a == '.' {
+        dot(d, at, mut out, mut n)
+        return
+    }
+    if a == 'e' {
+        if b == 'w' && c == ' ' {
+            if at >= 1 && d[at - 1] == 'n' && edge(d, at - 1) && made(d, at + 3) { put(mut out, mut n, MADE, at - 1) }
+        } else if b == 'r' && c == 'a' {
+            if around(d, at, 2, b"operation") && edge(d, at - 2) && (here(d, at + 7, b":") || here(d, at + 7, b"Name:") || here(d, at + 7, b"Kind:")) { put(mut out, mut n, OPERATION, at - 2) }
+        } else if b == '/' && c == 'v' {
+            if around(d, at, 7, b"realtime/v1") { put(mut out, mut n, WORD, at - 7) }
+        }
+        return
+    }
+    if a == 'o' {
+        if b == 'n' && c == ':' && around(d, at, 5, b"version:") && edge(d, at - 5) && said(d, at + 3, '0', '9') { put(mut out, mut n, VERSION, at - 5) }
+        return
+    }
+    if a == 't' {
+        if b == 'h' && c == ':' {
+            if around(d, at, 2, b"path:") && edge(d, at - 2) && said(d, at + 3, '/', '/') { put(mut out, mut n, PATH, at - 2) }
+        } else if b == 'C' && c == 'o' {
+            if around(d, at, 2, b"getContext(") { put(mut out, mut n, CONTEXT, at + 1) }
+        }
+        return
+    }
+    if a == 'j' {
+        if b == 's' && (c == '"' || c == '\'' || c == '`' || c == '\\') {
+            if at >= 1 && d[at - 1] == '.' { put(mut out, mut n, FILE, at - 1) }
+            else if at >= 2 && d[at - 1] == 'm' && d[at - 2] == '.' { put(mut out, mut n, FILE, at - 2) }
+        } else if b == 'q' && edge(d, at) && here(d, at, b"jquery") {
+            put(mut out, mut n, NAMED, at)
+        }
+        return
+    }
+    if a == 'f' {
+        if edge(d, at) && here(d, at, b"fetch(") { put(mut out, mut n, FETCH, at) }
+        return
+    }
+    if a == '/' {
+        if b == '*' {
+            if remarked(d, at + 2) { put(mut out, mut n, BANNER, at) }
+        } else if here(d, at, b"/signalr") {
+            put(mut out, mut n, WORD, at)
+        }
+        return
+    }
+    if a == 'r' {
+        if b == 'y' && c == ' ' {
+            if around(d, at, 3, b"query ") && edge(d, at - 3) && at + 3 < d.len() && named(d[at + 3]) { put(mut out, mut n, QUESTION, at - 3) }
+        } else if around(d, at, 11, b"createServerReference") {
+            put(mut out, mut n, SERVER, at - 11)
+        }
+        return
+    }
+    if a == 'u' {
+        if around(d, at, 1, b"mutation ") && edge(d, at - 1) { put(mut out, mut n, QUESTION, at - 1) }
+        return
+    }
+    if a == 'b' {
+        if b == 's' {
+            if around(d, at, 2, b"subscription ") && edge(d, at - 2) { put(mut out, mut n, QUESTION, at - 2) }
+        } else if around(d, at, 2, b"WebAssembly.") && (here(d, at + 10, b"instantiate") || here(d, at + 10, b"compile")) {
+            put(mut out, mut n, WASM, at - 2)
+        }
+        return
+    }
+    if a == 'v' {
+        if b == 'i' {
+            if around(d, at, 2, b"navigator.") && (here(d, at + 8, b"gpu.") || here(d, at + 8, b"serviceWorker.") || here(d, at + 8, b"credentials.")) { put(mut out, mut n, NAVIGATOR, at - 2) }
+        } else if around(d, at, 2, b"livekit") {
+            put(mut out, mut n, WORD, at - 2)
+        }
+        return
+    }
+    if a == 'E' {
+        if b == 'R' {
+            if around(d, at, 1, b"VERSION") && edge(d, at - 1) { put(mut out, mut n, NAMED, at - 1) }
+        } else if around(d, at, 1, b"REVISION") && edge(d, at - 1) {
+            put(mut out, mut n, NAMED, at - 1)
+        }
+        return
+    }
+    if a == 'l' {
+        if b == 'C' {
+            if around(d, at, 4, b"modelContext") { put(mut out, mut n, CONTEXT, at + 1) }
+        } else if around(d, at, 6, b"graphql-transport-ws") {
+            put(mut out, mut n, WORD, at - 6)
+        }
+        return
+    }
+    if a == 'y' {
+        if b == '.' {
+            if around(d, at, 5, b"sentry.javascript.") { put(mut out, mut n, SENTRY, at - 5) }
+        } else if b == 's' {
+            if around(d, at, 4, b"partysocket") { put(mut out, mut n, WORD, at - 4) }
+        } else if here(d, at, b"y-websocket") || here(d, at, b"y-protocols") {
+            put(mut out, mut n, WORD, at)
+        }
+        return
+    }
+    if a == 'n' {
+        if b == 'B' {
+            if around(d, at, 12, b"HubConnectionBuilder") { put(mut out, mut n, WORD, at - 12) }
+        } else if around(d, at, 5, b"ActionCable") || around(d, at, 5, b"actioncable") {
+            put(mut out, mut n, WORD, at - 5)
+        }
+        return
+    }
+    if a == 's' {
+        if around(d, at, 4, b"nexus-websocket") { put(mut out, mut n, WORD, at - 4) }
+        return
+    }
+    if a == 'i' {
+        if around(d, at, 5, b"centrifuge") { put(mut out, mut n, WORD, at - 5) }
+        return
+    }
+    if a == 'p' && here(d, at, b"phx_join") { put(mut out, mut n, WORD, at) }
+}
+
+/// Behind the beginning of a remark: `!`, or a mark like `@license` after blanks and stars.
+priv fn remarked(d: [u8], from: u64) -> bool {
+    if d[from] == '!' { return true }
+    let i = from
+    while i < d.len() && i < from + 12 && (blank(d[i]) || d[i] == '*') { i += 1 }
+    i < d.len() && d[i] == '@'
+}
+
+/// `new Worker(`, `new window.WebSocket(`: behind "new " one of the things the look asks about.
+priv fn made(d: [u8], from: u64) -> bool {
+    let start = from
+    let i = name_end(d, from)
+    if i < d.len() && d[i] == '.' && i > from && i - from <= 10 {
+        start = i + 1
+        i = name_end(d, start)
+    }
+    if i >= d.len() || d[i] != '(' { return false }
+    let name = d[start..i]
+    (i - start >= 9 && ends(d, i, b"WebSocket"))
+        || name.eq(b"Worker")
+        || name.eq(b"SharedWorker")
+        || name.eq(b"RTCPeerConnection")
+        || name.eq(b"BroadcastChannel")
+        || name.eq(b"WebTransport")
+        || name.eq(b"EventSource")
+        || name.eq(b"Pusher")
+}
+
+priv fn name_end(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && i < from + 40 && named(d[i]) { i += 1 }
+    i
+}
+
+/// What may begin with a dot: a part of an address, `.open(`, `.u=` of a webpack program.
+priv fn dot(d: [u8], at: u64, mut out: [u8], mut n: u64) {
+    let c = d[at + 1]
+    let word: u64 = 0
+    if c == 'c' {
+        if here(d, at, b".com") { word = 4 } else if here(d, at, b".cloud") { word = 6 }
+    } else if c == 'o' {
+        if here(d, at, b".open(") {
+            let from = if at > 0 && d[at - 1] == '?' { at - 1 } else { at }
+            if ends(d, from, b"indexedDB") || ends(d, from, b"caches") { put(mut out, mut n, OPEN, from) }
+        }
+    } else if c == 'i' {
+        if here(d, at, b".io") { word = 3 }
+    } else if c == 'n' {
+        if here(d, at, b".net") { word = 4 }
+    } else if c == 'a' {
+        if here(d, at, b".app") { word = 4 }
+    } else if c == 'd' {
+        if here(d, at, b".dev") { word = 4 }
+    } else if c == 'u' && d[at + 2] == '=' && at + 3 < d.len() && (d[at + 3] == '(' || named(d[at + 3])) {
+        put(mut out, mut n, PARTS, at)
+    }
+    if word > 0 && host(d, at) {
+        let behind = at + word
+        if behind >= d.len() || !(named(d[behind]) || d[behind] == '-') { put(mut out, mut n, HOST, at) }
+    }
+}
+
+/// Whether the name before a dot is, or ends like, one of a service that keeps lines open (LINES_BY_HOST in src/drill.ts).
+priv fn host(d: [u8], at: u64) -> bool {
+    if at < 4 { return false }
+    let c = d[at - 1]
+    if c == 'r' { return ends(d, at, b"pusher") }
+    if c == 'p' { return ends(d, at, b"pusherapp") }
+    if c == 'y' { return ends(d, at, b"ably") }
+    if c == 'e' { return ends(d, at, b"ably-realtime") || ends(d, at, b"firebasedatabase") }
+    if c == 't' { return ends(d, at, b"socket") || ends(d, at, b"partykit") || ends(d, at, b"livekit") }
+    if c == 'o' { return ends(d, at, b"firebaseio") }
+    if c == 's' { return ends(d, at, b"firestore.googleapis") || ends(d, at, b"liveblocks") }
+    if c == 'x' { return ends(d, at, b"convex") }
+    if c == 'b' { return ends(d, at, b"pubnub") }
+    if c == 'n' { return ends(d, at, b"pndsn") }
+    if c == 'm' { return ends(d, at, b"getstream") }
+    if c == 'i' { return ends(d, at, b"stream-io-api") }
+    c == 'd' && ends(d, at, b"sendbird")
+}
+
+/// A text in quotes that begins like an address. One that names its host is told; of the others, thousands of "/about", only one that may be a door.
+priv fn quoted(d: [u8], at: u64, mut out: [u8], mut n: u64) {
+    let c = d[at + 1]
+    let x = d[at + 2]
+    let asked = false
+    let whole = false
+    let part = false
+    if c == '/' {
+        asked = named(x) || x == '{' || x == '$'
+        whole = x == '/' && at + 3 < d.len() && letter(d[at + 3])
+        part = letter(x)
+    } else if c == '$' {
+        if d[at] == '`' && x == '{' && filled(d, at + 3) { put(mut out, mut n, TEMPLATE, at) }
+        return
+    } else if c == 'h' {
+        let behind: u64 = if here(d, at + 1, b"https:") { at + 7 } else if here(d, at + 1, b"http:") { at + 6 } else { 0 }
+        if behind == 0 { return }
+        asked = true
+        whole = here(d, behind, b"//") && behind + 2 < d.len() && letter(d[behind + 2])
+    } else if here(d, at + 1, b"wss://") {
+        whole = at + 7 < d.len() && letter(d[at + 7])
+    }
+    if asked {
+        let p = at
+        let blanks: u64 = 0
+        while p > 0 && blanks < 12 && blank(d[p - 1]) {
+            p -= 1
+            blanks += 1
+        }
+        if p > 0 && d[p - 1] == '(' && by_method(d, p - 1) { put(mut out, mut n, CALL, p - 1) }
+    }
+    if whole || (part && worth(d, at)) { put(mut out, mut n, TEXT, at) }
+}
+
+/// `${name}/x`: from behind the brace on.
+priv fn filled(d: [u8], from: u64) -> bool {
+    let i = from
+    while i < d.len() && i < from + 80 && d[i] != '{' && d[i] != '}' && d[i] != '`' { i += 1 }
+    i > from && i + 2 < d.len() && d[i] == '}' && d[i + 1] == '/' && letter(d[i + 2])
+}
+
+/// `r.post(`, with `at` on the bracket.
+priv fn by_method(d: [u8], at: u64) -> bool {
+    ends(d, at, b".get") || ends(d, at, b".post") || ends(d, at, b".put") || ends(d, at, b".patch") || ends(d, at, b".delete") || ends(d, at, b".getJSON") || ends(d, at, b".sendBeacon")
+}
+
+/// Whether a text that begins with one slash may be a door: one of its parts names an API, or somebody opens it by a method. Where that cannot be told here: yes.
+priv fn worth(d: [u8], at: u64) -> bool {
+    if opened(d, at) { return true }
+    let quote = d[at]
+    let end = if at + 400 < d.len() { at + 400 } else { d.len() }
+    let i = at + 1
+    while i < end {
+        let c = d[i]
+        if c == '/' {
+            if api(d, i + 1) { return true }
+        } else if c == quote {
+            let k = if i + 1 < d.len() && blank(d[i + 1]) { i + 2 } else { i + 1 }
+            return k < d.len() && (d[k] == '+' || d[k] == '.')
+        } else if c == '\\' {
+            return true
+        } else if c == '$' && quote == '`' && i + 1 < d.len() && d[i + 1] == '{' {
+            let deep: u64 = 1
+            let k = i + 2
+            while k < d.len() && k < i + 200 && deep > 0 {
+                if d[k] == '{' { deep += 1 } else if d[k] == '}' { deep -= 1 }
+                k += 1
+            }
+            if deep > 0 { return false }
+            i = k - 1
+        } else if blank(c) || c == '<' || c == '>' || c == '|' || c == '^' {
+            return false
+        }
+        i += 1
+    }
+    false
+}
+
+/// `.open("POST",` before a text.
+priv fn opened(d: [u8], at: u64) -> bool {
+    let p = if at > 0 && blank(d[at - 1]) { at - 1 } else { at }
+    if p < 2 || d[p - 1] != ',' { return false }
+    let k = p - 2
+    if d[k] != '"' && d[k] != '\'' && d[k] != '`' { return false }
+    let steps: u64 = 0
+    while k > 5 && steps < 12 {
+        k -= 1
+        steps += 1
+        if d[k] == '(' { return like(d, k - 5, b".open") }
+    }
+    false
+}
+
+/// Whether a part of an address begins here that is an API's.
+priv fn api(d: [u8], at: u64) -> bool {
+    if at >= d.len() { return false }
+    let c = d[at] | 32
+    if c == 'a' { return like(d, at, b"api") || like(d, at, b"ajax") || like(d, at, b"admin-ajax") }
+    if c == 'v' { return at + 1 < d.len() && d[at + 1] >= '0' && d[at + 1] <= '9' }
+    if c == 'g' { return like(d, at, b"graphql") || like(d, at, b"gql") }
+    if c == 'r' { return like(d, at, b"rest") || like(d, at, b"rpc") }
+    if c == 't' { return like(d, at, b"trpc") }
+    if c == 'w' { return like(d, at, b"wp-json") }
+    if c == 'o' { return like(d, at, b"openapi") }
+    if c == 's' { return like(d, at, b"swagger") }
+    d[at] == '_' && like(d, at, b"_api")
+}
+
+/// The places of a text, for the tests: "kind:place kind:place".
+priv fn told(program: str) -> str {
+    let out: [u8; 4000] = [0; 4000]
+    let n = walk(program, mut out)
+    let s = std.bytes.Bytes.with_capacity(200)
+    for i in 0..n {
+        let x = std.bytes.load_u32_le(out, i * 4)
+        if i > 0 { s.push_byte(' ') }
+        s.push_u64((x >> 27).to_u64())
+        s.push_byte(':')
+        s.push_u64((x & 134217727).to_u64())
+    }
+    s.to_str() ?? "not a text"
+}
+
+test "each kind is found where its pattern begins, in the long walk and in the last letters" {
+    assert told("fetch(\"/x\");r.post(\"/about\",e)") == "0:0 1:18"
+    assert told("a=`$${b}/x`;c=\"/api/y\";d=\"/about/us\";e=\"https://a.example\"") == "2:2 3:13 3:38"
+    assert told("new Worker(a);new x.WebSocket(b);new Map(c);new Pusher(d)") == "4:0 4:14 4:44"
+    assert told("\"ws.pusher.com\";\"a.example.com\";\"x.convex.cloud\";y=\"livekit\"") == "5:10 5:41 6:52"
+    assert told("navigator.gpu.requestAdapter();caches?.open(1);WebAssembly.compile(b)") == "7:0 8:37 9:47"
+    assert told("c.getContext(\"webgl\");version:\"1.2.3\";VERSION=\"4\";sentry.javascript.x") == "10:5 11:22 12:38 13:50"
+    assert told("/*! a 1.2 */ query A{} mutation B{} operationName:\"C\"") == "14:0 15:13 15:23 16:36"
+    assert told("createServerReference)(\"1\");path:\"/a\";\"a.js\";t.u=e=>1;b.mjs'") == "17:0 18:28 19:40 20:46 19:55"
+}
+
+test "a text with one slash is told when it may be a door" {
+    assert told("\"/about\" \"/x/api/y\" \"/V2/z\" \"/victory\" \"/two words/api/x\"") == "3:9 3:20"
+    assert told("x.open(\"GET\",\"/data\");y(\"GET\",\"/data\");\"/a\"+b+\"/api\"") == "3:13 3:39 3:46"
+    assert told("`/users/$${a.b}/graphql` `/users/$${a}` '/a\\/api'") == "3:0 3:38"
+}
+
+test "what has no room is counted and not written" {
+    let out: [u8; 4] = [9; 4]
+    assert walk("fetch(1);fetch(2);fetch(3)", mut out) == 3
+    assert out[0] == 0 && out[3] == 0
+    let none: [u8; 3] = [9; 3]
+    assert walk("fetch(1)", mut none) == 1
+    assert none[0] == 9
+    assert walk("", mut out) == 0
+    assert walk("fe", mut out) == 0
+}

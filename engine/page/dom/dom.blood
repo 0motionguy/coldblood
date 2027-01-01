@@ -1,0 +1,468 @@
+/// The document tree. Nodes stand in one list and are named by `base.NodeId`; none is ever freed while the document lives. A node owns nothing: its letters and the values
+/// of its attributes are pieces of the page that it was read from. So a tree takes a handful of blocks of memory however large its page is, and dropping it costs nothing.
+///
+/// The shape of the tree and the names in it are Blood Browser's (MIT, see NOTICES.md); what a browser needs beyond reading a page once is left out.
+namespace dom
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Kind {
+    Document
+    Doctype
+    Element
+    Text
+    Comment
+    CData
+    ProcessingInstruction
+    /// A `<template>`'s content, or a shadow root.
+    Fragment
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Ns { None, Html, Svg, MathMl, XLink, Xml, XmlNs }
+
+@derive(Copy, Eq, Show)
+pub enum Quirks { No, Limited, Yes }
+
+/// `len` bytes from `from` on, counted through the page and on through what was made beside it (`Document.say`).
+@derive(Copy, Eq, Show)
+pub struct Piece { pub from: u32 = 0, pub len: u32 = 0 }
+
+@derive(Copy)
+pub struct Attr {
+    /// Local name, in lower case for HTML elements.
+    pub name: base.Atom
+    pub ns: Ns = .None
+    pub value: Piece = Piece {}
+}
+
+/// 64 bytes: a larger one would be copied by a call out of WebAssembly.
+@derive(Copy)
+pub struct Node {
+    pub kind: Kind
+    pub ns: Ns = .None
+    /// Local name of an element, name of a doctype, target of a processing instruction.
+    pub name: base.Atom = base.NO_ATOM
+    pub parent: base.NodeId = base.NO_NODE
+    pub first: base.NodeId = base.NO_NODE
+    pub last: base.NodeId = base.NO_NODE
+    pub prev: base.NodeId = base.NO_NODE
+    pub next: base.NodeId = base.NO_NODE
+    /// Letters of a text, a comment or CDATA. An element has none: its classes stand here, as a piece of `Document.classes` (`index_classes`).
+    pub text: Piece = Piece {}
+    /// Its attributes: `attrs_len` of `Document.attrs`, from `attrs_at` on.
+    pub attrs_at: u32 = 0
+    pub attrs_len: u32 = 0
+    pub id: base.Atom = base.NO_ATOM
+    /// `<template>` content.
+    pub content: base.NodeId = base.NO_NODE
+    /// The shadow root this element hosts, and for a shadow root or a template's content, whose it is.
+    pub shadow: base.NodeId = base.NO_NODE
+    pub host: base.NodeId = base.NO_NODE
+    pub flags: u32 = 0
+}
+
+/// `Node.flags`: the parser has this element on its stack of open elements.
+pub const F_PARSER_OPEN: u32 = 1
+/// Shadow roots only: `<template shadowrootmode="closed">`, and slots that a script would fill.
+pub const F_SHADOW_CLOSED: u32 = 2
+pub const F_SHADOW_MANUAL_SLOTS: u32 = 4
+/// The other bits tell which attributes an element can have (`attr_bit`).
+priv const F_ATTRS: u32 = 0xFFFF_FFF0
+
+/// The bit of `Node.flags` for the name of an attribute. Where it is not set there is no such attribute, and nobody has to look through the list: most look-ups end here.
+/// The factor keeps those names apart that are asked for most.
+@inline(always)
+@overflow(wrap)
+pub fn attr_bit(name: base.Atom) -> u32 { 16u32 << ((name.ix * 0xE6C4_56EB >> 27) * 28 >> 5) }
+
+/// Whether an element can have this attribute.
+@inline(always)
+pub fn Document.may_have(d: Document, n: base.NodeId, name: base.Atom) -> bool { d.nodes[n.ix].flags & attr_bit(name) != 0 }
+
+/// A <base>; an id that begins with "S:", "B:" or "P:", as servers write them that stream a page in parts.
+pub const HAS_BASE: u32 = 1
+pub const HAS_PARTS: u32 = 2
+
+pub struct Document {
+    pub nodes: Vec<Node>
+    pub attrs: Vec<Attr>
+    /// The classes of all elements, for selectors.
+    pub classes: Vec<base.Atom> = []
+    /// The page, and what stands nowhere in it: texts with character references, and texts that were joined.
+    priv page: str
+    priv made: str = ""
+    pub atoms: base.Atoms
+    pub root: base.NodeId
+    /// Whether ids get numbers of their own, for selectors. Else `Node.id` only says that there is one.
+    pub ids: bool = true
+    /// What the page has somewhere (`HAS_BASE`, `HAS_PARTS`): without it nobody has to look for it.
+    pub has: u32 = 0
+    pub quirks: Quirks = .No
+    /// Shadow roots made so far: with none, nobody has to look for slots.
+    pub shadows: u32 = 0
+}
+
+/// An HTML document with only its document node; `page` is what its nodes will be read from, `most` how many nodes to make room for.
+pub fn Document.new(move page: str, most: u64) -> Document {
+    let d = Document { nodes: Vec.with_capacity(most), attrs: Vec.with_capacity(most / 2 + 16), page, atoms: base.Atoms.new(), root: base.NodeId { ix: 0 } }
+    d.nodes.push(Node { kind: .Document })
+    d
+}
+
+@inline
+pub fn Document.at(d: Document, n: base.NodeId) -> view Node { d.nodes[n.ix] }
+
+/// The letters of a piece.
+@inline(always)
+pub fn Document.say(d: Document, p: Piece) -> view str from { d } {
+    let from = p.from.to_u64()
+    let split = d.page.len()
+    if from < split { d.page[from..from + p.len.to_u64()] } else { d.made[from - split..from - split + p.len.to_u64()] }
+}
+
+/// The same as bytes.
+@inline(always)
+pub fn Document.bytes(d: Document, p: Piece) -> [u8] from { d } {
+    let from = p.from.to_u64()
+    let page: [u8] = d.page
+    if from < page.len() { return page[from..from + p.len.to_u64()] }
+    let made: [u8] = d.made
+    made[from - page.len()..from - page.len() + p.len.to_u64()]
+}
+
+/// All that a piece is cut from, the page or what was made beside it, and where in it the piece begins: who reads sixteen letters at a time may look beyond its end.
+@inline(always)
+pub fn Document.around(d: Document, p: Piece) -> [u8] from { d } {
+    let page: [u8] = d.page
+    if p.from.to_u64() < page.len() { return page }
+    let made: [u8] = d.made
+    made
+}
+@inline(always)
+pub fn Document.begins(d: Document, p: Piece) -> u64 {
+    let from = p.from.to_u64()
+    if from < d.page.len() { from } else { from - d.page.len() }
+}
+
+/// The letters of a text.
+@inline
+pub fn Document.text(d: Document, n: base.NodeId) -> view str from { d } { d.say(d.nodes[n.ix].text) }
+
+@inline
+pub fn Document.attrs_of(d: Document, n: base.NodeId) -> [Attr] from { d } {
+    let at = d.nodes[n.ix].attrs_at.to_u64()
+    d.attrs[at..at + d.nodes[n.ix].attrs_len.to_u64()]
+}
+
+pub fn Document.classes_of(d: Document, n: base.NodeId) -> [base.Atom] from { d } {
+    let p = d.nodes[n.ix].text
+    if d.classes.len() == 0 { d.classes[0..0] } else { d.classes[p.from.to_u64()..(p.from + p.len).to_u64()] }
+}
+
+/// Letters that stand nowhere in the page.
+pub fn Document.make(mut d: Document, s: str) -> Piece {
+    if s.len() == 0 { return Piece {} }
+    let from = (d.page.len() + d.made.len()).to_u32()
+    d.made.push(s)
+    Piece { from, len: s.len().to_u32() }
+}
+
+/// The atom of a piece.
+priv fn atom_of(mut d: Document, p: Piece) -> base.Atom {
+    let from = p.from.to_u64()
+    let split = d.page.len()
+    if from < split { return d.atoms.intern(d.page[from..from + p.len.to_u64()]) }
+    d.atoms.intern(d.made[from - split..from - split + p.len.to_u64()])
+}
+
+priv fn add(mut d: Document, n: Node) -> base.NodeId {
+    let id = base.NodeId { ix: d.nodes.len().to_u32() }
+    d.nodes.push(n)
+    id
+}
+
+/// What `Node.id` says for an id.
+priv fn id_of(mut d: Document, p: Piece) -> base.Atom {
+    let b: [u8] = d.bytes(p)
+    if b.len() > 2 && b[1] == ':' && (b[0] == 'S' || b[0] == 'B' || b[0] == 'P') { d.has |= HAS_PARTS }
+    if d.ids { atom_of(mut d, p) } else { base.atom.ID }
+}
+
+/// Takes the attributes of a new element into the list of all. The caller has made sure that no name comes twice. Gives the atom of its id, and its flags.
+@inline
+priv fn take_attrs(mut d: Document, attrs: [Attr]) -> (base.Atom, u32) {
+    let id = base.NO_ATOM
+    let flags: u32 = 0
+    for i in 0..attrs.len() {
+        d.attrs.push(attrs[i])
+        if attrs[i].name == base.atom.ID && attrs[i].ns is .None && attrs[i].value.len > 0 { id = id_of(mut d, attrs[i].value) }
+        flags |= attr_bit(attrs[i].name)
+    }
+    (id, flags)
+}
+
+/// An element that stands nowhere yet.
+pub fn Document.create_element(mut d: Document, name: base.Atom, ns: Ns, attrs: [Attr]) -> base.NodeId {
+    let attrs_at = d.attrs.len().to_u32()
+    let (id, flags) = take_attrs(mut d, attrs)
+    if name == base.atom.BASE { d.has |= HAS_BASE }
+    let n = add(mut d, Node { kind: .Element, ns, name, id, flags, attrs_at, attrs_len: attrs.len().to_u32() })
+    if ns is .Html && name == base.atom.TEMPLATE { open_template(mut d, n) }
+    n
+}
+
+/// Another element like `n`, with the same attributes. It stands nowhere yet.
+pub fn Document.like(mut d: Document, n: base.NodeId) -> base.NodeId {
+    let x = d.nodes[n.ix]
+    add(mut d, Node { kind: .Element, ns: x.ns, name: x.name, id: x.id, flags: x.flags & F_ATTRS, attrs_at: x.attrs_at, attrs_len: x.attrs_len })
+}
+
+priv fn open_template(mut d: Document, n: base.NodeId) {
+    let c = add(mut d, Node { kind: .Fragment, host: n })
+    d.nodes[n.ix].content = c
+}
+
+pub fn Document.create_text(mut d: Document, text: str) -> base.NodeId {
+    let p = d.make(text)
+    add(mut d, Node { kind: .Text, text: p })
+}
+
+/// A text, a comment, a doctype, or a processing instruction, whose target is `name`. It stands nowhere yet.
+pub fn Document.create_other(mut d: Document, kind: Kind, name: base.Atom, text: Piece) -> base.NodeId { add(mut d, Node { kind, name, text }) }
+
+pub fn Document.create_fragment(mut d: Document) -> base.NodeId { add(mut d, Node { kind: .Fragment }) }
+
+/// Gives `host` a shadow root. The caller has checked that it may have one and has none.
+pub fn Document.create_shadow(mut d: Document, host: base.NodeId, flags: u32) -> base.NodeId {
+    let s = add(mut d, Node { kind: .Fragment, host, flags })
+    d.nodes[host.ix].shadow = s
+    d.shadows += 1
+    s
+}
+
+/// Puts a new node into `parent` before `before`, or last when that is `NO_NODE`.
+@inline(always)
+priv fn put_new(mut d: Document, parent: base.NodeId, before: base.NodeId, n: Node) -> base.NodeId {
+    let id = base.NodeId { ix: d.nodes.len().to_u32() }
+    let prev = if before.is_some() { d.nodes[before.ix].prev } else { d.nodes[parent.ix].last }
+    let x = n
+    x.parent = parent
+    x.prev = prev
+    x.next = before
+    d.nodes.push(x)
+    // One slice for all that is written: each write through `d` looks anew where the list is and whether it is a constant.
+    let all: [Node] = d.nodes.view_of_mut()
+    if prev.is_some() { all[prev.ix].next = id } else { all[parent.ix].first = id }
+    if before.is_some() { all[before.ix].prev = id } else { all[parent.ix].last = id }
+    id
+}
+
+/// A new element at its place.
+pub fn Document.put_element(mut d: Document, parent: base.NodeId, before: base.NodeId, name: base.Atom, ns: Ns, attrs: [Attr]) -> base.NodeId {
+    let attrs_at = d.attrs.len().to_u32()
+    let (id, flags) = take_attrs(mut d, attrs)
+    if name == base.atom.BASE { d.has |= HAS_BASE }
+    let n = put_new(mut d, parent, before, Node { kind: .Element, ns, name, id, flags, attrs_at, attrs_len: attrs.len().to_u32() })
+    if name == base.atom.TEMPLATE && ns is .Html { open_template(mut d, n) }
+    n
+}
+
+/// A new text at its place.
+pub fn Document.put_text(mut d: Document, parent: base.NodeId, before: base.NodeId, text: Piece) -> base.NodeId { put_new(mut d, parent, before, Node { kind: .Text, text }) }
+
+/// Two pieces as one. Those that stand one behind the other are one already; else the first moves to what is made, unless it ends there, and the second behind it.
+pub fn Document.joined(mut d: Document, a: Piece, b: Piece) -> Piece {
+    if a.len == 0 { return b }
+    if b.len == 0 { return a }
+    let split = d.page.len().to_u32()
+    if a.from + a.len == b.from && (a.from < split) == (b.from < split) { return Piece { from: a.from, len: a.len + b.len } }
+    let from = a.from
+    if from < split || (from + a.len - split).to_u64() != d.made.len() {
+        let old = d.say(a).to_owned()
+        from = d.make(old).from
+    }
+    // (`b` may be the last that was made: then it stands there twice)
+    let more = d.say(b).to_owned()
+    d.made.push(more)
+    Piece { from, len: a.len + b.len }
+}
+
+/// Adds `more` to the end of a text.
+pub fn Document.append_text(mut d: Document, n: base.NodeId, more: Piece) {
+    let whole = d.joined(d.nodes[n.ix].text, more)
+    d.nodes[n.ix].text = whole
+}
+
+/// Adds the attributes the element doesn't have yet: a second `<html>` or `<body>`. `most`: how many it may have.
+pub fn Document.add_attrs(mut d: Document, n: base.NodeId, attrs: [Attr], most: u64) {
+    let at = d.attrs.len().to_u32()
+    let from = d.nodes[n.ix].attrs_at.to_u64()
+    let old = d.nodes[n.ix].attrs_len.to_u64()
+    for i in from..from + old { let a = d.attrs[i]; d.attrs.push(a) }
+    for i in 0..attrs.len() {
+        if d.has_attr(n, attrs[i].name) || d.attrs.len() - at.to_u64() >= most { continue }
+        d.attrs.push(attrs[i])
+        if attrs[i].name == base.atom.ID && attrs[i].value.len > 0 { d.nodes[n.ix].id = id_of(mut d, attrs[i].value) }
+        d.nodes[n.ix].flags |= attr_bit(attrs[i].name)
+    }
+    d.nodes[n.ix].attrs_at = at
+    d.nodes[n.ix].attrs_len = d.attrs.len().to_u32() - at
+}
+
+/// True when `a` is `n` or one of its ancestors.
+pub fn Document.is_inclusive_ancestor(d: Document, a: base.NodeId, n: base.NodeId) -> bool {
+    let at = n
+    while at.is_some() {
+        if at == a { return true }
+        at = d.nodes[at.ix].parent
+    }
+    false
+}
+
+/// The outermost node above `n`, or itself.
+pub fn Document.root_of(d: Document, n: base.NodeId) -> base.NodeId {
+    let at = n
+    while d.nodes[at.ix].parent.is_some() { at = d.nodes[at.ix].parent }
+    at
+}
+
+/// Takes `n` out of its parent. Its own children stay with it. No effect when it has no parent.
+pub fn Document.remove(mut d: Document, n: base.NodeId) {
+    let parent = d.nodes[n.ix].parent
+    if parent.is_none() { return }
+    let prev = d.nodes[n.ix].prev
+    let next = d.nodes[n.ix].next
+    if prev.is_some() { d.nodes[prev.ix].next = next } else { d.nodes[parent.ix].first = next }
+    if next.is_some() { d.nodes[next.ix].prev = prev } else { d.nodes[parent.ix].last = prev }
+    d.nodes[n.ix].parent = base.NO_NODE
+    d.nodes[n.ix].prev = base.NO_NODE
+    d.nodes[n.ix].next = base.NO_NODE
+}
+
+/// Puts `n` into `parent` before `before`, or last when `before` is `NO_NODE`. It leaves its old place first, and a fragment gives its children instead of itself. The
+/// caller has already checked that this is a legal place (`is_inclusive_ancestor`).
+pub fn Document.insert(mut d: Document, parent: base.NodeId, n: base.NodeId, before: base.NodeId) {
+    if d.nodes[n.ix].kind is .Fragment {
+        while d.nodes[n.ix].first.is_some() {
+            let c = d.nodes[n.ix].first
+            d.insert(parent, c, before)
+        }
+        return
+    }
+    if before == n { return }
+    d.remove(n)
+    let prev = if before.is_some() { d.nodes[before.ix].prev } else { d.nodes[parent.ix].last }
+    d.nodes[n.ix].parent = parent
+    d.nodes[n.ix].prev = prev
+    d.nodes[n.ix].next = before
+    if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
+    if before.is_some() { d.nodes[before.ix].prev = n } else { d.nodes[parent.ix].last = n }
+}
+
+pub fn Document.append(mut d: Document, parent: base.NodeId, n: base.NodeId) { d.insert(parent, n, base.NO_NODE) }
+
+/// The value of an attribute with no namespace.
+pub fn Document.attr(d: Document, n: base.NodeId, name: base.Atom) -> Option<view str> from { d } {
+    if !d.may_have(n, name) { return .None }
+    let attrs: [Attr] = d.attrs_of(n)
+    for i in 0..attrs.len() {
+        if attrs[i].name == name && attrs[i].ns is .None { return .Some(d.say(attrs[i].value)) }
+    }
+    .None
+}
+
+pub fn Document.has_attr(d: Document, n: base.NodeId, name: base.Atom) -> bool {
+    if !d.may_have(n, name) { return false }
+    let attrs: [Attr] = d.attrs_of(n)
+    for i in 0..attrs.len() { if attrs[i].name == name && attrs[i].ns is .None { return true } }
+    false
+}
+
+/// Fills the class lists of all elements, for selectors: the words of the attribute, each once.
+pub fn Document.index_classes(mut d: Document) {
+    for i in 0..d.nodes.len() {
+        if !(d.nodes[i].kind is .Element) { continue }
+        let from = d.classes.len()
+        let n = base.NodeId { ix: i.to_u32() }
+        let s = d.attr(n, base.atom.CLASS) ?? ""
+        let names = s.to_owned()
+        let b: [u8] = names
+        let k: u64 = 0
+        while k < b.len() {
+            while k < b.len() && (b[k] == ' ' || (b[k] >= 9 && b[k] <= 13 && b[k] != 11)) { k += 1 }
+            let a = k
+            while k < b.len() && !(b[k] == ' ' || (b[k] >= 9 && b[k] <= 13 && b[k] != 11)) { k += 1 }
+            if k == a { break }
+            let name = d.atoms.intern(names[a..k])
+            let new = true
+            for j in from..d.classes.len() { if d.classes[j] == name { new = false } }
+            if new { d.classes.push(name) }
+        }
+        d.nodes[i].text = Piece { from: from.to_u32(), len: (d.classes.len() - from).to_u32() }
+    }
+}
+
+/// The node after `n` in document order, staying inside `top`. `NO_NODE` at the end.
+@inline
+pub fn Document.next_in(d: Document, n: base.NodeId, top: base.NodeId) -> base.NodeId {
+    if d.nodes[n.ix].first.is_some() { return d.nodes[n.ix].first }
+    d.next_skipping(n, top)
+}
+
+/// Like `next_in`, but without going into `n`'s children.
+pub fn Document.next_skipping(d: Document, n: base.NodeId, top: base.NodeId) -> base.NodeId {
+    let at = n
+    while at.is_some() && at != top {
+        if d.nodes[at.ix].next.is_some() { return d.nodes[at.ix].next }
+        at = d.nodes[at.ix].parent
+    }
+    base.NO_NODE
+}
+
+@inline
+pub fn Document.is_element(d: Document, n: base.NodeId, name: base.Atom) -> bool { d.nodes[n.ix].name == name && d.nodes[n.ix].kind is .Element && d.nodes[n.ix].ns is .Html }
+
+/// Every text below a node, joined; of a node without any below it, its own.
+pub fn Document.text_content(d: Document, top: base.NodeId) -> str {
+    if !(d.nodes[top.ix].kind is .Element | .Fragment | .Document) { return d.text(top).to_owned() }
+    let out: str = ""
+    let at = d.next_in(top, top)
+    while at.is_some() {
+        if d.nodes[at.ix].kind is .Text | .CData { out.push(d.text(at)) }
+        at = d.next_in(at, top)
+    }
+    out
+}
+
+test "a new node stands where it was put, and texts are pieces of the page" {
+    let page = "one two three"
+    let d = Document.new(page.clone(), 8)
+    let root = d.root
+    let a = d.put_element(root, base.NO_NODE, base.atom.P, .Html, [])
+    let c = d.put_text(root, base.NO_NODE, Piece { from: 4, len: 3 })
+    let b = d.put_text(root, c, Piece { from: 0, len: 3 })
+    assert d.at(root).first == a && d.at(a).next == b && d.at(b).next == c && d.at(c).prev == b && d.at(root).last == c && d.text(c) == "two" && d.text(b) == "one"
+    // The next piece of the page, then something that stands nowhere in it, then more of the page.
+    d.append_text(b, Piece { from: 3, len: 4 })
+    assert d.text(b) == "one two"
+    let amp = d.make("&")
+    d.append_text(b, amp)
+    d.append_text(b, Piece { from: 7, len: 6 })
+    assert d.text(b) == "one two& three" && d.text(c) == "two"
+    d.append_text(c, Piece { from: 0, len: 3 })
+    d.append_text(b, Piece { from: 0, len: 1 })
+    assert d.text(b) == "one two& threeo" && d.text(c) == "twoone" && d.text_content(root) == "one two& threeotwoone"
+}
+
+test "attributes, classes and an element like another" {
+    let d = Document.new("a x y x v", 8)
+    let k = d.atoms.intern("k")
+    let n = d.create_element(base.atom.DIV, .Html, [Attr { name: base.atom.ID, value: Piece { from: 0, len: 1 } }, Attr { name: k, value: Piece { from: 8, len: 1 } }, Attr { name: base.atom.CLASS, value: Piece { from: 2, len: 5 } }])
+    let m = d.like(n)
+    d.index_classes()
+    let a = d.atoms.intern("a")
+    assert d.at(n).id == a && d.classes_of(n).len() == 2 && d.classes_of(m).len() == 2 && (d.attr(m, k) ?? "") == "v" && !d.has_attr(m, base.atom.STYLE)
+    let made = d.make("w")
+    d.add_attrs(m, [Attr { name: k, value: made }, Attr { name: base.atom.STYLE, value: made }], 512)
+    assert (d.attr(m, k) ?? "") == "v" && (d.attr(m, base.atom.STYLE) ?? "") == "w" && d.attrs_of(m).len() == 4 && d.attrs_of(n).len() == 3
+}

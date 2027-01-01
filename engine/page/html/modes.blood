@@ -1,0 +1,336 @@
+/// Tree construction: what each insertion mode does with text, comments and the end of the input.
+/// Tags are in start.blood and end.blood.
+namespace html
+
+@derive(Copy, Eq, Show)
+priv enum Mode {
+    Initial
+    BeforeHtml
+    BeforeHead
+    InHead
+    InHeadNoscript
+    AfterHead
+    InBody
+    Text
+    InTable
+    InTableText
+    InCaption
+    InColumnGroup
+    InTableBody
+    InRow
+    InCell
+    InTemplate
+    AfterBody
+    InFrameset
+    AfterFrameset
+    AfterAfterBody
+    AfterAfterFrameset
+}
+
+priv fn mode_for(p: Parser) -> Mode {
+    let i = p.open.len()
+    while i > 0 {
+        i -= 1
+        let last = i == 0
+        let e = if last && p.context.node.is_some() { p.context } else { p.open[i] }
+        match e.tag {
+            .Td | .Th if !last => { return .InCell }
+            .Tr => { return .InRow }
+            .Tbody | .Thead | .Tfoot => { return .InTableBody }
+            .Caption => { return .InCaption }
+            .Colgroup => { return .InColumnGroup }
+            .Table => { return .InTable }
+            .Template => { return if p.templates.len() > 0 { p.templates[p.templates.len() - 1] } else { .InTemplate } }
+            .Head if !last => { return .InHead }
+            .Body => { return .InBody }
+            .Frameset => { return .InFrameset }
+            .Html => { return if p.head.is_none() { .BeforeHead } else { .AfterHead } }
+            _ => {}
+        }
+    }
+    .InBody
+}
+
+priv fn in_template(p: Parser) -> bool { is_open_name(p, base.atom.TEMPLATE) || p.context.tag is .Template }
+
+// ---- Text -----------------------------------------------------------------------------------
+
+/// These letters stand nowhere in the page.
+const NOWHERE: u32 = 0xFFFF_FFFF
+
+/// `at` for the letters `i` further on.
+@inline
+priv fn later(at: u32, i: u64) -> u32 { if at == NOWHERE { at } else { at + i.to_u32() } }
+
+/// Letters as a piece of the document. `at`: where they begin, counted as pieces are.
+@inline
+priv fn piece_of(mut doc: dom.Document, s: str, at: u32) -> dom.Piece { if at == NOWHERE { doc.make(s) } else { dom.Piece { from: at, len: s.len().to_u32() } } }
+
+/// A run of characters without NUL.
+priv fn on_text(mut p: Parser, mut doc: dom.Document, s: str, at: u32 = NOWHERE) {
+    // Nearly all text of a page stands in its body, in HTML.
+    if p.mode is .InBody && !p.skip_lf && p.open.len() > 1 && top(p).ns is .Html { return body_text(mut p, mut doc, s, at) }
+    if p.skip_lf {
+        p.skip_lf = false
+        if s.starts_with("\n") {
+            if s.len() > 1 { on_text(mut p, mut doc, s[1..], later(at, 1)) }
+            return
+        }
+    }
+    if p.open.len() > 0 {
+        let a = adjusted(p)
+        if !(a.ns is .Html) && a.flags & (MATH_TEXT | HTML_POINT) == 0 {
+            if p.frameset_ok && has_nonspace(s) { p.frameset_ok = false }
+            insert_text(mut p, mut doc, s, at)
+            return
+        }
+    }
+    text_by_mode(mut p, mut doc, s, at)
+}
+
+/// A NUL, which the tokenizer leaves to us in ordinary text and in CDATA.
+priv fn on_null(mut p: Parser, mut doc: dom.Document) {
+    p.skip_lf = false
+    if p.open.len() > 0 {
+        let a = adjusted(p)
+        if !(a.ns is .Html) && a.flags & (MATH_TEXT | HTML_POINT) == 0 {
+            insert_text(mut p, mut doc, "\u{fffd}", NOWHERE)
+            return
+        }
+    }
+    text_by_mode(mut p, mut doc, "\0", NOWHERE)
+}
+
+priv fn text_by_mode(mut p: Parser, mut doc: dom.Document, all: str, at: u32) {
+    let b: [u8] = all
+    let i: u64 = 0
+    while i < b.len() {
+        match p.mode {
+            .InBody | .InCaption | .InCell | .InTemplate => {
+                body_text(mut p, mut doc, all[i..], later(at, i))
+                return
+            }
+            .Text => {
+                insert_text(mut p, mut doc, all[i..], later(at, i))
+                return
+            }
+            .InTable | .InTableBody | .InRow => {
+                if b[i] == 0 { return }
+                if top(p).tag is .Table | .Tbody | .Template | .Tfoot | .Thead | .Tr {
+                    p.back = p.mode
+                    p.mode = .InTableText
+                    p.table = dom.Piece {}
+                } else {
+                    foster_text(mut p, mut doc, all[i..], later(at, i))
+                    return
+                }
+            }
+            .InTableText => {
+                if b[i] != 0 { let more = piece_of(mut doc, all[i..], later(at, i)); p.table = doc.joined(p.table, more) }
+                return
+            }
+            .Initial | .BeforeHtml | .BeforeHead => {
+                i = skip_space(b, i)
+                if i == b.len() { return }
+                match p.mode {
+                    .Initial => { no_doctype(mut p, mut doc) }
+                    .BeforeHtml => { make_html(mut p, mut doc) }
+                    _ => { make_head(mut p, mut doc) }
+                }
+            }
+            .InHead | .InHeadNoscript | .AfterHead => {
+                let j = skip_space(b, i)
+                if j > i { insert_text(mut p, mut doc, all[i..j], later(at, i)) }
+                i = j
+                if i == b.len() { return }
+                match p.mode {
+                    .InHead => { leave_head(mut p, mut doc) }
+                    .InHeadNoscript => { leave_noscript(mut p, mut doc) }
+                    _ => { make_body(mut p, mut doc) }
+                }
+            }
+            .InColumnGroup => {
+                let j = skip_space(b, i)
+                if j > i { insert_text(mut p, mut doc, all[i..j], later(at, i)) }
+                i = j
+                if i == b.len() { return }
+                if top_is(p, .Colgroup) {
+                    pop(mut p, mut doc)
+                    p.mode = .InTable
+                } else { while i < b.len() && !is_space(b[i]) { i += 1 } }
+            }
+            .InFrameset | .AfterFrameset | .AfterAfterFrameset => {
+                // Only the whitespace stays.
+                while i < b.len() {
+                    let j = skip_space(b, i)
+                    if j > i {
+                        if p.mode is .AfterAfterFrameset { reconstruct(mut p, mut doc) }
+                        insert_text(mut p, mut doc, all[i..j], later(at, i))
+                    }
+                    i = j
+                    while i < b.len() && !is_space(b[i]) { i += 1 }
+                }
+            }
+            .AfterBody | .AfterAfterBody => {
+                let j = skip_space(b, i)
+                if j > i { body_text(mut p, mut doc, all[i..j], later(at, i)) }
+                i = j
+                if i < b.len() { p.mode = .InBody }
+            }
+        }
+    }
+}
+
+/// Text by the rules of "in body".
+priv fn body_text(mut p: Parser, mut doc: dom.Document, s: str, at: u32) {
+    if s.len() == 0 || s.byte(0) == 0 { return }
+    reconstruct(mut p, mut doc)
+    if p.frameset_ok && has_nonspace(s) { p.frameset_ok = false }
+    insert_text(mut p, mut doc, s, at)
+}
+
+priv fn foster_text(mut p: Parser, mut doc: dom.Document, s: str, at: u32) {
+    let was = p.foster
+    p.foster = true
+    body_text(mut p, mut doc, s, at)
+    p.foster = was
+}
+
+/// Any token but text ends a run of text in a table.
+@inline(never)
+priv fn end_table_text(mut p: Parser, mut doc: dom.Document) {
+    let t = p.table
+    p.table = dom.Piece {}
+    p.mode = p.back
+    if t.len == 0 { return }
+    if !has_nonspace(doc.say(t)) { insert_piece(mut p, mut doc, t); return }
+    let was = p.foster
+    p.foster = true
+    reconstruct(mut p, mut doc)
+    p.frameset_ok = false
+    insert_piece(mut p, mut doc, t)
+    p.foster = was
+}
+
+// ---- Steps several modes share --------------------------------------------------------------
+
+priv fn no_doctype(mut p: Parser, mut doc: dom.Document) {
+    doc.quirks = .Yes
+    p.mode = .BeforeHtml
+}
+
+priv fn make_html(mut p: Parser, mut doc: dom.Document) {
+    let n = doc.create_element(base.atom.HTML, .Html, [])
+    put_root(mut p, mut doc, n)
+}
+
+priv fn put_root(mut p: Parser, mut doc: dom.Document, n: base.NodeId) {
+    let root = doc.root
+    if may_insert(doc, Place { parent: root }, n) { doc.append(root, n) }
+    let e = describe(doc, n)
+    push_open(mut p, mut doc, e)
+    p.mode = .BeforeHead
+}
+
+priv fn make_head(mut p: Parser, mut doc: dom.Document) {
+    p.head = insert_plain(mut p, mut doc, base.atom.HEAD)
+    p.mode = .InHead
+}
+
+priv fn leave_head(mut p: Parser, mut doc: dom.Document) {
+    pop(mut p, mut doc)
+    p.mode = .AfterHead
+}
+
+priv fn leave_noscript(mut p: Parser, mut doc: dom.Document) {
+    pop(mut p, mut doc)
+    p.mode = .InHead
+}
+
+priv fn make_body(mut p: Parser, mut doc: dom.Document) {
+    insert_plain(mut p, mut doc, base.atom.BODY)
+    p.frameset_ok = true
+    p.mode = .InBody
+}
+
+// ---- Comments, processing instructions, doctypes --------------------------------------------
+
+@inline
+priv fn before_token(mut p: Parser, mut doc: dom.Document) {
+    p.skip_lf = false
+    if p.mode is .InTableText { end_table_text(mut p, mut doc) }
+}
+
+/// Comments and processing instructions go to the current place, except before and after the
+/// document's content.
+priv fn insert_other(mut p: Parser, mut doc: dom.Document, n: base.NodeId) {
+    let foreign = in_foreign(p)
+    let at = match p.mode {
+        .Initial | .BeforeHtml => Place { parent: doc.root }
+        .AfterAfterBody | .AfterAfterFrameset if !foreign => Place { parent: doc.root }
+        .AfterBody if !foreign => Place { parent: p.open[0].node }
+        _ => place(p, doc)
+    }
+    doc.insert(at.parent, n, at.before)
+}
+
+priv fn on_comment(mut p: Parser, mut doc: dom.Document, text: dom.Piece) {
+    before_token(mut p, mut doc)
+    let n = doc.create_other(.Comment, base.NO_ATOM, text)
+    insert_other(mut p, mut doc, n)
+}
+
+priv fn on_pi(mut p: Parser, mut doc: dom.Document, target: str, data: str) {
+    before_token(mut p, mut doc)
+    let name = doc.atoms.intern(target)
+    let text = doc.make(data)
+    let n = doc.create_other(.ProcessingInstruction, name, text)
+    insert_other(mut p, mut doc, n)
+}
+
+priv fn on_doctype(mut p: Parser, mut doc: dom.Document, d: DoctypeToken) {
+    before_token(mut p, mut doc)
+    if !(p.mode is .Initial) { return }
+    let name = doc.atoms.intern(d.name ?? "")
+    let n = doc.create_other(.Doctype, name, dom.Piece {})
+    let c = doc.nodes[doc.root.ix].first
+    let taken = false
+    while c.is_some() {
+        if doc.nodes[c.ix].kind is .Doctype | .Element { taken = true }
+        c = doc.nodes[c.ix].next
+    }
+    if !taken {
+        let root = doc.root
+        doc.append(root, n)
+    }
+    doc.quirks = quirks_of(d)
+    p.mode = .BeforeHtml
+}
+
+// ---- The end of the input -------------------------------------------------------------------
+
+priv fn on_end(mut p: Parser, mut doc: dom.Document) {
+    before_token(mut p, mut doc)
+    if p.mode is .Text {
+        pop(mut p, mut doc)
+        p.mode = p.back
+    }
+    if p.mode is .Initial { no_doctype(mut p, mut doc) }
+    if p.mode is .BeforeHtml { make_html(mut p, mut doc) }
+    if p.mode is .BeforeHead { make_head(mut p, mut doc) }
+    if p.mode is .InHeadNoscript { leave_noscript(mut p, mut doc) }
+    if p.mode is .InHead { leave_head(mut p, mut doc) }
+    if p.mode is .AfterHead { make_body(mut p, mut doc) }
+    // An open template is closed as if by its end tag, and may leave a head or a body to finish.
+    while p.templates.len() > 0 && is_open_name(p, base.atom.TEMPLATE) {
+        pop_through(mut p, mut doc, base.atom.TEMPLATE)
+        clear_to_marker(mut p)
+        p.templates.truncate(p.templates.len() - 1)
+        p.mode = mode_for(p)
+        if p.mode is .BeforeHead { make_head(mut p, mut doc) }
+        if p.mode is .InHead { leave_head(mut p, mut doc) }
+        if p.mode is .AfterHead { make_body(mut p, mut doc) }
+    }
+    cut_open(mut p, mut doc, 0)
+    p.fmt.clear()
+}

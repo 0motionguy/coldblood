@@ -1,0 +1,167 @@
+// The browser on this computer, played by a stand-in (stand-in.mjs): one that works, one that never answers, one that does not start; and that no profile of it stays behind.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+const box = mkdtempSync(join(tmpdir(), "stand-in-"));
+let site: http.Server,
+  at = "";
+before(async () => {
+  site = http
+    .createServer(
+      (_, res) =>
+        void res
+          .writeHead(200, { "content-type": "text/html" })
+          .end(
+            '<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+          ),
+    )
+    .listen(0, "127.0.0.1");
+  await new Promise((r) => site.once("listening", r));
+  at = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+});
+after(() => {
+  site.closeAllConnections();
+  site.close();
+  rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+/** The agent server with a stand-in for its browser and a folder for temporary things of its own. */
+function server(how: string) {
+  const temp = mkdtempSync(join(box, "temp-")),
+    log = join(box, `${how}-${Math.random()}.log`);
+  const p = spawn(process.execPath, ["--no-warnings", "--import", "./test/stand-in.mjs", "src/cli.ts", "mcp", "--private"], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp, STAND_IN: how, STAND_IN_LOG: log, COLDBLOOD_CHROME: process.execPath },
+    }),
+    waiting = new Map<number, (m: any) => void>();
+  let rest = "",
+    said = "",
+    last = 0;
+  p.stderr.setEncoding("utf8").on("data", (d: string) => (said += d));
+  p.stdout.setEncoding("utf8").on("data", (d: string) => {
+    const all = (rest + d).split("\n");
+    rest = all.pop()!;
+    for (const m of all.map((l) => JSON.parse(l))) waiting.get(m.id)?.(m);
+  });
+  const ask = (path: string) =>
+    new Promise<string>((done) => {
+      const id = ++last;
+      waiting.set(id, (m) => done(m.result.content[0].text));
+      p.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "read_page", arguments: { url: at + path } } })}\n`,
+      );
+    });
+  return {
+    p,
+    ask,
+    ended: new Promise<number | null>((r) => p.on("close", r)),
+    /** (node-compile-cache is Node's own) */ left: () => readdirSync(temp).filter((f) => f !== "node-compile-cache"),
+    temp,
+    starts: () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((l) => l === "started").length
+        : 0,
+    said: () => said,
+  };
+}
+
+test("a page made by its scripts is read in the browser, and the profile is gone when the agent is", { timeout: 30_000 }, async () => {
+  const s = server(""),
+    old = Date.now() / 1000 - 3600,
+    dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  for (const name of [`coldblood-${dead}-old`, `coldblood-${process.pid}-old`, "coldblood-notes", "other"]) {
+    mkdirSync(join(s.temp, name));
+    utimesSync(join(s.temp, name), old, old);
+  }
+  mkdirSync(join(s.temp, `coldblood-${dead}-fresh`));
+  assert.match(await s.ask("/a"), /Words that a script has written/);
+  assert.ok(
+    s.left().some((f) => f.startsWith(`coldblood-${s.p.pid}-`)),
+    "while it runs its profile is there",
+  );
+  await s.ask("/b");
+  s.p.stdin.end();
+  assert.equal(await s.ended, 0, s.said());
+  assert.deepEqual(
+    s.left().sort(),
+    [`coldblood-${dead}-fresh`, `coldblood-${process.pid}-old`, "coldblood-notes", "other"].sort(),
+    "what a program that was killed has left is swept away, and nothing else",
+  );
+  assert.equal(s.starts(), 1);
+});
+
+test(
+  "a browser that never answers, and one that does not start: the page is told as it came, and says why, and it is not tried with every page",
+  { timeout: 30_000 },
+  async () => {
+    for (const how of ["silent", "broken"]) {
+      const s = server(how),
+        t = performance.now(),
+        first = await s.ask("/a");
+      assert.match(
+        first,
+        /made by its scripts, and the browser could not show them: the browser on this computer does not start for this program/,
+        how,
+      );
+      assert.deepEqual(s.left(), [], `${how}: nothing is kept of it`);
+      await s.ask("/b");
+      assert.ok(performance.now() - t < 8_000 && s.starts() === 1, `${how}: ${s.starts()} starts`);
+      s.p.stdin.end();
+      assert.equal(await s.ended, 0, s.said());
+      assert.deepEqual(s.left(), [], how);
+    }
+  },
+);
+
+test(
+  "an agent that dies in the middle of a question: the server ends without a fault and leaves nothing",
+  { timeout: 30_000 },
+  async () => {
+    const s = server("");
+    await s.ask("/a");
+    void s.ask("/b");
+    s.p.stdout.destroy();
+    s.p.stdin.destroy();
+    assert.equal(await s.ended, 0, s.said());
+    assert.deepEqual([s.left(), s.said()], [[], ""]);
+  },
+);
+
+test(
+  "ended by a signal: the browser and its profile go first",
+  { timeout: 30_000, skip: process.platform === "win32" && "Windows has no such signals" },
+  async () => {
+    const s = server("");
+    await s.ask("/a");
+    s.p.kill("SIGTERM");
+    assert.equal(await s.ended, 143);
+    assert.deepEqual(s.left(), []);
+  },
+);
+
+test(
+  "the browser asks through the gate, also for what looks like this computer, unless private addresses are allowed",
+  { timeout: 30_000 },
+  () => {
+    for (const [more, wanted] of [
+      [[], /^box {"proxyServer":"http:\/\/127\.0\.0\.1:\d+","proxyBypassList":"<-loopback>"}$/m],
+      [["--private"], /^box {}$/m],
+    ] as const) {
+      const log = join(box, `gate-${Math.random()}.log`),
+        r = spawnSync(
+          process.execPath,
+          ["--no-warnings", "--import", "./test/stand-in.mjs", "src/cli.ts", "http://93.184.215.14/", "--browser", ...more],
+          { encoding: "utf8", env: { ...process.env, STAND_IN: "", STAND_IN_LOG: log, COLDBLOOD_CHROME: process.execPath } },
+        );
+      assert.match(r.stdout, /Words that a script has written/, r.stderr);
+      assert.match(readFileSync(log, "utf8"), wanted);
+    }
+  },
+);

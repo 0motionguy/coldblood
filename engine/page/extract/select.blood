@@ -1,0 +1,149 @@
+/// Questions to a page: CSS selectors in, JSON out. TOOL's own, in place of Blood Browser's select.blood, which needs its regex
+/// package and answers text as a page shows it; this one answers `textContent`, as the code that asks was written for.
+///
+/// A question is an object: name -> ask. An ask is a selector for the text of the first match (null without one), or a selector,
+/// a blank and a mark: `@name` for that attribute, `-a,b` for the text with a blank in place of those elements, `~` for the text
+/// with <br> as a line break, `#` for how many match. [ask] answers for every match, [selector, question] with an object for
+/// each. A mark on its own, or an empty ask, is about the element that the question stands on.
+namespace extract
+
+/// Nodes read and text written for one page, all asks together. Matches inside matches could cost the page's size squared.
+/// The site check's 16 asks need under a tenth of it on each of 1,497 real pages; all of it takes about two seconds.
+const MOST_WORK: u64 = 20_000_000
+
+/// "null" when the page takes more than it may: no answer, never half of one.
+pub fn select(page: [u8], max_nodes: u64, question: str) -> str {
+    let q = std.json.Value.parse(question) ?? return "null"
+    let doc = html.parse_page(page, max_nodes, true, true)
+    let left = MOST_WORK
+    unfold(mut doc, max_nodes, mut left)
+    doc.index_classes()
+    if doc.nodes.len() >= max_nodes { return "null" }
+    let out = std.bytes.Bytes.with_capacity(16_384)
+    answer(doc, doc.root, q, mut out, mut left)
+    if left == 0 { return "null" }
+    out.into_str_lossy()
+}
+
+/// Puts shadow roots, which a visitor sees, into the element they belong to, and reads <noscript>, which came as plain text:
+/// on its own, so that a tag left open in it (an <iframe>) cannot swallow the rest of the page.
+priv fn unfold(mut doc: dom.Document, max_nodes: u64, mut left: u64) {
+    for i in 0..doc.nodes.len() {
+        if left == 0 { return }
+        let n = base.NodeId { ix: i.to_u32() }
+        let inside = doc.at(n).shadow
+        if doc.is_element(n, base.atom.NOSCRIPT) && doc.at(n).first.is_some() {
+            spend(mut left, 1000)
+            let text = doc.text_content(n)
+            while doc.at(n).first.is_some() { let c = doc.at(n).first; doc.remove(c) }
+            inside = html.parse_inside(mut doc, n, text, max_nodes)
+        }
+        if inside.is_some() { let first = doc.at(n).first; doc.insert(n, inside, first) }
+    }
+}
+
+priv fn spend(mut left: u64, cost: u64) { left = left.saturating_sub(cost) }
+
+priv fn answer(doc: dom.Document, on: base.NodeId, q: std.json.Value, mut out: std.bytes.Bytes, mut left: u64) {
+    match q {
+        .Str { value } => {
+            let (cut, mark) = split_ask(value)
+            let hits = matches_of(doc, on, value[0..cut], mark != '#', mut left)
+            if mark == '#' { out.push_u64(hits.len()) }
+            else if hits.is_empty() { out.push_str("null") }
+            else { one(doc, hits[0], value, cut, mark, mut out, mut left) }
+        }
+        .List { items } => {
+            let ask = if items.len() > 0 { items.get(0).as_str() ?? "" } else { "" }
+            let (cut, mark) = split_ask(ask)
+            let hits = matches_of(doc, on, ask[0..cut], false, mut left)
+            out.push_byte('[')
+            for i in 0..hits.len() {
+                if left == 0 { break }
+                if i > 0 { out.push_byte(',') }
+                if items.len() > 1 { answer(doc, hits[i], items.get(1), mut out, mut left) }
+                else { one(doc, hits[i], ask, cut, mark, mut out, mut left) }
+            }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            // What every ask below may have to look through.
+            if on != doc.root {
+                let size: u64 = 1
+                let at = doc.next_in(on, on)
+                while at.is_some() && size < left { size += 1; at = doc.next_in(at, on) }
+                spend(mut left, size.saturating_mul(keys.len() + 1))
+            }
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if left == 0 { break }
+                if i > 0 { out.push_byte(',') }
+                std.json.push_str_with(mut out, keys.get(i), std.json.PutStrOptions {})
+                out.push_byte(':')
+                answer(doc, on, values.get(i), mut out, mut left)
+            }
+            out.push_byte('}')
+        }
+        _ => { out.push_str("null") }
+    }
+}
+
+/// Where the selector of an ask ends, and its mark: `@`, `-`, `~`, `#`, or 0 for plain text.
+priv fn split_ask(ask: str) -> (u64, u8) {
+    let b: [u8] = ask
+    let at = b.len()
+    while at > 0 && b[at - 1] != ' ' { at -= 1 }
+    if at == b.len() { return (b.len(), 0) }
+    let m = b[at]
+    let alone = at + 1 == b.len()
+    if (m is '~' | '#' && alone) || (m is '@' | '-' && !alone) { return (if at > 0 { at - 1 } else { 0 }, m) }
+    (b.len(), 0)
+}
+
+priv fn matches_of(doc: dom.Document, on: base.NodeId, selector: str, first: bool, mut left: u64) -> Vec<base.NodeId> {
+    if selector.is_empty() { return [on] }
+    if on == doc.root { spend(mut left, doc.nodes.len()) }
+    let .Some(list) = (try css.parse_selector(selector)).ok() else { return [] }
+    css.query(doc, on, list, first)
+}
+
+/// One element's answer. With `-`, the contents of a <template> that is not named count as text: scripts put them on the page.
+priv fn one(doc: dom.Document, n: base.NodeId, ask: str, cut: u64, mark: u8, mut out: std.bytes.Bytes, mut left: u64) {
+    let tail: view str = ask[cut..].trim_view()
+    let rest = if mark == 0 { "" } else { base.own(tail[1..]) }
+    if mark == '@' {
+        let .Some(name) = doc.atoms.find(rest) else { out.push_str("null"); return }
+        let .Some(v) = doc.attr(n, name) else { out.push_str("null"); return }
+        spend(mut left, v.len())
+        std.json.push_str_with(mut out, v, std.json.PutStrOptions {})
+        return
+    }
+    let skip: Vec<base.Atom> = []
+    if mark == '-' { for name in rest.split(",") { if doc.atoms.find(name) is .Some(a) { skip.push(a) } } }
+    let s: str = ""
+    let top = n
+    let at = doc.next_in(n, n)
+    let outer: Vec<(base.NodeId, base.NodeId)> = []
+    while left > 0 {
+        if at.is_none() {
+            let .Some((a, t)) = (try outer.pop()).ok() else { break }
+            at = a
+            top = t
+            continue
+        }
+        let x: view dom.Node = doc.nodes[at.ix]
+        spend(mut left, 1 + if x.kind is .Element { 0 } else { x.text.len.to_u64() })
+        if x.kind is .Element {
+            if skip.contains(x.name) { s.push(" "); at = doc.next_skipping(at, top); continue }
+            if mark == '~' && x.name == base.atom.BR { s.push("\n") }
+            if mark == '-' && x.content.is_some() {
+                outer.push((doc.next_in(at, top), top))
+                top = x.content
+                at = doc.next_in(top, top)
+                continue
+            }
+        } else if x.kind is .Text | .CData { s.push(doc.say(x.text)) }
+        at = doc.next_in(at, top)
+    }
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}

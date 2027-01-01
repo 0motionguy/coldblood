@@ -1,0 +1,293 @@
+/// Loose prices. A price list often has its prices in a column of their own, and the engine reads a page column by column: first come all the items, then all the prices, and nobody
+/// can say what costs what. Most of these lists are tables (`table_of`); here is what found no place in one. A price that is a line of its own goes to the line it belongs to: the
+/// one left of it at its height. No word is lost, added or changed.
+namespace paper
+
+/// Lines of a page that are looked at against each other: a real list has some hundred, a page of many thousand was made to be slow.
+priv const MOST_LINES: u64 = 1500
+
+/// What a line can be: a price, how much of it there is ("4 cl"), or a name that both can belong to.
+priv const PRICE: u8 = 1
+priv const AMOUNT: u8 = 2
+priv const NAME: u8 = 3
+
+/// Takes the prices that are lines of their own to the lines they belong to.
+priv fn bring_prices_home(mut lines: Vec<Line>) {
+    let numbers: Vec<u32> = []
+    for k in 0..lines.len() { if lines[k].flat && is_value(lines[k].s) { numbers.push(k.to_u32()) } }
+    if numbers.len() < 2 || lines.len() > MOST_LINES { return }
+    let height: Vec<f64> = [l.heights / l.words for l in lines]
+    let what = Vec.filled<u8>(lines.len(), 0)
+    for k in numbers {
+        let price = is_price(lines[k].s)
+        if !price {
+            // A bare number is one only in a column of them.
+            let column: Vec<u32> = [o for o in numbers if away(lines[o].x1, lines[k].x1) < 3.0 || away(lines[o].x0, lines[k].x0) < 3.0]
+            price = column.len() > 2 && !counts_up(lines, height, column)
+        }
+        if price { what[k] = PRICE }
+    }
+    let left = std.f64.INFINITY
+    let right = 0.0 - std.f64.INFINITY
+    for k in 0..lines.len() {
+        left = std.num.min(left, lines[k].x0)
+        right = std.num.max(right, lines[k].x1)
+        if !lines[k].flat || what[k] != 0 { continue }
+        if is_amount(lines[k].s) { what[k] = AMOUNT } else if has_name(lines[k].s) { what[k] = NAME }
+    }
+    let home = Vec.filled<u32>(lines.len(), NO_LINE)
+    for v in 0..lines.len() {
+        if what[v] != PRICE && what[v] != AMOUNT { continue }
+        let p: view Line = lines[v]
+        // The nearest in height decides, of two about level the upper one (an item over its description), then the nearest to the left.
+        let to = NO_LINE
+        let near: i64 = 0
+        for k in 0..lines.len() {
+            if what[k] != NAME || lines[k].x1 > p.x0 + 0.3 * p.size { continue }
+            let far = away(height[k], height[v])
+            if far >= 0.7 * std.num.max(lines[k].size, p.size) { continue }
+            let off = floor(far / (0.12 * p.size) + 0.5)
+            if height[k] > height[v] { off -= 1 }
+            if to == NO_LINE || off < near || off == near && lines[k].x1 > lines[to].x1 { to = k.to_u32(); near = off }
+        }
+        if to == NO_LINE { continue }
+        // Over an empty stretch however wide; with other text between them it is another column's, unless they are close.
+        let edge = lines[to].x1
+        let between = false
+        for k in 0..lines.len() { if what[k] == NAME && lines[k].x0 > edge && lines[k].x1 < p.x0 && away(height[k], height[v]) < 2.5 * p.size { between = true; break } }
+        if !between || p.x0 - edge < 0.25 * (right - left) { home[v] = to }
+    }
+    // An amount goes along with a price behind it, else it stays.
+    let priced = Vec.filled<f64>(lines.len(), 0.0 - std.f64.INFINITY)
+    for v in 0..lines.len() {
+        let to = home[v]
+        if what[v] == PRICE && to != NO_LINE { priced[to] = std.num.max(priced[to], lines[v].x0) }
+    }
+    let go: Vec<u32> = []
+    let prose: u64 = 0
+    for v in 0..lines.len() {
+        let to = home[v]
+        if to == NO_LINE { continue }
+        if what[v] == AMOUNT && priced[to] <= lines[v].x0 { continue }
+        go.push(v.to_u32())
+        if in_prose(lines, height, to) { prose += 1 }
+    }
+    // Beside the lines of a paragraph they are the scale of a drawing in the next column.
+    if go.len() < 2 || prose * 2 > go.len() { return }
+    go.sort_by_key { v => lines[v].x0 }
+    for v in go {
+        let to = home[v]
+        let s = lines[v].s.clone()
+        lines[to].s.push(" ")
+        lines[to].s.push(s)
+        lines[to].open = true
+        lines[v].gone = true
+    }
+}
+
+@inline
+priv fn away(a: f64, b: f64) -> f64 { if a > b { a - b } else { b - a } }
+
+/// 31, 32, 33 from the top down are numbers of items, of a list, of notes: they belong to what stands behind them, not to the column before. And 5, 10, 15, 20 or 100, 80, 60, 40 are the
+/// numbers of a patent's lines and the scale of a drawing.
+priv fn counts_up(lines: [Line], height: [f64], column: [u32]) -> bool {
+    let order: Vec<u32> = [k for k in column]
+    order.sort_by_key { k => 0.0 - height[k] }
+    let ones: u64 = 0
+    let same: u64 = 0
+    let last: i64 = 0
+    for i in 1..order.len() {
+        let a = whole(lines[order[i - 1]].s)
+        let b = whole(lines[order[i]].s)
+        let step: i64 = if a < 0 || b < 0 { 0 } else { b - a }
+        if step == 1 { ones += 1 }
+        if step != 0 && step == last { same += 1 }
+        last = step
+    }
+    ones * 2 + 1 >= order.len() || order.len() > 3 && same * 4 >= (order.len() - 2) * 3
+}
+
+/// Whether a line is one of a paragraph: it begins in the middle of a sentence, or it ends where the next one above or below it ends. (Points that lead to a price end in one line as well.)
+priv fn in_prose(lines: [Line], height: [f64], k: u32) -> bool {
+    let l: view Line = lines[k]
+    if is_small(l.s, 0) { return true }
+    if l.x1 - l.x0 < 10.0 * l.size || led(l.s) { return false }
+    for o in 0..lines.len() {
+        let far = away(height[o], height[k])
+        if far > 0.5 * l.size && far < 2.2 * l.size && lines[o].flat && away(lines[o].x1, l.x1) < 0.15 * l.size && lines[o].x1 - lines[o].x0 > 10.0 * l.size { return true }
+    }
+    false
+}
+
+// --- what a line says ---
+
+/// How many bytes the sign of a currency has at `at`: "$", "£", "€"; 0 when there is none.
+priv fn coin(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    if d[at] == '$' { return 1 }
+    if d[at] == 0xC2 && at + 1 < d.len() && d[at + 1] == 0xA3 { return 2 }
+    if d[at] == 0xE2 && at + 2 < d.len() && d[at + 1] == 0x82 && d[at + 2] == 0xAC { 3 } else { 0 }
+}
+
+/// The same for a stroke, "-" or "–".
+priv fn stroke(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    if d[at] == '-' { return 1 }
+    if d[at] == 0xE2 && at + 2 < d.len() && d[at + 1] == 0x80 && d[at + 2] == 0x93 { 3 } else { 0 }
+}
+
+/// The same for the letters of a currency.
+priv fn unit(d: [u8], at: u64) -> u64 {
+    if at + 3 > d.len() { return 0 }
+    if d[at] == 'E' && d[at + 1] == 'U' && d[at + 2] == 'R' || d[at] == 'C' && d[at + 1] == 'H' && d[at + 2] == 'F' { 3 } else { 0 }
+}
+
+@inline
+priv fn comma(d: [u8], at: u64) -> bool { at < d.len() && (d[at] == '.' || d[at] == ',') }
+
+/// Where the digits end that begin at `at`, `most` of them at the most.
+priv fn digits(d: [u8], at: u64, most: u64) -> u64 {
+    let i = at
+    while i < d.len() && i - at < most && digit(d[i]) { i += 1 }
+    i
+}
+
+/// "12", "€4.50", "7,-", "12.50EUR".
+priv fn is_number_word(d: [u8]) -> bool {
+    let first = coin(d, 0)
+    let i = digits(d, first, 4)
+    if i == first { return false }
+    if comma(d, i) {
+        let end = digits(d, i + 1, 2)
+        if end > i + 1 { i = end }
+    }
+    let gap: u64 = if comma(d, i) { 1 } else { 0 }
+    let line = stroke(d, i + gap)
+    if line > 0 { i += gap + line }
+    i += coin(d, i) + unit(d, i)
+    i == d.len()
+}
+
+/// What may stand beside a price: its currency, "from", a stroke.
+priv fn is_beside(d: [u8]) -> bool {
+    if d.len() == 0 { return false }
+    if coin(d, 0) == d.len() || stroke(d, 0) == d.len() { return true }
+    for w in ["eur", "chf", "ab", "from", "je"] { if std.bytes.eq_ignore_ascii_case(d, 0, d.len(), w) { return true } }
+    false
+}
+
+/// Nothing but prices or numbers. (The first word of a sentence ends the look at it.)
+priv fn is_value(d: [u8]) -> bool {
+    let some = false
+    let first: u64 = 0
+    let i: u64 = 0
+    while i <= d.len() {
+        let gap: u64 = if i == d.len() || d[i] == '|' || d[i] == '/' { 1 } else { blank(d, i) }
+        if gap == 0 { i += glyph(d, i).bytes; continue }
+        if i > first {
+            if is_number_word(d[first..i]) { some = true } else if !is_beside(d[first..i]) { return false }
+        }
+        i += gap
+        first = i
+    }
+    some
+}
+
+/// A number that is a price wherever it stands: it has a currency, or two decimals.
+priv fn is_price(d: [u8]) -> bool {
+    for i in 0..d.len() {
+        if coin(d, i) > 0 || unit(d, i) > 0 { return true }
+        if i > 0 && comma(d, i) && digit(d[i - 1]) && digits(d, i + 1, 3) == i + 3 { return true }
+    }
+    false
+}
+
+/// How much of it, "Fl. 0,33l", "4 cl", "250 g": it stands between an item and its price.
+priv fn is_amount(d: [u8]) -> bool {
+    let i: u64 = 0
+    let n: u32 = 0
+    while n < 7 && is_letter(d, i) { i += glyph(d, i).bytes; n += 1 }
+    if n > 0 {
+        if i < d.len() && d[i] == '.' { i += 1 }
+        i += blank(d, i)
+    }
+    let end = digits(d, i, 4)
+    if end == i { return false }
+    i = end
+    if comma(d, i) || i < d.len() && d[i] == '/' {
+        end = digits(d, i + 1, 3)
+        if end > i + 1 { i = end }
+    }
+    i += blank(d, i)
+    let to = if d[d.len() - 1] == '.' { d.len() - 1 } else { d.len() }
+    if i >= to { return false }
+    for w in ["l", "cl", "ml", "dl", "g", "kg", "oz", "lb", "cm", "er", "stk", "st", "pcs", "pc"] { if std.bytes.eq_ignore_ascii_case(d, i, to, w) { return true } }
+    false
+}
+
+/// Two letters beside each other: a name, and no number.
+priv fn has_name(d: [u8]) -> bool {
+    let i: u64 = 0
+    let some = false
+    while i < d.len() {
+        let now = is_letter(d, i)
+        if now && some { return true }
+        some = now
+        i += glyph(d, i).bytes
+    }
+    false
+}
+
+/// A whole number that is all there is, or -1.
+priv fn whole(d: [u8]) -> i64 {
+    if d.len() == 0 || digits(d, 0, 4) < d.len() { return -1 }
+    let n: i64 = 0
+    for c in d { n = n * 10 + (c - '0').to_i64() }
+    n
+}
+
+test "prices, amounts and names" {
+    for yes in ["12", "€4.50", "7,-", "7.–", "12.50 EUR", "from 3 / 4", "ab 5,90 €", "$1.5", "3|4", "9CHF"] { assert is_value(yes) }
+    for no in ["", "abc", "12345", "1.234", "4 cl", "a 5", "-", "12:30", "EUR"] { assert !is_value(no) }
+    for yes in ["6.50", "x 12,00 y", "5€", "9 CHF"] { assert is_price(yes) }
+    for no in ["", "12", "1.5", "1.234", "eur"] { assert !is_price(no) }
+    for yes in ["4 cl", "Fl. 0,33l", "250 g", "1/2 L", "6er", "3 Stk."] { assert is_amount(yes) }
+    for no in ["", "4", "4.", "cl", "12345 g", "4 cm2", "a bottle 4 cl", "0,1234l"] { assert !is_amount(no) }
+    assert has_name("4 cl") && !has_name("a 1 b") && !has_name("") && whole("12") == 12 && whole("1.5") == -1 && whole("") == -1
+}
+
+test "prices in a column of their own go to their items; the scale of a drawing beside a paragraph stays" {
+    let words: Vec<bpypdf.Word> = []
+    let line: u64 = 0
+    let y: f64 = 700.0
+    for s in ["Ice cores", "Satellite passes", "Lightning map"] {
+        words.push(word(s, 60.0, y, 10.0, line))
+        words.push(word("read every morning at six and kept for as long as anybody asks for it", 60.0, y - 14.0, 10.0, line + 1))
+        y -= 60.0
+        line += 2
+    }
+    y = 700.0
+    for s in ["6.50", "14", "7.00"] { words.push(word(s, 480.0, y, 10.0, line)); y -= 60.0; line += 1 }
+    let about = "\nread every morning at six and kept for as long as anybody asks for it"
+    assert page_of(words) == "Ice cores 6.50${about}\nSatellite passes 14${about}\nLightning map 7.00${about}"
+    let prose: Vec<bpypdf.Word> = []
+    line = 0
+    y = 700.0
+    while line < 8 { prose.push(word("The ice of the north is measured every morning at six, the 1st row", 60.0, y, 10.0, line)); y -= 12.0; line += 1 }
+    y = 688.0
+    for s in ["6.50", "7.10", "9.00", "4.20"] { prose.push(word(s, 480.0, y, 10.0, line)); y -= 24.0; line += 1 }
+    assert page_of(prose).ends_with("the 1st row\n6.50\n7.10\n9.00\n4.20")
+}
+
+/// Whether such a column counts, the first number at its top.
+priv fn counted(numbers: [str]) -> bool {
+    let lines = [Line { s: n.clone(), x0: 0.0, x1: 10.0, y: 0.0, size: 10.0, end: 10.0, open: false, heights: 0.0, words: 1.0, flat: true, gone: false } for n in numbers]
+    let height = [0.0 - i.to_f64() for i in 0..numbers.len()]
+    let column = [i.to_u32() for i in 0..numbers.len()]
+    counts_up(lines, height, column)
+}
+
+test "the numbers of items, of a patent's lines and of a scale are no prices" {
+    assert counted(["31", "32", "33", "35"]) && counted(["100", "80", "60", "40"]) && counted(["0", "5", "10", "15"])
+    assert !counted(["12", "14", "9", "11"]) && !counted(["12", "12", "12", "12"]) && !counted(["10", "12", "15"])
+}

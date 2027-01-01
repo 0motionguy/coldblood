@@ -1,0 +1,74 @@
+// A stand-in for Chrome, for tests: speaks as much of its language over the two pipes as src/chrome.ts uses and writes a file into its profile as Chrome does.
+//   node --import ./test/stand-in.mjs src/cli.ts ...   the program under test starts this file whenever it would start a browser
+//   STAND_IN=silent    it is there and never answers; the program's twenty seconds of patience are half a second then
+//   STAND_IN=broken    it ends as soon as it is started
+//   STAND_IN_LOG=...   a file that gets a line with every start, and one with what a page's box is opened with
+import cp from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { Socket } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const how = process.env.STAND_IN,
+  folder = process.argv.find((a) => a.startsWith("--user-data-dir="))?.slice(16);
+if (process.argv[2] !== "as-browser") {
+  const spawn = cp.spawn,
+    wait = globalThis.setTimeout;
+  cp.spawn = (program, args = [], options) =>
+    args.includes("--remote-debugging-pipe")
+      ? spawn(
+          process.execPath,
+          [fileURLToPath(import.meta.url), "as-browser", ...args.filter((a) => a.startsWith("--user-data-dir="))],
+          options,
+        )
+      : spawn(program, args, options);
+  syncBuiltinESMExports();
+  if (how === "silent") globalThis.setTimeout = (f, ms, ...a) => wait(f, ms === 20_000 ? 500 : ms, ...a);
+} else {
+  writeFileSync(join(folder, "Local State"), "{}");
+  if (process.env.STAND_IN_LOG) appendFileSync(process.env.STAND_IN_LOG, "started\n");
+  if (how === "broken") process.exit(1);
+  const from = new Socket({ fd: 3, readable: true, writable: false }),
+    to = new Socket({ fd: 4, readable: false, writable: true });
+  for (const what of ["close", "end", "error"]) from.on(what, () => process.exit(0));
+  to.on("error", () => process.exit(0));
+  const say = (m) => to.write(`${JSON.stringify(m)}\0`);
+  let rest = "",
+    url = "about:blank";
+  from.setEncoding("utf8").on("data", (d) => {
+    const all = (rest + d).split("\0");
+    rest = all.pop();
+    if (how === "silent") return;
+    for (const one of all) {
+      const { id, method, params, sessionId } = JSON.parse(one),
+        back = (result = {}) => say({ id, result, ...(sessionId && { sessionId }) });
+      if (method === "Target.createBrowserContext") {
+        if (process.env.STAND_IN_LOG) appendFileSync(process.env.STAND_IN_LOG, `box ${JSON.stringify(params)}\n`);
+        back({ browserContextId: "c" });
+      } else if (method === "Target.createTarget") back({ targetId: "t" });
+      else if (method === "Target.attachToTarget") back({ sessionId: "s" });
+      else if (method === "Browser.getVersion") back({ userAgent: "HeadlessChrome" });
+      else if (method === "Page.navigate") {
+        url = params.url;
+        back({ frameId: "t" });
+        say({ method: "Network.responseReceived", params: { type: "Document", frameId: "t", response: { status: 200 } }, sessionId });
+        say({ method: "Page.loadEventFired", params: {}, sessionId });
+      } else if (method === "Runtime.evaluate")
+        back({
+          result: {
+            value: /innerText\.length/.test(params.expression)
+              ? 900
+              : [
+                  url,
+                  `<html><head><title>App</title></head><body><main><h1>App</h1><p>${"Words that a script has written into this page. ".repeat(20)}</p></main></body></html>`,
+                ],
+          },
+        });
+      else if (method === "Browser.close") {
+        back();
+        setTimeout(() => process.exit(0), 100);
+      } else back();
+    }
+  });
+}

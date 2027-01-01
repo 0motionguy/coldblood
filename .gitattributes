@@ -1,0 +1,10 @@
+# The same bytes on every computer: what is measured and what is built stands on them
+* text=auto eol=lf
+*.br binary
+*.pdf binary
+*.woff2 binary
+*.jpg binary
+*.png binary
+# Pages of others, as they were saved
+site/sample/** -text linguist-vendored
+site/three/** linguist-vendored

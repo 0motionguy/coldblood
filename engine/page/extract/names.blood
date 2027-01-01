@@ -1,0 +1,272 @@
+/// What the names in a class attribute say of an element. Many hundred words and names are looked for at once: every word sits in a chain by its first three
+/// letters, and all tables are made when this is compiled. A page writes the same few attributes over and over, so each different one is read once (`know`).
+namespace extract
+
+@derive(Copy)
+priv struct Names {
+    is: u32 = 0
+    /// Which words of BAD_CLASS stand in it.
+    bad: u32 = 0
+    /// The place of the first name that is in CONSENT, ENTRY_1 or ENTRY_5, or how many there are in that list.
+    consent: u8 = 42
+    entry: u8 = 3
+    body: u8 = 8
+}
+
+/// `Names.is`. A name of clutter; a name of content; "content", "article" or "post" somewhere in it.
+priv const CLUTTERED: u32 = 1
+priv const GOOD: u32 = 2
+priv const SCORED: u32 = 4
+/// An exact name of what stands around an article; the same on a <div> alone.
+priv const AROUND: u32 = 8
+priv const COVER: u32 = 16
+priv const CALLOUT: u32 = 32
+/// "article-body"; it stays in sight.
+priv const ARTICLE_BODY: u32 = 64
+priv const PINNED: u32 = 128
+/// In a thread: a quote; what counts something of the author; what else stands beside a post; the text of the post itself.
+priv const QUOTED: u32 = 256
+priv const POST_STAT: u32 = 512
+priv const POST_SIDE: u32 = 1024
+priv const POST_TEXT: u32 = 2048
+/// Seen on the way, and put together at the end.
+priv const NOT_IN_THREADS: u32 = 1 << 12
+priv const IN_THREADS: u32 = 1 << 13
+priv const WALL: u32 = 1 << 14
+priv const MAIN_WALL: u32 = 1 << 15
+priv const RELATED: u32 = 1 << 16
+priv const HEAD_RELATED: u32 = 1 << 17
+priv const LOGO: u32 = 1 << 18
+priv const BAD: u32 = 1 << 19
+priv const HEADER: u32 = 1 << 20
+priv const BANNER: u32 = 1 << 21
+/// "logo" stands somewhere in it; whether at an edge is looked at then.
+priv const LOGO_THERE: u32 = 1 << 22
+
+const BAD_CLASS: str = "advert|ad-|ads|banner|cookie|copyright|footer|header|homepage|menu|nav|newsletter|popular|privacy|recommended|related|rights|share|sidebar|social|sponsored|subscribe|terms|trending|widget"
+const GOOD_CLASS: str = "admonition|article|content|entry|image|img|font|figure|figcaption|pre|main|post|story|table"
+/// Beside a post: what its author has been awarded and signs with, and the notices over the thread. The name stays.
+/// "profile" is not in the list for threads: phpBB writes "post has-profile" on every post.
+const THREAD: str = "userextras|extrauserinfo|usertitle|user-title|user_title|cauthorpane_info|signature|notices|expandlink|body-sidebar|uix_sidebar|ipswidget|ipsmenu|ipshide"
+/// Words of clutter that do not count in a thread are those with one of these in them.
+priv const OF_THREADS: [str; 8] = ["comment", "discuss", "post", "topic", "reply", "collections", "profile", "avatar"]
+
+/// The lists, and what a word of each means. BAD_CLASS comes first: its words are told by their number.
+priv const LISTS: [str; 17] = [
+    BAD_CLASS, CLUTTER, THREAD, GOOD_CLASS, "content|article|post", "pagination|digestpostembed", "cover-", "callout", "quote", "userextras|extrauserinfo|usertitle|user-title|user_title|cauthorpane_info|expandlink|signature",
+    "hero-|hero_|heroi|heros", "access-wall", "main-access-wall", "related", "h1-related|h2-related|h3-related",
+    "message-body|messagetext|post_message|postbody|post-body|post-content|post_content|comment-body|comment-content|usertext-body", "logo",
+]
+priv const MEANS: [u32; 17] = [BAD, CLUTTERED, IN_THREADS, GOOD, SCORED, AROUND, COVER, CALLOUT, QUOTED, POST_SIDE, CLUTTERED, WALL, MAIN_WALL, RELATED, HEAD_RELATED, POST_TEXT, LOGO_THERE]
+
+/// For every word: its list, where it stands there and its length, what it means, its first eight letters as a number, and the next word of its chain, counted from 1.
+priv struct NameTable {
+    list: [u8; 704]
+    from: [u16; 704]
+    len: [u8; 704]
+    means: [u32; 704]
+    key: [u64; 704]
+    next: [u16; 704]
+    head: [u16; 4096]
+}
+
+priv const NAME_TABLE: NameTable = name_table()
+
+@inline
+@overflow(wrap)
+priv fn slot3(x: u64) -> u64 { (((x & 0xFF_FFFF) * 0x9E37_79B9_7F4A_7C15) >> 52) }
+
+priv fn name_table() -> NameTable {
+    let t = NameTable { list: [0; 704], from: [0; 704], len: [0; 704], means: [0; 704], key: [0; 704], next: [0; 704], head: [0; 4096] }
+    let k: u64 = 0
+    for g in 0..LISTS.len() {
+        let s: [u8] = LISTS[g]
+        let at: u64 = 0
+        while at < s.len() {
+            let end = at
+            while end < s.len() && s[end] != '|' { end += 1 }
+            t.list[k] = g.to_u8()
+            t.from[k] = at.to_u16()
+            t.len[k] = (end - at).to_u8()
+            t.means[k] = MEANS[g]
+            if MEANS[g] == CLUTTERED && belongs_to_threads(s, at, end) { t.means[k] = NOT_IN_THREADS }
+            let key: u64 = 0
+            for i in 0..8u64 { if at + i < end { key = key | s[at + i].to_u64() << (i * 8) } }
+            t.key[k] = key
+            let h = slot3(key)
+            t.next[k] = t.head[h]
+            t.head[h] = (k + 1).to_u16()
+            k += 1
+            at = end + 1
+        }
+    }
+    t
+}
+
+priv fn belongs_to_threads(s: [u8], from: u64, to: u64) -> bool {
+    for w in OF_THREADS {
+        let t: [u8] = w
+        let i = from
+        while i + t.len() <= to {
+            let same = true
+            for j in 0..t.len() { if s[i + j] != t[j] { same = false } }
+            if same { return true }
+            i += 1
+        }
+    }
+    false
+}
+
+/// The eight letters from `at` on, with zeros behind the end.
+@inline
+@overflow(wrap)
+priv fn eight(s: [u8], at: u64) -> u64 {
+    if at + 8 <= s.len() { return std.bytes.load_u64_le(s, at) }
+    if s.len() >= 8 { return std.bytes.load_u64_le(s, s.len() - 8) >> ((at + 8 - s.len()) * 8) }
+    let x: u64 = 0
+    for i in at..s.len() { x = x | s[i].to_u64() << ((i - at) * 8) }
+    x
+}
+
+/// Every word that stands in `s`, which is lower case.
+@overflow(wrap)
+priv fn words_in(s: [u8], mut c: Names) {
+    let n = s.len()
+    if n < 3 { return }
+    for i in 0..n - 2 {
+        let x = if i + 8 <= n { std.bytes.load_u64_le(s, i) } else { eight(s, i) }
+        let k = NAME_TABLE.head[slot3(x)].to_u64()
+        while k != 0 {
+            let w = k - 1
+            k = NAME_TABLE.next[w].to_u64()
+            let long = NAME_TABLE.len[w].to_u64()
+            let mask = if long >= 8 { std.u64.MAX } else { (1u64 << (long * 8)) - 1 }
+            if x & mask != NAME_TABLE.key[w] || i + long > n { continue }
+            if long > 8 && !same_bytes(LISTS[NAME_TABLE.list[w].to_u64()], NAME_TABLE.from[w].to_u64() + 8, s, i + 8, long - 8) { continue }
+            if NAME_TABLE.means[w] == BAD { c.bad |= 1u32 << w.to_u32() } else { c.is |= NAME_TABLE.means[w] }
+        }
+    }
+    if c.is & LOGO_THERE == 0 { return }
+    // "logo" counts only at an edge.
+    c.is = c.is & ~LOGO_THERE
+    let at = std.bytes.find(s, 0, n, b"logo")
+    while at < n {
+        if at == 0 || !(wordish(s[at - 1]) || s[at - 1] == '-') || at + 4 == n || !(wordish(s[at + 4]) || s[at + 4] == '-') { c.is |= LOGO; break }
+        at = std.bytes.find(s, at + 4, n, b"logo")
+    }
+}
+
+/// What the words together say of clutter; `s` is where they stand.
+priv fn cluttered(s: [u8], c: Names, forum: bool) -> bool {
+    let f = c.is
+    f & (CLUTTERED | LOGO | (if forum { IN_THREADS } else { NOT_IN_THREADS })) != 0 || f & WALL != 0 && f & MAIN_WALL == 0 || f & RELATED != 0 && f & HEAD_RELATED == 0 || s.ends_with(b"-comment")
+}
+
+/// What an id or a test attribute says: words of clutter, of content, and the bad ones.
+priv fn name_of(s: [u8], forum: bool) -> Names {
+    let c = Names {}
+    words_in(s, mut c)
+    c.is = c.is & (GOOD | POST_TEXT) | (if cluttered(s, c, forum) { CLUTTERED } else { 0 })
+    c
+}
+
+/// Whole names between blanks: by first byte and length, then letter by letter. CONSENT, ENTRY_1 and ENTRY_5 count by their place.
+priv const EXACT: [str; 34] = [
+    "ad", "promo", "alert", "navigation", "menu", "previous", "author", "contributor", "date", "entry-meta", "meta", "tags", "headline", "toc", "aside", "subscribe", "sidebar", "noprint", "copyright", "licensebox", "gutter", "jwplayer",
+    "header", "banner", "fixed", "sticky", "article-body", "profile-posts", "profile-joined", "profile-rank", "profile-contact", "profile-custom-field", "profile-location", "logo-only",
+]
+priv const EXACT_LENGTHS: [u32; 128] = lengths(EXACT)
+
+/// `raw`: the names as they are written, for the places of content and consent; else without Tailwind's bracketed values, for what stands around.
+@overflow(wrap)
+priv fn tokens_in(s: [u8], raw: bool, plain: bool, mut c: Names) {
+    let i: u64 = 0
+    while i < s.len() {
+        while i < s.len() && is_ws(s[i]) { i += 1 }
+        let a = i
+        while i < s.len() && !is_ws(s[i]) { i += 1 }
+        if i == a { break }
+        let own: [u8] = s[a..i]
+        let first = own[0] & 127
+        let bit = 1u32 << ((i - a).to_u32() & 31)
+        if raw {
+            if CONSENT_LENGTHS[first] & bit != 0 { c.consent = nearer(own, CONSENT, c.consent) }
+            if ENTRY_1_LENGTHS[first] & bit != 0 { c.entry = nearer(own, ENTRY_1, c.entry) }
+            if ENTRY_5_LENGTHS[first] & bit != 0 { c.body = nearer(own, ENTRY_5, c.body) }
+            if own == b"article-body" { c.is |= ARTICLE_BODY }
+        }
+        if plain && EXACT_LENGTHS[first] & bit != 0 {
+            for k in 0..33u64 {
+                let t: [u8] = EXACT[k]
+                if t != own { continue }
+                c.is |= if k < 22 { AROUND } else if k == 22 { HEADER } else if k == 23 { BANNER } else if k < 26 { PINNED } else if k == 26 { 0 } else { POST_STAT }
+                break
+            }
+        }
+    }
+}
+
+/// The place of `own` in `names` when it is before `best`, else `best`.
+priv fn nearer(own: [u8], names: [str], best: u8) -> u8 {
+    for k in 0..best.to_u64() { let t: [u8] = names[k]; if t == own { return k.to_u8() } }
+    best
+}
+
+/// `s` in small letters in `out`, and whether there is a bracket in it.
+priv fn lower_into(mut out: std.bytes.Bytes, s: [u8]) -> bool {
+    out.clear()
+    out.push_bytes(s)
+    let d: [u8] = out.slice_mut(0, s.len())
+    let sharp = false
+    let i: u64 = 0
+    while i + 16 <= d.len() {
+        let v = std.simd.u8x16.load(d, i)
+        let large = std.simd.u8x16.in_range(v, 'A', 'Z')
+        if large.bitmask() != 0 { std.simd.u8x16.store(std.simd.u8x16.select(large, v | std.simd.u8x16.splat(32), v), mut d, i) }
+        if ((v == std.simd.u8x16.splat('[')) | (v == std.simd.u8x16.splat(']'))).bitmask() != 0 { sharp = true }
+        i += 16
+    }
+    while i < d.len() {
+        if d[i] == '[' || d[i] == ']' { sharp = true }
+        d[i] = lower(d[i])
+        i += 1
+    }
+    sharp
+}
+
+/// What a class attribute says, `v` as the page writes it. `low`: room for it in small letters.
+priv fn read_names(v: [u8], forum: bool, mut low: std.bytes.Bytes) -> Names {
+    let c = Names {}
+    let sharp = lower_into(mut low, v)
+    let s: [u8] = low.view_of()
+    let end = s.len()
+    while end > 0 && is_ws(s[end - 1]) { end -= 1 }
+    if !sharp {
+        tokens_in(s, true, true, mut c)
+        say_all(s[0..end], forum, mut c)
+        return c
+    }
+    // `h-[calc(100%-var(--header-height))]` says nothing about headers.
+    tokens_in(s, true, false, mut c)
+    let whole = Names {}
+    words_in(s, mut whole)
+    let plain = std.bytes.Bytes.with_capacity(s.len())
+    let deep: u32 = 0
+    for b in s { if b == '[' { deep += 1 } else if b == ']' { if deep > 0 { deep -= 1 } } else if deep == 0 { plain.push_byte(b) } }
+    while plain.len() > 0 && is_ws(plain.byte(plain.len() - 1)) { plain.truncate(plain.len() - 1) }
+    tokens_in(plain.view_of(), false, true, mut c)
+    say_all(plain.view_of(), forum, mut c)
+    c.is = c.is & ~(SCORED | POST_TEXT) | whole.is & (SCORED | (if forum { POST_TEXT } else { 0 }))
+    c
+}
+
+priv fn say_all(s: [u8], forum: bool, mut c: Names) {
+    if s.len() == 0 { return }
+    words_in(s, mut c)
+    let f = c.is
+    let is = f & (GOOD | SCORED | AROUND | COVER | CALLOUT | ARTICLE_BODY | PINNED)
+    if forum { is |= f & (QUOTED | POST_STAT | POST_SIDE | POST_TEXT) }
+    if f & HEADER != 0 && f & BANNER == 0 || s == b"logo" || s.starts_with(b"ad-") || s.ends_with(b"-ad") || s.ends_with(b"_bio") { is |= AROUND }
+    if cluttered(s, c, forum) { is |= CLUTTERED }
+    c.is = is
+}

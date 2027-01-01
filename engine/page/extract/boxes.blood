@@ -1,0 +1,158 @@
+/// What the names of a box say it is there for: a class, an id and an own element's name, as words ("siteNav_top" reads "site-nav-top"). They never decide: what a page is
+/// about can stand in a "menu" as well, or in "actions", so a name only confirms what a box already shows (`controls`).
+namespace extract
+
+/// What one works a page with.
+priv const B_FURNITURE: u16 = 1
+priv const B_CONTROLS: u16 = 2
+/// What one link or a few beside each other are called for what they do. The name of an entry may open a window or a picture: class="modal-trigger".
+priv const B_SINGLE: u16 = 4
+priv const B_MAIL: u16 = 8
+priv const B_CHOICES: u16 = 16
+priv const B_OTHERS: u16 = 32
+priv const B_TRIGGER: u16 = 64
+/// It has been read.
+priv const B_READ: u16 = 128
+
+/// The lists, in the order of their bits.
+priv const BOX_LISTS: [str; 6] = [
+    "submenu|megamenu|navbar|breadcrumb|breadcrumbs|crumbs|offcanvas|popup|lightbox|pagination|pager|minicart|wishlist|searchbox|searchbar|topbar|share|sharing|social|advert|advertisement|ads|sponsored|skip-link|skip-links|skip-to|skip-nav|skip-content|skiplink|usp-bar|promo-bar|top-bar|utility-bar|utility-nav|announcement-bar",
+    "menu|nav|navigation|sidebar|modal|cart|basket|login|filter|filters|facet|facets|refinement|refinements|toolbar|sort|sorting|footer|recently|toc|tooltip|dropdown|actions|related|recommendations|copyright",
+    "nav|navigation|cart|basket|login|filter|filters|facet|facets|refinement|refinements|toolbar|sort|sorting|footer|recently|toc|copyright|breadcrumb|breadcrumbs|crumbs|pagination|pager|minicart|wishlist|share|sharing|social|skip-link|skip-links|skip-to|skip-nav|skip-content|skiplink",
+    "newsletter|subscribe|signup|sign-up|cookie|cookies|consent|gdpr|popup|modal",
+    "filter|filters|facet|facets|refinement|refinements",
+    "related|recommendations|recently|sponsored|ads|advert|advertisement|share|sharing|social|cart|basket|minicart|wishlist|submenu|megamenu|offcanvas",
+]
+
+/// Every word once for each list it stands in: its first eight letters as a number, its length, where the rest of it stands, its list, and the next word of its chain, counted from 1.
+priv struct BoxTable { key: [u64; 160], from: [u16; 160], len: [u8; 160], list: [u8; 160], next: [u8; 160], head: [u8; 4096] }
+
+priv const BOX_TABLE: BoxTable = box_table()
+
+priv fn box_table() -> BoxTable {
+    let t = BoxTable { key: [0; 160], from: [0; 160], len: [0; 160], list: [0; 160], next: [0; 160], head: [0; 4096] }
+    let k: u64 = 0
+    for g in 0..BOX_LISTS.len() {
+        let s: [u8] = BOX_LISTS[g]
+        let at: u64 = 0
+        while at < s.len() {
+            let end = at
+            while end < s.len() && s[end] != '|' { end += 1 }
+            let key: u64 = 0
+            for i in 0..8u64 { if at + i < end { key = key | s[at + i].to_u64() << (i * 8) } }
+            t.key[k] = key
+            t.from[k] = at.to_u16()
+            t.len[k] = (end - at).to_u8()
+            t.list[k] = g.to_u8()
+            let h = slot3(key)
+            t.next[k] = t.head[h]
+            t.head[h] = (k + 1).to_u8()
+            k += 1
+            at = end + 1
+        }
+    }
+    t
+}
+
+/// What was found out so far: by the first element with the same class, with `B_READ` when it is known; and room for the words that are read.
+priv struct Boxes { bits: Vec<u16>, text: std.bytes.Bytes }
+
+priv fn box_names(d: dom.Document, f: Known, n: base.NodeId, mut b: Boxes) -> u16 {
+    let out: u16 = 0
+    let like = f.flags[n.ix].like
+    if like.is_some() {
+        if b.bits[like.ix] == 0 {
+            let read = words_of_box(attr_or(d, n, base.atom.CLASS), mut b.text)
+            b.bits[like.ix] = read | B_READ
+        }
+        out = b.bits[like.ix]
+    }
+    if d.nodes[n.ix].id != base.NO_ATOM { out |= words_of_box(attr_or(d, n, base.atom.ID), mut b.text) }
+    if d.nodes[n.ix].name.ix.to_u64() > base.KNOWN_ATOMS.len() { out |= bits_in(d.atoms.text(d.nodes[n.ix].name)) }
+    out
+}
+
+priv fn words_of_box(v: [u8], mut text: std.bytes.Bytes) -> u16 {
+    text.clear()
+    push_words(mut text, v)
+    bits_in(text.view_range(0, text.len()))
+}
+
+/// Whole words only: a word begins where no letter stands before it.
+@overflow(wrap)
+priv fn bits_in(s: [u8]) -> u16 {
+    let out: u16 = 0
+    let inside = false
+    for i in 0..s.len() {
+        let word = wordish(s[i])
+        if word && !inside && i + 3 <= s.len() {
+            let x = eight(s, i)
+            let k = BOX_TABLE.head[slot3(x)].to_u64()
+            while k != 0 {
+                let w = k - 1
+                k = BOX_TABLE.next[w].to_u64()
+                let n = BOX_TABLE.len[w].to_u64()
+                let mask = if n >= 8 { std.u64.MAX } else { (1u64 << (n * 8)) - 1 }
+                if x & mask != BOX_TABLE.key[w] || i + n > s.len() || i + n < s.len() && wordish(s[i + n]) { continue }
+                if n > 8 && !same_bytes(BOX_LISTS[BOX_TABLE.list[w].to_u64()], BOX_TABLE.from[w].to_u64() + 8, s, i + 8, n - 8) { continue }
+                out |= 1u16 << BOX_TABLE.list[w].to_u16()
+            }
+        }
+        inside = word
+    }
+    // "trigger" counts inside a word as well.
+    for i in 4..s.len() { if s[i] == 'g' && s[i - 1] == 'g' && has_at(s, i - 4, b"trigger") { out |= B_TRIGGER; break } }
+    out
+}
+
+/// The names in an attribute as words. Without what WordPress writes there about the goods themselves: "product_tag-filter-coffee-maker" is no filter.
+@overflow(wrap)
+priv fn push_words(mut out: std.bytes.Bytes, s: [u8]) {
+    let deep: u32 = 0
+    let low = false
+    let about = false
+    for i in 0..s.len() {
+        let b = s[i]
+        if i == 0 || is_ws(s[i - 1]) {
+            about = false
+            if b == 'j' { about = opens_tooltips(s, i) }
+            if b == 'p' || b == 't' || b == 'c' { for w in ["product_tag-", "product_cat-", "tag-", "category-"] { let t: [u8] = w; if i + t.len() <= s.len() && same_bytes(t, 0, s, i, t.len()) { about = true } } }
+        }
+        if about && !is_ws(b) { continue }
+        if b == '[' { deep += 1 } else if b == ']' { if deep > 0 { deep -= 1 } } else if deep == 0 {
+            if low && b >= 'A' && b <= 'Z' { out.push_byte('-') }
+            low = b >= 'a' && b <= 'z'
+            out.push_byte(if low || is_ws(b) { b } else if b >= 'A' && b <= 'Z' { b + 32 } else { '-' })
+        }
+    }
+}
+
+/// "js-dataTooltip" is a name for the page's programs: on that table tooltips open, and it is none itself.
+priv fn opens_tooltips(s: [u8], from: u64) -> bool {
+    let end = from
+    while end < s.len() && !is_ws(s[end]) { end += 1 }
+    end >= from + 10 && has_at(s, from, b"js-") && low_at(s, end - 7, b"tooltip")
+}
+
+/// All names of a box as words, a blank between them.
+priv fn name_words(d: dom.Document, n: base.NodeId) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(160)
+    for a in [base.atom.CLASS, base.atom.ID] {
+        push_words(mut out, attr_or(d, n, a))
+        out.push_byte(' ')
+    }
+    if d.nodes[n.ix].name.ix.to_u64() > base.KNOWN_ATOMS.len() { out.push_str(d.atoms.text(d.nodes[n.ix].name)) }
+    out
+}
+
+priv fn bits_of_box(v: str) -> u16 {
+    let room = std.bytes.Bytes.with_capacity(64)
+    words_of_box(v, mut room)
+}
+
+test "names of boxes as words" {
+    assert bits_of_box("siteNav_top") == B_CONTROLS | B_SINGLE && bits_of_box("navy") == 0 && bits_of_box("xnav") == 0 && bits_of_box("x navbar") == B_FURNITURE && bits_of_box("skip-to-Content") == B_FURNITURE | B_SINGLE
+    assert bits_of_box("skipContentful") == 0 && bits_of_box("product_tag-filter-coffee x") == 0 && bits_of_box("a filter-coffee") == B_CONTROLS | B_SINGLE | B_CHOICES && bits_of_box("w-[calc(cart)] y") == 0
+    assert bits_of_box("tableList js-dataTooltip") == 0 && bits_of_box("js-dataTooltip tooltip") == B_CONTROLS && bits_of_box("js-tooltips") == 0
+    assert bits_of_box("modalTrigger") == B_CONTROLS | B_MAIL | B_TRIGGER && bits_of_box("retriggered") == B_TRIGGER && bits_of_box("newsletter2") == B_MAIL && bits_of_box("") == 0 && bits_of_box("na") == 0
+}

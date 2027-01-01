@@ -1,0 +1,30 @@
+{
+  "name": "coldblood",
+  "version": "0.1.0",
+  "description": "Cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and tells what they are built with, on your own computer. The reader is written in Blood and sealed in WebAssembly. No dependencies, no key. CLI, library and MCP server.",
+  "keywords": ["crawler", "scraper", "web-scraping", "markdown", "html-to-markdown", "pdf", "docx", "xlsx", "pptx", "epub", "tech-stack", "mcp", "mcp-server", "ai-agents", "llm", "blood", "blood-lang", "webassembly"],
+  "homepage": "https://coldblood.dev",
+  "repository": { "type": "git", "url": "git+https://github.com/0motionguy/coldblood.git" },
+  "bugs": "https://github.com/0motionguy/coldblood/issues",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.1" },
+  "bin": { "coldblood": "dist/cli.js" },
+  "mcpName": "io.github.0motionguy/coldblood",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./web": { "types": "./dist/web.d.ts", "default": "./dist/web.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "wasm", "engine/licenses", "skills", ".claude-plugin/plugin.json", ".claude-plugin/icon.png", "LICENSE", "NOTICES.md", "PRIVACY.md"],
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "prepack": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.0",
+    "typescript": "5.9.3"
+  }
+}

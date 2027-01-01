@@ -1,0 +1,67 @@
+namespace css
+
+pub fn assigned_slot(d: dom.Document, n: base.NodeId) -> base.NodeId {
+    let parent = d.at(n).parent
+    if parent.is_none() { return base.NO_NODE }
+    let root = d.at(parent).shadow
+    if root.is_none() || d.at(root).flags & dom.F_SHADOW_MANUAL_SLOTS != 0 { return base.NO_NODE }
+    let name = ""
+    if d.attr(n, base.atom.SLOT) is .Some(v) { name = base.own(v) }
+    let j = d.at(root).first
+    while j.is_some() {
+        if d.is_element(j, base.atom.SLOT) {
+            if d.attr(j, base.atom.NAME) is .Some(v) {
+                if name == v { return j }
+            } else if name == "" { return j }
+        }
+        j = d.next_in(j, root)
+    }
+    base.NO_NODE
+}
+priv fn crosses(c: Compound, k: u16) -> bool {
+    for t in c.tests { if t.k == k { return true } }
+    false
+}
+priv fn host_test(c: Compound) -> bool {
+    for t in c.tests { if exposes_host(t) { return true } }
+    false
+}
+
+priv fn exposes_host(t: TestSel) -> bool {
+    if t.k is kw.HOST | kw.HOST_CONTEXT { return true }
+    if t.k is kw.IS | kw.WHERE | kw.NOT | kw.MATCHES | kw.WEBKIT_ANY {
+        for s in t.sub.items { if host_test(s.parts[s.parts.len()-1]) { return true } }
+    }
+    false
+}
+
+/// A projected slot contributes its flattened nodes, not the slot itself.
+/// Walk only the relevant slot chain and bound the work for nested hosts.
+priv fn has_slotted(d:dom.Document, slot:base.NodeId) -> bool {
+    if !d.is_element(slot,base.atom.SLOT) { return false }
+    let budget:u32 = 65536
+    flattened_slot(d,slot,0,mut budget)
+}
+
+priv fn flattened_slot(d:dom.Document, slot:base.NodeId, depth:u32, mut budget:u32) -> bool {
+    if depth >= 32 || budget == 0 { return false }
+    let h = d.at(d.root_of(slot)).host
+    if h.is_none() { return false }
+    let assigned = false
+    for pass in 0..2 {
+        // Fallback is included when flattening a nested slot only.
+        if pass != 0 && (depth == 0 || assigned) { break }
+        let j = if pass == 0 { d.at(h).first } else { d.at(slot).first }
+        while j.is_some() && budget > 0 {
+            budget -= 1
+            let x = d.at(j)
+            if x.kind is .Text | .CData | .Element && (pass != 0 || assigned_slot(d,j) == slot) {
+                assigned = true
+                if !d.is_element(j,base.atom.SLOT) || d.at(d.root_of(j)).host.is_none() { return true }
+                if flattened_slot(d,j,depth+1,mut budget) { return true }
+            }
+            j = x.next
+        }
+    }
+    false
+}

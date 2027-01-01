@@ -1,0 +1,218 @@
+// One address or file in, its text out: a web page, a PDF or an Office file, by a plain request first and through the browser on this computer only when that gives nothing.
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { findChrome, render } from "./chrome.ts";
+import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
+import { officeKind, readOffice, type OfficeKind } from "./office.ts";
+import { readPage, type Page, type PageOptions } from "./page.ts";
+import { isPdf, readPdf, type Pdf } from "./pdf.ts";
+import { seen, type Seen } from "./seen.ts";
+
+export type ReadOptions = {
+  /** auto: only for pages that are empty without their scripts, and once for a page that turned the plain request away. */
+  browser?: "auto" | "never" | "always";
+  /** How long all of it may take (20,000). */
+  timeoutMs?: number;
+  /** Also read addresses inside a private network. */
+  private?: boolean;
+  headers?: Record<string, string>;
+  /** Hand over the page's HTML as well. */
+  html?: boolean;
+  /** Also what stands only in the page's head and foot: hours, phone, mail, address. */
+  foot?: boolean;
+  /** Less clutter: goes over the content once more with a small model taught on pages marked by hand. */
+  sharp?: boolean;
+  /** Who looks at the page: this thread, unless a crawl brings others. */
+  see?: (html: string | Uint8Array, url: string, status: number, o: PageOptions) => Seen | Promise<Seen>;
+  /** The same for a PDF: a long one takes seconds, in which this thread hears nobody. */
+  pdf?: (file: Uint8Array, ms: number, off?: AbortSignal) => Promise<Pdf>;
+  /** Told how many milliseconds the site took to begin its answer. */
+  heard?: (ms: number) => void;
+  /** Calls it off: nothing more is asked. */
+  signal?: AbortSignal;
+};
+export type Result = Omit<Page, "kind"> & {
+  /** pdf; document: Word, Excel, PowerPoint, OpenDocument, RTF, a book, a table as text. */
+  kind: Page["kind"] | "pdf" | "document";
+  status: number;
+  /** plain: a single request · browser: the page ran in the Chrome on this computer · file: from the disk */
+  via: "plain" | "browser" | "file";
+  ms: number;
+  /** Of a PDF: how many pages it has. */
+  pages?: number;
+  /** What a reader has to know: the text was cut, a scan holds no text, the site turned us away. */
+  notes: string[];
+  html?: string;
+};
+
+/** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
+const A_PATH = /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv)$/i;
+/** Reads an address, or a file on this computer. Throws a `Problem` when there is nothing to read. */
+export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
+  const t0 = performance.now(),
+    took = () => Math.round(performance.now() - t0);
+  if (!/^https?:\/\//i.test(target) && existsSync(target)) {
+    const body = readFileSync(target),
+      url = pathToFileURL(resolve(target)).href;
+    if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
+    const what = officeKind(body, "", target);
+    if (what) return { ...office(body, what, url, 200, false), via: "file", ms: took() };
+    const text = decode(body, ""),
+      as = readPage(text, url, o),
+      own = as.meta.canonical ?? as.meta["og:url"] ?? "";
+    // a saved page tells its own address: there its links start, and what the folders on this computer are called says nothing about it
+    return {
+      ...(/^https?:\/\//i.test(own) ? { ...readPage(text, own, o), url } : as),
+      status: 200,
+      via: "file",
+      ms: took(),
+      notes: [],
+      ...(o.html && { html: text }),
+    };
+  }
+  if (A_PATH.test(target)) throw new Problem("address", `there is no file ${target}`);
+  const u = webAddress(target),
+    way = o.browser ?? "auto",
+    most = o.timeoutMs ?? 20_000,
+    chrome = way === "auto" && findChrome() !== undefined,
+    left = () => most - (performance.now() - t0);
+  let got: Got | undefined,
+    s: Seen | undefined,
+    html: string | Uint8Array = "",
+    why: Problem | undefined,
+    tried = "no browser was used";
+  if (way !== "always") {
+    try {
+      got = await get(u, { ...o, timeoutMs: most, firstMs: chrome ? Math.min(8_000, most / 2) : undefined }); // some sites only ever answer a browser
+      if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
+      const what = officeKind(got.body, got.type, new URL(got.url).pathname);
+      if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
+      html = pageOf(got);
+      s = await (o.see ?? seen)(html, got.url, got.status, o);
+    } catch (e) {
+      why = e as Problem;
+      if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
+    }
+  }
+  if (way === "always" || (chrome && got?.status !== 429 && (!s || s.wall || s.empty) && left() > 2_000)) {
+    try {
+      const r = await render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }),
+        shown = seen(r.html, r.url, r.status, o);
+      if (!shown.wall && (!s || s.wall || shown.letters > s.letters))
+        return { ...shown.page, status: r.status, via: "browser", ms: took(), notes: [], ...(o.html && { html: r.html }) };
+      tried = "the browser showed no more of it";
+    } catch (e) {
+      if (!s) throw why ?? e;
+      tried = `the browser could not show them: ${(e as Error).message}`;
+    }
+  }
+  if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
+  if (s.wall)
+    throw new Problem(
+      "refused",
+      `${new URL(got.url).hostname} turned this reader away (HTTP ${got.status})`,
+      got.status,
+      waitOf(got.headers),
+    );
+  if (got.status >= 400 && s.letters < 200)
+    throw new Problem(
+      got.status === 404 || got.status === 410 ? "not-found" : "site-error",
+      `${new URL(got.url).hostname} answers HTTP ${got.status}`,
+      got.status,
+    );
+  const notes = [
+    ...(got.status >= 400 ? [`the site answers HTTP ${got.status} and shows this page`] : []),
+    ...(got.cut ? ["the page is larger than 25 MB and was cut"] : []),
+    ...(s.empty ? [`most of this page is made by its scripts, and ${tried}`] : []),
+  ];
+  return {
+    ...s.page,
+    status: got.status,
+    via: "plain",
+    ms: took(),
+    notes,
+    ...(o.html && { html: typeof html === "string" ? html : decode(html, got.type) }),
+  };
+}
+
+/** What came back: HTML in UTF-8 as its bytes, for the engine reads those and no letter has to be turned over on the way; in other letters as text; anything else in a page of its own. */
+function pageOf(got: Got): string | Uint8Array {
+  const html = /html|xml/i.test(got.type);
+  if (html && isUtf8(got.body, got.type)) return got.body;
+  const text = decode(got.body, got.type);
+  if (html || /^\s*(?:<!doctype|<html|<\?xml|<!--)/i.test(text.slice(0, 200))) return text;
+  if (/^(?:text\/|application\/(?:json|javascript|x-ndjson|yaml))/i.test(got.type) || !got.type)
+    return `<title>${got.url.replace(/[<>&]/g, "")}</title><pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+  throw new Problem("unreadable", `this is neither a page nor a document (${got.type.slice(0, 60)})`);
+}
+
+async function pdf(
+  body: Uint8Array,
+  url: string,
+  status: number,
+  cut: boolean,
+  o: ReadOptions,
+  ms?: number,
+): Promise<Omit<Result, "via" | "ms">> {
+  let got;
+  try {
+    got = o.pdf ? await o.pdf(body, ms ?? Infinity, o.signal) : readPdf(body, ms);
+  } catch (e) {
+    throw new Problem("unreadable", `this PDF cannot be read: ${(e as Error).message}`);
+  }
+  const notes = [
+    ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
+    ...(got.read < got.pages ? [`only ${got.read} of ${got.pages} pages were read`] : []),
+    ...(got.text ? [] : ["this PDF holds pictures and no text, as a scan does"]),
+  ];
+  return {
+    url,
+    title: decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
+    markdown: got.text,
+    links: [],
+    meta: {},
+    data: [],
+    kind: "pdf",
+    status,
+    pages: got.pages,
+    notes,
+  };
+}
+const MOST_LETTERS = 4_000_000;
+function office(body: Uint8Array, what: OfficeKind, url: string, status: number, cut: boolean): Omit<Result, "via" | "ms"> {
+  let got;
+  try {
+    if (cut && what !== "csv" && what !== "tsv") throw new Error("it is larger than 25 MB");
+    got = readOffice(body, what);
+  } catch (e) {
+    throw new Problem("unreadable", `this document cannot be read: ${(e as Error).message}`);
+  }
+  const long = got.markdown.length > MOST_LETTERS,
+    notes = [
+      ...got.notes,
+      ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
+      ...(long
+        ? [`only the first ${MOST_LETTERS.toLocaleString("en-US")} of ${got.markdown.length.toLocaleString("en-US")} letters are here`]
+        : []),
+      ...(got.markdown ? [] : ["this document holds no text"]),
+    ];
+  return {
+    url,
+    title: got.title || decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
+    markdown: long ? got.markdown.slice(0, got.markdown.lastIndexOf("\n", MOST_LETTERS)) : got.markdown,
+    links: [],
+    meta: {},
+    data: [],
+    kind: "document",
+    status,
+    notes,
+  };
+}
+const decodeURIComponentSafe = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};

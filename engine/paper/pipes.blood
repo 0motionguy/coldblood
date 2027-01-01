@@ -1,0 +1,39 @@
+/// Markdown has no form for a table in which a cell spans others. bloodparse writes it as HTML; here it gets pipes like every other table, and what spans several cells stands in each of them,
+/// so that every number keeps its headings. Ours, like coldblood.blood: it stands in for bloodparse's own `write_html_table`, which keep.txt leaves out.
+namespace bloodparse;
+
+/// What reaches down into the rows below: how many of them are left, and its text.
+priv struct FromAbove { rows: u64 = 0, text: str = "" }
+
+priv fn write_html_table(mut out: str, rows: Vec<Vec<SpanCell>>, header_rows: u64, items: Vec<TextItem>) {
+    let _ = header_rows
+    let grid: Vec<Vec<str>> = []
+    let above: Vec<FromAbove> = []
+    let width: u64 = 0
+    for row in rows {
+        let line: Vec<str> = []
+        for c in row {
+            reach_down(mut line, mut above)
+            let text = linked_cell_text(c.text, c.text_item_indices, items)
+            for _ in 0..std.num.max(c.colspan.to_u64(), 1) {
+                while above.len() <= line.len() { above.push(FromAbove {}) }
+                if c.rowspan > 1 { above[line.len()] = FromAbove { rows: c.rowspan.to_u64() - 1, text: text.clone() } }
+                line.push(text.clone())
+            }
+        }
+        reach_down(mut line, mut above)
+        width = std.num.max(width, line.len())
+        grid.push(move line)
+    }
+    for line in mut grid { while line.len() < width { line.push("") } }
+    write_pipe_table(mut out, grid)
+}
+
+/// The next cells of a line that a text from above has taken.
+priv fn reach_down(mut line: Vec<str>, mut above: Vec<FromAbove>) {
+    while line.len() < above.len() && above[line.len()].rows > 0 {
+        let at = line.len()
+        line.push(above[at].text.clone())
+        above[at].rows -= 1
+    }
+}

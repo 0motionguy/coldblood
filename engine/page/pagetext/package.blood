@@ -1,0 +1,7 @@
+/// Page to text: two exports, HTML bytes in, JSON out. No capabilities: it cannot open files or the network.
+Package {
+    name: "pagetext"
+    caps: []
+    deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "html" }, Dep { name: "css" }, Dep { name: "extract" }]
+    ffi: Ffi { symbols: ["page_read", "page_open", "page_utf8", "page_select"] }
+}

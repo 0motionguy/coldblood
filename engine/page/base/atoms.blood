@@ -1,0 +1,128 @@
+namespace base
+
+/// An interned name. Two atoms of one table are equal exactly when their text is. `0` is the empty
+/// name, and the names in `KNOWN_ATOMS` have the same number in every table (`base.atom.DIV`).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Atom { pub ix: u32 }
+
+pub const NO_ATOM: Atom = Atom { ix: 0 }
+
+/// The interning table: one per `dom.Document`, shared by its tag names, attribute names, ids and
+/// classes and by the selectors matched against it. It is unseeded, so a page can make its own
+/// lookups slow; the page's time limit is what bounds that.
+pub struct Atoms {
+    /// The names of `KNOWN_ATOMS`, one behind the other: they have the numbers from 1 on.
+    priv known: str
+    /// The others, in the order in which they came.
+    priv names: Vec<str>
+    /// The number of a name by its hash, or of another name that has taken the slot: then it is in one of the next. 0 is an empty slot.
+    /// Always a power of two and at least a quarter empty.
+    priv slots: Vec<u32>
+}
+
+/// The table of a document without any names of its own, worked out by the compiler.
+const KNOWN_SLOTS: [u32; 2048] = known_slots()
+
+/// The letters of `KNOWN_ATOMS`, and where each of them begins.
+const KNOWN_LETTERS: [u8; 2849] = known_letters()
+const KNOWN_FROM: [u16; 425] = known_from()
+
+priv fn known_letters() -> [u8; 2849] {
+    let t: [u8; 2849] = [0; 2849]
+    let at: u64 = 0
+    for i in 0..KNOWN_ATOMS.len() {
+        let name: [u8] = KNOWN_ATOMS[i]
+        for k in 0..name.len() { t[at + k] = name[k] }
+        at += name.len()
+    }
+    t
+}
+
+priv fn known_from() -> [u16; 425] {
+    let t: [u16; 425] = [0; 425]
+    let at: u64 = 0
+    for i in 0..KNOWN_ATOMS.len() {
+        at += KNOWN_ATOMS[i].len()
+        t[i + 1] = at.to_u16()
+    }
+    t
+}
+
+priv fn known_slots() -> [u32; 2048] {
+    let t: [u32; 2048] = [0; 2048]
+    for i in 0..KNOWN_ATOMS.len() {
+        let at = name_hash(KNOWN_ATOMS[i]) & 2047
+        while t[at] != 0 { at = at + 1 & 2047 }
+        t[at] = (i + 1).to_u32()
+    }
+    t
+}
+
+pub fn Atoms.new() -> Atoms {
+    Atoms { known: std.bytes.to_str(KNOWN_LETTERS) ?? "", names: Vec.with_capacity(192), slots: KNOWN_SLOTS.to_vec() }
+}
+
+priv fn name_hash(name: [u8]) -> u64 {
+    let h: u32 = 0x811C_9DC5
+    for i in 0..name.len() { h = (h ^ name[i].to_u32()).wrapping_mul(0x0100_0193) }
+    (h ^ h >> 15).to_u64()
+}
+
+/// The slot that holds `name`, or the empty one where it belongs.
+priv fn slot_of(t: Atoms, name: str) -> u64 {
+    let last = t.slots.len() - 1
+    let at = name_hash(name) & last
+    while t.slots[at] != 0 && t.text(Atom { ix: t.slots[at] }) != name { at = at + 1 & last }
+    at
+}
+
+/// The atom for `name`, adding it if it's new. Case matters: lower-case HTML names first.
+pub fn Atoms.intern(mut t: Atoms, name: str) -> Atom {
+    if name.is_empty() { return NO_ATOM }
+    let at = slot_of(t, name)
+    if t.slots[at] != 0 { return Atom { ix: t.slots[at] } }
+    t.names.push(own(name))
+    let ix = (KNOWN_ATOMS.len() + t.names.len()).to_u32()
+    t.slots[at] = ix
+    if ix * 4 > t.slots.len().to_u32() * 3 {
+        t.slots = Vec.filled(t.slots.len() * 2, 0)
+        for i in 1..ix + 1 { let to = slot_of(t, t.text(Atom { ix: i })); t.slots[to] = i }
+    }
+    Atom { ix }
+}
+
+/// The atom for `name` if some node or rule already uses it. A selector for a name no node has
+/// can't match, so lookups never need to grow the table.
+pub fn Atoms.find(t: Atoms, name: str) -> Option<Atom> {
+    if name.is_empty() { return .Some(NO_ATOM) }
+    let ix = t.slots[slot_of(t, name)]
+    if ix != 0 { .Some(Atom { ix }) } else { .None }
+}
+
+/// How many numbers are given out, with 0 for the empty name.
+pub fn Atoms.len(t: Atoms) -> u64 { KNOWN_ATOMS.len() + t.names.len() + 1 }
+
+@inline
+pub fn Atoms.text(t: Atoms, a: Atom) -> view str {
+    let i = a.ix.to_u64()
+    if i == 0 { return "" }
+    if i <= KNOWN_ATOMS.len() { return t.known[KNOWN_FROM[i - 1].to_u64()..KNOWN_FROM[i].to_u64()] }
+    t.names[i - 1 - KNOWN_ATOMS.len()]
+}
+
+test "known atoms keep their numbers and new ones are added once" {
+    let t = Atoms.new()
+    assert t.intern("div") == base.atom.DIV
+    assert t.text(base.atom.VIEW_BOX) == "viewBox"
+    let a = t.intern("data-x")
+    assert t.intern("data-x") == a && t.text(a) == "data-x"
+    assert t.find("nope").is_none() && t.find("") == .Some(NO_ATOM) && t.text(NO_ATOM) == ""
+    for i in 0..KNOWN_ATOMS.len() {
+        let a = t.intern(KNOWN_ATOMS[i])
+        assert a.ix.to_u64() == i + 1 && t.text(a) == KNOWN_ATOMS[i]
+    }
+    // Far more names than the table begins with.
+    for i in 0..5000 { assert t.intern("n$i").ix.to_u64() == KNOWN_ATOMS.len() + 2 + i }
+    for i in 0..5000 { assert t.text(t.find("n$i") ?? NO_ATOM) == "n$i" }
+    assert t.intern("div") == base.atom.DIV && t.find("n5000").is_none()
+}

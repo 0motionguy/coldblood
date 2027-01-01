@@ -1,0 +1,156 @@
+/// The list of signs, as src/signs.ts has it: a line for each, with its kind, its name and the texts that show it; `[page]`, `[headers]` and so on say where
+/// they are looked for. It is handed in when the engine starts, so a new sign is a new line there and nothing is compiled.
+namespace site
+
+pub struct Sign { kind: str, name: str, header: str, forms: Vec<Form> }
+
+/// Whether one of its texts stands in this one, which is short, and the version it tells there.
+pub fn Sign.in_text(s: Sign, text: [u8]) -> Option<str> {
+    let seen: Option<str> = .None
+    for f in s.forms {
+        if f.in_text(text) is .Some(version) {
+            if !version.is_empty() { return .Some(version) }
+            seen = .Some("")
+        }
+    }
+    seen
+}
+
+/// The list, and the way from the first four letters of a text to the signs of a page that begin with them.
+pub struct Signs {
+    page: Vec<Sign>
+    headers: Vec<Sign>
+    cookies: Vec<Sign>
+    mx: Vec<Sign>
+    ns: Vec<Sign>
+    alias: Vec<Sign>
+    sends: Vec<Sign>
+    proof: Vec<Sign>
+    /// Signs of a page of which every different name counts, not only the first place.
+    folders: Vec<Sign>
+    /// What such a folder is called, by its own name in small letters.
+    names: Vec<(str, str)>
+    entries: Vec<Entry>
+    slots: Vec<u32>
+}
+
+@derive(Copy)
+pub struct Entry { key: u32, sign: u32, form: u32, next: u32 }
+
+/// 2 to this power: how many slots the four letters are spread over.
+const SLOT_BITS: u32 = 15
+/// In place of a sign: `name="generator"`, the page's own word about what made it.
+const MADE: u32 = 0xffff_ffff
+/// From here up: folders.
+const FOLDER: u32 = 0x8000_0000
+
+@overflow(wrap)
+priv fn slot(key: u32) -> u64 { ((key * 0x9E37_79B1) >> (32 - SLOT_BITS)).to_u64() }
+
+/// Four letters as one number. Capitals fall together with small letters (and some signs with others): what is found is compared anyway.
+priv fn four(d: [u8], at: u64) -> u32 { std.bytes.load_u32_le(d, at) | 0x2020_2020 }
+
+/// Refuses the whole list when one line of it cannot be read: a sign that is never found would be worse.
+pub fn Signs.new(list: str) -> Signs fails { Unreadable } {
+    let s = Signs { page: [], headers: [], cookies: [], mx: [], ns: [], alias: [], sends: [], proof: [], folders: [], names: [], entries: [], slots: Vec.filled<u32>(1 << SLOT_BITS.to_u64(), 0) }
+    let part: str = ""
+    for raw in list.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("[") { part = line.clone(); continue }
+        if part == "[names]" {
+            let cells = line.split(" | ")
+            if cells.len() != 2 { fail Unreadable {} }
+            s.names.push((std.text.ascii_lower_str(cells[0]), cells[1].clone()))
+            continue
+        }
+        // Names of servers and hosts are the same in capitals; what a page or a cookie says is not.
+        let one = sign(line, if part == "[folders]" { 1 } else if part == "[headers]" { 3 } else { 2 }, part != "[page]" && part != "[folders]" && part != "[cookies]")?
+        if part == "[page]" { s.page.push(one) }
+        else if part == "[headers]" { s.headers.push(one) }
+        else if part == "[cookies]" { s.cookies.push(one) }
+        else if part == "[mx]" { s.mx.push(one) }
+        else if part == "[ns]" { s.ns.push(one) }
+        else if part == "[alias]" { s.alias.push(one) }
+        else if part == "[sends]" { s.sends.push(one) }
+        else if part == "[proof]" { s.proof.push(one) }
+        else if part == "[folders]" { s.folders.push(one) }
+        else { fail Unreadable {} }
+    }
+    // From the last to the first, so that the first stands in front.
+    let i = s.folders.len()
+    while i > 0 {
+        i -= 1
+        let k = s.folders[i].forms.len()
+        while k > 0 {
+            k -= 1
+            let keys = first_fours(s.folders[i].forms[k])?
+            for key in keys { s.enter(key, FOLDER | i.to_u32(), k.to_u32()) }
+        }
+    }
+    i = s.page.len()
+    while i > 0 {
+        i -= 1
+        let k = s.page[i].forms.len()
+        if k == 0 { fail Unreadable {} }
+        while k > 0 {
+            k -= 1
+            let keys = first_fours(s.page[i].forms[k])?
+            for key in keys { s.enter(key, i.to_u32(), k.to_u32()) }
+        }
+    }
+    s.enter(four(b"generator", 0), MADE, 0)
+    s
+}
+
+/// "kind | name | text | text"; `from`: the cell where the texts begin. With 1 there is no name, with 3 the header stands before them.
+priv fn sign(line: str, from: u64, fold: bool) -> Sign fails { Unreadable } {
+    let cells = line.split(" | ")
+    if cells.len() < 3 && cells.len() <= from { fail Unreadable {} }
+    let s = Sign { kind: cells[0].clone(), name: if from > 1 { cells[1].clone() } else { "" }, header: if from == 3 { cells[2].clone() } else { "" }, forms: [] }
+    for i in from..cells.len() {
+        let forms = forms_of(cells[i], fold)?
+        for f in move forms { s.forms.push(f) }
+    }
+    s
+}
+
+/// A text of the page is found by its first four letters, so these have to be plain ones; after three plain ones the fourth may be the first of a run, whatever letter that is.
+priv fn first_fours(f: Form) -> Vec<u32> fails { Unreadable } {
+    if f.begins || f.ends { fail Unreadable {} }
+    match f.steps[0] {
+        .Text { words } => {
+            if words.len() >= 4 { return [four(words, 0)] }
+            if words.len() < 3 || f.steps.len() < 2 { fail Unreadable {} }
+            let out: Vec<u32> = []
+            match f.steps[1] {
+                .Run { kind, least, .. } => {
+                    if least == 0 || kind is .Open | .Quoted { fail Unreadable {} }
+                    for c in 33..127u64 {
+                        if !kind.has(c.to_u8()) { continue }
+                        let letters: [u8; 4] = [words[0], words[1], words[2], c.to_u8()]
+                        let key = four(letters, 0)
+                        if !out.contains(key) { out.push(key) }
+                    }
+                }
+                _ => { fail Unreadable {} }
+            }
+            out
+        }
+        _ => fail Unreadable {},
+    }
+}
+
+priv fn Signs.enter(mut s: Signs, key: u32, sign: u32, form: u32) {
+    let at = slot(key)
+    let next = s.slots[at]
+    s.entries.push(Entry { key, sign, form, next })
+    s.slots[at] = s.entries.len().to_u32()
+}
+
+test "a line that cannot be read, or could never be found, stops the whole list" {
+    assert (try Signs.new("[page]\nframework | Astro | <astro-island | /_astro/{path:0-40}\nads | Google Ads | AW-{digit:8-12}\n\n# words\n[headers]\nnetwork | Cloudflare | cf-ray\n[folders]\nplugin | /wp-content/plugins/{dash:1-60}/\n[names]\nakismet | Akismet\n")).ok().is_some()
+    for bad in ["[page]\nframework | Astro", "[page]\nframework | A | {path:0-3}", "[page]\nframework | A | abc", "[page]\nframework | A | ab{digit:1-2}", "[page]\nframework | A | abc{digit:0-2}", "[page]\nframework | A | ^abcd", "[pages]\na | b | c", "a | b | c", "[ns]\ndns | A | {nothing}", "[folders]\nplugin", "[names]\na | b | c"] {
+        assert (try Signs.new(bad)).ok().is_none()
+    }
+}

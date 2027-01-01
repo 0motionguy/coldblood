@@ -1,0 +1,242 @@
+/// The agents' protocol (MCP), sealed: what an agent says goes in line by line, and out comes what it is answered and which tool it wants. Blood's own core does all of it (pkg/mcp in the
+/// language's repository, MIT); this is its door for JavaScript (src/mcp.ts), which has the lines to the agent and the tools. No files, no network, no clock.
+///
+/// A question stands in the first `bytes` bytes of `buffer`, and what is to be done is written over it, a line for each:
+///   "<" and a message to send · "!" and a tool to start, as JSON: its number here, its name and its arguments · "-" and the number of one whose answer nobody waits for any more.
+/// Each export tells the length of that; when it is more than `buffer` holds, nothing of it was written, and `door_more` gives it to a larger one.
+namespace door
+
+/// A tool that runs outside: its number there, the name the core has for it, and what its answer has to say besides.
+struct Running { no: u64, id: mcp.CallId, notes: Vec<str> }
+
+struct Door {
+    session: mcp.Session
+    tools: Vec<(str, Vec<Field>)>
+    running: Vec<Running>
+    next: u64
+    /// What the last question gave.
+    said: std.bytes.Bytes
+}
+
+/// {"name","title","version","words","tools":[{"name","title","description","input","output"}]}: who the server is, what it is for, and its tools with the JSON Schemas of what they take and
+/// give. The host keeps the number; 0 when something in it is not as it has to be.
+@export("door_new")
+pub fn door_new(spec: [u8]) -> u64 {
+    let asked = std.json.Value.parse_bytes(spec) ?? return 0
+    let .Some(d) = (try opened(asked)).ok() else { return 0 }
+    std.hot.box_new<Door>(d)
+}
+
+/// One message of the agent.
+@export("door_take")
+pub fn door_take(door: u64, mut buffer: [u8], bytes: u32) -> u32 {
+    let d = std.hot.box_take<Door>(door)
+    d.said.clear()
+    d.take(buffer[..bytes])
+    handed(door, move d, mut buffer)
+}
+
+/// What a tool had to say: a text, and behind a zero byte the same as JSON when there is some. `wrong`: it went wrong, and the text says why.
+@export("door_give")
+pub fn door_give(door: u64, mut buffer: [u8], bytes: u32, no: u64, wrong: u32) -> u32 {
+    let d = std.hot.box_take<Door>(door)
+    d.said.clear()
+    d.give(buffer[..bytes], no, wrong != 0)
+    handed(door, move d, mut buffer)
+}
+
+/// How far a tool is: `done` of `of`, and a word about it.
+@export("door_tell")
+pub fn door_tell(door: u64, mut buffer: [u8], bytes: u32, no: u64, done: f64, of: f64) -> u32 {
+    let d = std.hot.box_take<Door>(door)
+    d.said.clear()
+    let word = std.bytes.to_str(buffer[..bytes]) ?? ""
+    if done > 0.0 && d.place_of(no) is .Some(i) {
+        let id = d.running[i].id
+        let _ = d.session.notify_progress(id, mcp.Progress { progress: done, total: .Some(of), message: .Some(word) })
+    }
+    d.drain(.None)
+    handed(door, move d, mut buffer)
+}
+
+/// What the last question gave, once more.
+@export("door_more")
+pub fn door_more(door: u64, mut buffer: [u8]) -> u32 { handed(door, std.hot.box_take<Door>(door), mut buffer) }
+
+/// Hands over what `d` says, and puts it back into its place.
+fn handed(door: u64, move d: Door, mut buffer: [u8]) -> u32 {
+    let n = d.said.len()
+    if n <= buffer.len() { let _ = buffer.copy_bytes(d.said) }
+    std.hot.box_put<Door>(door, move d)
+    n.to_u32()
+}
+
+fn text_of(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+fn opened(spec: std.json.Value) -> Door fails { mcp.Error } {
+    let tools: Vec<mcp.Tool> = []
+    let known: Vec<(str, Vec<Field>)> = []
+    if spec.get_view("tools") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(t) = list.at_view(i) else { break }
+            let .Some(input) = t.get_view("input") else { continue }
+            let takes = mcp.Schema.from_value(input)?
+            let gives: Option<mcp.JsonObject> = .None
+            if t.get_view("output") is .Some(o) { gives = .Some(mcp.JsonObject.from_value(o)?) }
+            // every tool here reads, and none changes anything
+            let hints = mcp.Tool.Annotations { read_only_hint: .Some(true), destructive_hint: .Some(false), idempotent_hint: .Some(true), open_world_hint: .Some(true) }
+            tools.push(mcp.Tool { name: text_of(t, "name"), title: .Some(text_of(t, "title")), description: .Some(text_of(t, "description")), input_schema: takes, output_schema: gives, annotations: .Some(hints) })
+            known.push((text_of(t, "name"), fields_of(input)))
+        }
+    }
+    let config = mcp.Session.Config.new(text_of(spec, "name"), text_of(spec, "version"))
+    config.server.title = .Some(text_of(spec, "title"))
+    config.instructions = .Some(text_of(spec, "words"))
+    // (the tools change with a new version of the program and never while it runs)
+    config.cache = mcp.CachePolicy { ttl: .Some(std.time.millis(3_600_000)), scope: .Public }
+    let catalog = mcp.Catalog.new(tools: move tools)?
+    let session = mcp.Session.new(move config, move catalog)?
+    Door { session, tools: known, running: [], next: 1, said: std.bytes.Bytes.new() }
+}
+
+/// The two oldest forms of the standard. They greet and ask like the one of June 2025: the core is told that one, and the agent hears its own.
+const OLDEST: [str; 2] = ["2025-03-26", "2024-11-05"]
+const LIKE_THEM: str = "2025-06-18"
+const GREETED: str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+/// What a question of the standard of July 2026 carries in its `_meta`; the first of them it has to.
+const CARRIES: [str; 3] = ["\"io.modelcontextprotocol/protocolVersion\"", "\"io.modelcontextprotocol/clientInfo\"", "\"io.modelcontextprotocol/clientCapabilities\""]
+
+fn stands_in(line: [u8], what: str) -> bool { std.bytes.find(line, 0, line.len(), std.bytes.of_str(what)) < line.len() }
+
+/// A greeting as the core wants it. (Some agents leave out who they are; nothing here asks for that.)
+fn greeting(id: str, version: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id)
+    out.push_str(",\"method\":\"initialize\",\"params\":{\"protocolVersion\":")
+    std.json.push_str(mut out, version)
+    out.push_str(",\"capabilities\":{},\"clientInfo\":{\"name\":\"-\",\"version\":\"0\"}}}")
+    out.into_str_lossy()
+}
+
+fn Door.take(mut d: Door, line: [u8]) {
+    let now = CARRIES.any { name => stands_in(line, name) }
+    if now && !stands_in(line, CARRIES[0]) {
+        if refusal(line) is .Some(text) { d.said.push_str("<$text\n") }
+        return
+    }
+    let own: Option<str> = .None
+    let event: Option<mcp.Event> = .None
+    let hello: std.json.Value = if !now && stands_in(line, "\"initialize\"") { std.json.Value.parse_bytes(line) ?? .Null } else { .Null }
+    if text_of(hello, "method") == "initialize" && hello.get_view("params") is .Some(p) && hello.get_view("id") is .Some(id) {
+        let version = text_of(p, "protocolVersion")
+        if (OLDEST.any { v => v == version }) {
+            own = .Some(version.clone())
+            version = LIKE_THEM.clone()
+        }
+        event = d.session.feed(greeting(id.encode(), version))
+    } else {
+        let nobody_yet = d.session.phase() is .Uninitialized
+        if nobody_yet && !now && !stands_in(line, "\"server/discover\"") {
+            // somebody who asks without a greeting is answered as well
+            let _ = d.session.feed(greeting("0", LIKE_THEM))
+            let _ = d.session.feed(GREETED)
+            let _ = d.session.take_outbound()
+        }
+        event = d.session.feed(line)
+    }
+    if move event is .Some(e) {
+        match move e {
+            .CallTool { call } => d.start(call)
+            .Cancelled { call, .. } => { if call is .Some(id) { d.call_off(id) } }
+            _ => ()
+        }
+    }
+    d.drain(own)
+}
+
+/// What somebody is told who asks as in July 2026 and does not say so.
+fn refusal(line: [u8]) -> Option<str> {
+    let m = std.json.Value.parse_bytes(line) ?? return .None
+    let given = m.get_view("id")?
+    let id = if given.as_i64() is .Some(n) { jsonrpc.Id.int(n) } else { jsonrpc.Id.str(given.as_str()?) }
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_error_into(id, jsonrpc.RpcError.invalid_params("`_meta` has to name io.modelcontextprotocol/protocolVersion"), mut out)
+    .Some(out.into_str_lossy())
+}
+
+/// A tool is wanted: it is started when its arguments can be meant, and else the agent is told what is wrong with them.
+fn Door.start(mut d: Door, call: mcp.Tool.Call) {
+    let notes: Vec<str> = []
+    let args = ""
+    let fault: Option<str> = .None
+    let said = std.json.Value.parse(call.arguments_raw) ?? .Null
+    for t in d.tools {
+        if t.0 != call.name { continue }
+        match try checked(t.0, t.1, said, mut notes) {
+            .Ok(a) => { args = a }
+            .Err(e) => { fault = .Some(e.why.clone()) }
+        }
+    }
+    if fault is .Some(why) {
+        let _ = d.session.reply_tool(call.id, mcp.Tool.Result.error(why.clone()))
+        return
+    }
+    let no = d.next
+    d.next += 1
+    d.said.push_str("!{\"no\":$no,\"tool\":")
+    std.json.push_str(mut d.said, call.name)
+    d.said.push_str(",\"with\":$args}\n")
+    d.running.push(Running { no, id: call.id, notes })
+}
+
+fn Door.call_off(mut d: Door, id: mcp.CallId) {
+    for r in d.running { if r.id == id { d.said.push_str("-${r.no}\n") } }
+    d.running.retain { r => r.id != id }
+}
+
+fn Door.place_of(d: Door, no: u64) -> Option<u64> {
+    for i in 0..d.running.len() { if d.running[i].no == no { return .Some(i) } }
+    .None
+}
+
+fn Door.give(mut d: Door, answer: [u8], no: u64, wrong: bool) {
+    let .Some(i) = d.place_of(no) else { return }
+    let id = d.running[i].id
+    let parts = (std.bytes.to_str(answer) ?? "").split("\u{0}")
+    let text = parts[0].clone()
+    if wrong {
+        let _ = d.session.reply_tool(id, mcp.Tool.Result.error(text))
+    } else {
+        let result = mcp.Tool.Result.text(with_notes(text, d.running[i].notes))
+        if parts.len() > 1 { result.structured = (try mcp.JsonValue.parse(parts[1])).ok() }
+        let _ = d.session.reply_tool(id, move result)
+    }
+    d.running.retain { r => r.no != no }
+    d.drain(.None)
+}
+
+/// The notes stand under the head of an answer, before its first empty line.
+fn with_notes(text: str, notes: Vec<str>) -> str {
+    if notes.is_empty() { return text.clone() }
+    let out = std.text.with_capacity(text.len() + 200)
+    let at = text.find("\n\n") ?? text.len()
+    out.push(text[..at])
+    for n in notes { out.push("\nNote: ${n}.") }
+    out.push("\n\n")
+    out.push(text[std.num.min(at + 2, text.len())..])
+    out
+}
+
+/// Everything that is to be sent, a line for each. `own`: the form of the standard that the agent named, when the core knows only a newer one.
+fn Door.drain(mut d: Door, own: Option<str>) {
+    for m in d.session.take_outbound() {
+        d.said.push_byte('<')
+        if own is .Some(v) { d.said.push_str((std.bytes.to_str(m.bytes) ?? "").replace("\"protocolVersion\":\"$LIKE_THEM\"", "\"protocolVersion\":\"$v\"")) }
+        else { d.said.push_bytes(m.bytes) }
+        d.said.push_byte('\n')
+    }
+}

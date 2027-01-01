@@ -1,0 +1,821 @@
+/// The finished page as `readPage` hands it on (src/page.ts): one call, one answer, and nothing left for the host but what only the host can do: an address
+/// that is written in an unusual way goes to its URL parser.
+///
+/// An answer is five numbers of four bytes (how long the JSON is, what the host still has to do, how much text is hidden, and when that was asked how many letters a reader
+/// sees and how many the page has), then the JSON, then the Markdown.
+/// "url" in the JSON is the address that the links were worked out from: the page's own, or what its <base> says.
+namespace extract
+
+/// There is next to nothing in it, also with its boxes opened.
+priv const TOLD_FEW: u32 = 1
+/// Addresses of links that begin with a zero are as the page writes them; so is "canonical".
+priv const TOLD_ODD_LINKS: u32 = 2
+priv const TOLD_ODD_OWN: u32 = 4
+/// In place of the JSON stands what the page's <base> says: the host works that out and asks again.
+priv const TOLD_BASE: u32 = 8
+
+/// The page is only its frame: menu, head and foot, and the place of the page itself is empty until its scripts have run.
+priv const TOLD_WAITS: u32 = 16
+
+/// Below this a page says nothing.
+const FEW_LETTERS: u64 = 50
+
+priv struct Answer {
+    title: str = ""
+    /// JSON without the brackets around it.
+    links: std.bytes.Bytes
+    meta: std.bytes.Bytes
+    data: std.bytes.Bytes
+    markdown: std.bytes.Bytes
+    article: bool = false
+    /// Bytes of text that the page does not show.
+    hidden: u64 = 0
+    told: u32 = 0
+}
+
+/// How a page is asked for: what its <base> says is in the address already; the letters a reader sees are to be counted; those of the page itself as well; its Markdown as
+/// the writer leaves it, where two blanks at the end of a line are a line break and nothing is put in front, for whoever goes on working with it.
+pub const SETTLED: u32 = 1
+pub const COUNTED: u32 = 2
+pub const SIZED: u32 = 4
+pub const ROUGH: u32 = 8
+
+/// `page`: UTF-8. `url`: its address in full.
+pub fn finished_page(page: [u8], max_nodes: u64, url: str, how: u32) -> std.bytes.Bytes {
+    let size = if how & SIZED != 0 { size_of(page) } else { 0 }
+    match opened(page, OPEN_MAILS | NO_SEAL | SAID | PAIRS) {
+        .Some(text) => answered(text.view_range(0, text.len()), max_nodes, url, how, size)
+        .None => answered(page, max_nodes, url, how, size)
+    }
+}
+
+/// How many letters JavaScript counts in the page once its mail addresses and headlines are put right, without a byte order mark.
+priv fn size_of(page: [u8]) -> u64 {
+    let mark: u64 = if has_at(page, 0, b"\xEF\xBB\xBF") { 1 } else { 0 }
+    match opened(page, OPEN_MAILS | NO_SEAL | SAID) {
+        .Some(text) => units(text.view_range(0, text.len())) - mark
+        .None => units(page) - mark
+    }
+}
+
+priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> std.bytes.Bytes {
+    let doc = html.parse_page(page, max_nodes, false, false)
+    let own = base.own(url)
+    if how & SETTLED == 0 {
+        let b = base_element(doc)
+        if b.is_some() {
+            let href: [u8] = attr_or(doc, b, base.atom.HREF)
+            let full = std.bytes.Bytes.with_capacity(256)
+            match make(mut full, url, ordinary(url), href) {
+                .Done => { own = full.into_str_lossy() }
+                .Nowhere => {}
+                .Odd => {
+                    let out = std.bytes.Bytes.with_capacity(href.len() + 20)
+                    push_numbers(mut out, href.len(), TOLD_BASE, 0, 0, 0)
+                    out.push_bytes(href)
+                    return out
+                }
+            }
+        }
+    }
+    let a = read_answer(mut doc, own, how & ROUGH != 0)
+    if how & ROUGH != 0 || plain_length(a.markdown.view_range(0, a.markdown.len())) >= FEW_LETTERS || page.len() >= 1_000_000 && units(page) >= 1_000_000 {
+        return written(a, if a.article { "article" } else { "page" }, own, how, size)
+    }
+    if waits(doc) {
+        a.told |= TOLD_WAITS
+        if only_links(a.markdown.view_range(0, a.markdown.len())) { a.markdown.clear() }
+        return written(a, "page", own, how, size)
+    }
+    // A front page that is nothing but menu, head and foot is read once more with its boxes opened.
+    let wide = boxes_opened(page)
+    let again = html.parse_page(wide.view_range(0, wide.len()), max_nodes, false, false)
+    let b = read_answer(mut again, own, false)
+    if plain_length(b.markdown.view_range(0, b.markdown.len())) >= FEW_LETTERS {
+        if b.title.is_empty() { b.title = a.title }
+        return written(b, "whole", own, how, size)
+    }
+    a.told |= TOLD_FEW
+    written(a, if a.article { "article" } else { "page" }, own, how, size)
+}
+
+/// Whether the place of the page itself is there and empty: a <main> without a word or a picture, `<div id="root">`.
+priv fn waits(doc: dom.Document) -> bool {
+    for i in 0..doc.nodes.len() {
+        let x: view dom.Node = doc.nodes[i]
+        if !(x.kind is .Element) || !(x.ns is .Html) { continue }
+        let n = base.NodeId { ix: i.to_u32() }
+        let main = x.name == base.atom.MAIN || attr_or(doc, n, base.atom.ROLE) == "main"
+        if !main && (x.id == base.NO_ATOM || x.name != base.atom.DIV && x.name != base.atom.SECTION || !place_name(attr_or(doc, n, base.atom.ID))) { continue }
+        if counts(doc, n) && is_empty_place(doc, n) { return true }
+    }
+    false
+}
+
+/// Lines that are a link from end to end: "Skip to content".
+priv fn only_links(md: [u8]) -> bool {
+    let at: u64 = 0
+    while at < md.len() {
+        let end = std.bytes.find_byte(md, at, md.len(), '\n')
+        let (a, b) = trimmed(md[at..end])
+        if a < b && (md[at + a] != '[' || md[at + b - 1] != ')') { return false }
+        at = end + 1
+    }
+    true
+}
+
+/// Whether an id is one that pages give to the place of the page itself: "root", "__next", "homepage"; not "fb-root", "modal-root" or "main-menu".
+priv fn place_name(id: [u8]) -> bool {
+    if id.len() > 40 { return false }
+    let kept = lowered(id)
+    let s: view str = std.bytes.to_str(kept.view_of()) ?? ""
+    for w in ["fb", "modal", "portal", "toast", "cookie", "consent", "overlay", "popup", "widget", "chat", "head", "foot", "nav", "menu", "alert", "banner", "track", "ads", "cart", "search", "drawer", "side", "tooltip", "dialog", "login"] { if s.contains(w) { return false } }
+    for w in ["root", "app", "main", "content", "page", "home", "__next", "__nuxt", "react", "vue", "svelte", "ember", "gatsby", "mount", "view"] { if s.contains(w) { return true } }
+    false
+}
+
+/// Nothing to see in it: other boxes at the most, and a blank.
+priv fn is_empty_place(doc: dom.Document, n: base.NodeId) -> bool {
+    let steps: u32 = 0
+    let at = doc.next_in(n, n)
+    while at.is_some() {
+        steps += 1
+        if steps > 200 { return false }
+        let x: view dom.Node = doc.nodes[at.ix]
+        if x.kind is .Text { if !doc.say(x.text).trim_view().is_empty() { return false } }
+        else if x.kind is .Element {
+            let a = x.name
+            if a == base.atom.SCRIPT || a == base.atom.STYLE || a == base.atom.NOSCRIPT || a == base.atom.TEMPLATE { at = doc.next_skipping(at, n); continue }
+            if a != base.atom.DIV && a != base.atom.SPAN && a != base.atom.SECTION && a != base.atom.MAIN { return false }
+        }
+        at = doc.next_in(at, n)
+    }
+    true
+}
+
+/// The first <base> with an address, when that says something.
+priv fn base_element(doc: dom.Document) -> base.NodeId {
+    if doc.has & dom.HAS_BASE == 0 { return base.NO_NODE }
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].name != base.atom.BASE || !(doc.nodes[i].kind is .Element) { continue }
+        let n = base.NodeId { ix: i.to_u32() }
+        if doc.has_attr(n, base.atom.HREF) && counts(doc, n) { return if attr_or(doc, n, base.atom.HREF).is_empty() { base.NO_NODE } else { n } }
+    }
+    base.NO_NODE
+}
+
+/// Whether an element belongs to the page itself and not to a <template>.
+priv fn counts(doc: dom.Document, n: base.NodeId) -> bool {
+    let at = n
+    while at != doc.root {
+        if at.is_none() { return false }
+        at = doc.nodes[at.ix].parent
+    }
+    true
+}
+
+priv fn push_numbers(mut out: std.bytes.Bytes, json: u64, told: u32, hidden: u64, letters: u64, size: u64) {
+    for x in [json.to_u32(), told, hidden.to_u32(), letters.to_u32(), size.to_u32()] {
+        for k in 0..4u32 { out.push_byte(((x >> (k * 8)) & 255).to_u8()) }
+    }
+}
+
+priv fn written(a: Answer, kind: str, own: str, how: u32, size: u64) -> std.bytes.Bytes {
+    let json = std.bytes.Bytes.with_capacity(a.title.len() + a.links.len() + a.meta.len() + a.data.len() + 256)
+    json.push_str("{\"url\":")
+    std.json.push_str(mut json, own)
+    json.push_str(",\"title\":")
+    std.json.push_str(mut json, a.title)
+    json.push_str(",\"markdown\":\"\",\"links\":[")
+    json.push_bytes(a.links.view_range(0, a.links.len()))
+    json.push_str("],\"meta\":{")
+    json.push_bytes(a.meta.view_range(0, a.meta.len()))
+    json.push_str("},\"data\":[")
+    json.push_bytes(a.data.view_range(0, a.data.len()))
+    json.push_str("],\"kind\":\"")
+    json.push_str(kind)
+    json.push_str("\"}")
+    let out = std.bytes.Bytes.with_capacity(json.len() + a.markdown.len() + 20)
+    let letters = if how & COUNTED != 0 { plain_units(a.markdown.view_range(0, a.markdown.len()), std.u64.MAX) } else { 0 }
+    push_numbers(mut out, json.len(), a.told, a.hidden, letters, size)
+    out.push_bytes(json.view_range(0, json.len()))
+    out.push_bytes(a.markdown.view_range(0, a.markdown.len()))
+    out
+}
+
+/// Everything there is to say of a page, out of one tree.
+priv fn read_answer(mut doc: dom.Document, own: str, rough: bool) -> Answer {
+    settle_stream(mut doc)
+    part_amounts(mut doc)
+    let f = know(doc, own)
+    let parts = ordinary(own)
+    let title = ""
+    let titled = false
+    let canonical = base.NO_NODE
+    let lang = ""
+    let h1 = ""
+    let headed = false
+    let blocks: u64 = 0
+    let data = std.bytes.Bytes.with_capacity(1024)
+    // The <meta> tags that say something, 120 at the most.
+    let metas: Vec<base.NodeId> = []
+    let links = Links { json: std.bytes.Bytes.with_capacity(24_576), places: Vec.with_capacity(256), slots: Vec.filled<u32>(1 << LINK_BITS.to_u64(), 0), of: Vec.filled<u32>(doc.nodes.len(), 0), text: Plain { bytes: std.bytes.Bytes.with_capacity(256) } }
+    // Bytes of text on the page, shown or not.
+    let text: u64 = 0
+    let at = doc.next_in(doc.root, doc.root)
+    while at.is_some() {
+        let n = at
+        let x: view dom.Node = doc.nodes[n.ix]
+        if x.kind is .Text { let c = f.texts[n.ix]; text += c.chars.to_u64() + c.words.to_u64() }
+        if !(x.kind is .Element) || !(x.ns is .Html) { at = doc.next_in(n, doc.root); continue }
+        let a = x.name
+        let inside = true
+        if a == base.atom.A { links.add(doc, n, own, parts) }
+        else if a == base.atom.DIV { if consent_box(doc, n, f.names[n.ix]) { inside = false } }
+        else if a == base.atom.SCRIPT {
+            inside = false
+            if json_ld_type(attr_or(doc, n, base.atom.TYPE)) && blocks < 100 { blocks += 1; push_block(mut data, doc, n) }
+        } else if a == base.atom.STYLE || a == base.atom.TEMPLATE || a == base.atom.NOSCRIPT || a == base.atom.IFRAME || a == base.atom.OBJECT { inside = false }
+        else if a == base.atom.META { if metas.len() < 120 && !meta_name(doc, n).is_empty() && !attr_or(doc, n, base.atom.CONTENT).is_empty() { metas.push(n) } }
+        else if a == base.atom.LINK {
+            let kept = ""
+            if canonical.is_none() && has_token(attr_lower(doc, n, base.atom.REL, mut kept), "canonical") && !attr_or(doc, n, base.atom.HREF).is_empty() { canonical = n }
+        } else if a == base.atom.HTML { lang = base.own(attr_or(doc, n, base.atom.LANG)) }
+        else if a == base.atom.TITLE { if !titled { titled = true; title = collapse(doc.text_content(n)) } }
+        else if a == base.atom.H1 { if !headed { headed = true; h1 = short_text(doc, n, 800) } }
+        at = if inside { doc.next_in(n, doc.root) } else { doc.next_skipping(n, doc.root) }
+    }
+    let told: u32 = if links.odd > 0 { TOLD_ODD_LINKS } else { 0 }
+    let meta = std.bytes.Bytes.with_capacity(4096)
+    let shown_title = push_metas(mut meta, doc, metas, canonical, lang, own, parts, mut told)
+    if title.is_empty() { title = move shown_title }
+    let t: [u8] = title
+    if std.bytes.find_byte(t, 0, t.len(), 0xF3) < t.len() { title = without_tags(t).into_str_lossy() }
+    let (a, b) = trimmed(title)
+    if a > 0 || b < title.len() { title = base.own(title[a..b]) }
+    let listing = false
+    let shown: u64 = 0
+    let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown)
+    let article = !listing && at_least(md.view_range(0, md.len()), 200)
+    let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own) }
+    Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, hidden: text.saturating_sub(shown), told }
+}
+
+priv fn waiting(page: str) -> bool { let d: [u8] = page; waits(html.parse_page(d, 1000, false, false)) }
+
+test "a page that waits for its scripts" {
+    for yes in ["<header>a</header><div id=root></div><footer>b</footer>", "<main> <div id=x></div>\n<script>c()</script></main>", "<div role=main><!-- c --></div>", "<div id=homePage><noscript>Please</noscript></div>", "<section id=\"__next\"></section>"] { assert waiting(yes) }
+    assert only_links(b"[a](b)\n\n [c](d) \n") && only_links(b"") && !only_links(b"[a](b)\nc") && !only_links(b"Loading")
+    for no in ["", "<p>a", "<div id=root>a</div>", "<div id=root><img src=a.png></div>", "<main><h1></h1></main>", "<div id=fb-root></div>", "<div id=modal-root></div>", "<div id=main-menu></div>", "<div></div>", "<template><div id=root></div></template>", "<span id=root></span>"] { assert !waiting(no) }
+}
+
+/// What the engine makes of a page, as Markdown.
+priv fn read_of(page: str) -> str { let d: [u8] = page; read_answer(mut html.parse_page(d, 1000, false, false), "https://a.org/", false).markdown.into_str_lossy() }
+
+test "a frame without an end in a <noscript> does not take the page with it" {
+    let text = "Everything there is to read on this page stands behind the frame of a tracker, and it has to come out whole."
+    for frame in ["<noscript><iframe src=x /></noscript>", "<noscript><div><iframe src=x></noscript>", "<noscript><style>a{}</NOSCRIPT >", "<noscript><div><b></noscript>", "<noscript><iframe src=x></iframe></noscript>"] {
+        assert read_of("<body>${frame}<h1>Head</h1><p>${text}</p>").contains(text)
+        assert read_of("<head>${frame}</head><body><h1>Head</h1><p>${text}</p>").contains(text)
+    }
+    // Outside of one it is text up to its own end; and so is a <noscript> that is only written about.
+    for page in ["<iframe src=x></noscript><p>${text}</p>", "<noscript>a</noscript><iframe src=x></noscript><p>${text}</p>", "<noscript>a</noscript><textarea><noscript></noscript><p>${text}</p>"] { assert !read_of("<body>${page}").contains(text) }
+}
+
+// --- links ---
+
+/// The different links of a page, a thousand at the most, as JSON. `places`: where the address of each begins and ends in it; `slots` holds one of them for every address,
+/// and `of` for every element that is a link: its number from 1 on, 0 where only the host can work it out.
+priv struct Links { json: std.bytes.Bytes, places: Vec<(u32, u32)>, slots: Vec<u32>, of: Vec<u32>, text: Plain, odd: u64 = 0 }
+
+priv fn no_links() -> Links { Links { json: std.bytes.Bytes.new(), places: [], slots: [], of: [], text: Plain { bytes: std.bytes.Bytes.new() } } }
+
+/// The address of a link in full, when it stands in the list.
+priv fn listed_address(l: Links, n: base.NodeId) -> [u8] from { l } {
+    let k = if n.ix < l.of.len() { l.of[n.ix].to_u64() } else { 0 }
+    if k == 0 { return l.json.view_range(0, 0) }
+    let (from, to) = l.places[k - 1]
+    l.json.view_range(from.to_u64(), to.to_u64())
+}
+
+/// 2 to this power is four times as many as there can be.
+priv const LINK_BITS: u32 = 13
+
+priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, parts: Parts) {
+    let href: view str = attr_or(doc, n, base.atom.HREF).trim_view()
+    // (what the host works out can fall together with another one)
+    if l.places.len() >= 1000 + l.odd || l.places.len() >= 2000 || href.is_empty() || href.starts_with("#") { return }
+    let begin = l.json.len()
+    l.json.push_str(if begin == 0 { "{\"url\":\"" } else { ",{\"url\":\"" })
+    let from = l.json.len()
+    let done = false
+    match make(mut l.json, own, parts, href) {
+        .Done => { done = true }
+        .Nowhere => { l.json.truncate(begin); return }
+        .Odd => {
+            l.odd += 1
+            l.json.truncate(from - 1)
+            std.json.push_str(mut l.json, "\0$href")
+            l.json.truncate(l.json.len() - 1)
+        }
+    }
+    let to = l.json.len()
+    let at = hash_of(l.json.view_range(from, to)) >> (64 - LINK_BITS)
+    while l.slots[at] != 0 {
+        let (a, b) = l.places[l.slots[at] - 1]
+        if l.json.view_range(a.to_u64(), b.to_u64()) == l.json.view_range(from, to) { if done { l.of[n.ix] = l.slots[at] }; l.json.truncate(begin); return }
+        at = (at + 1) & ((1u64 << LINK_BITS) - 1)
+    }
+    l.places.push((from.to_u32(), to.to_u32()))
+    l.slots[at] = l.places.len().to_u32()
+    if done { l.of[n.ix] = l.slots[at] }
+    gather_text(doc, n, 800, mut l.text)
+    l.json.push_str("\",\"text\":")
+    let end = first_units(l.text.bytes.view_range(0, l.text.bytes.len()), 200)
+    std.json.push_str_bytes(mut l.json, l.text.bytes.view_range(0, end))
+    l.json.push_byte('}')
+}
+
+/// Where the first `most` letters end, as JavaScript counts them; one that would be cut in half is left out.
+priv fn first_units(d: [u8], most: u64) -> u64 {
+    if d.len() <= most { return d.len() }
+    let n: u64 = 0
+    for i in 0..d.len() {
+        if d[i] & 0xC0 == 0x80 { continue }
+        n += if d[i] >= 0xF0 { 2 } else { 1 }
+        if n > most { return i }
+    }
+    d.len()
+}
+
+// --- what the page says of itself ---
+
+priv fn meta_name(doc: dom.Document, n: base.NodeId) -> view str from { doc } {
+    let key: view str = attr_or(doc, n, base.atom.PROPERTY)
+    if key.is_empty() { attr_or(doc, n, base.atom.NAME) } else { key }
+}
+
+/// Name and value, sixty names at the most; the last value of a name counts, at the place of its first. Then the page's own address and language. Gives "og:title".
+priv fn push_metas(mut out: std.bytes.Bytes, doc: dom.Document, metas: [base.NodeId], canonical: base.NodeId, lang: str, own: str, parts: Parts, mut told: u32) -> str {
+    let title = ""
+    let names: Vec<base.NodeId> = []
+    let values: Vec<base.NodeId> = []
+    for n in metas {
+        if names.len() >= 60 { break }
+        let name: view str = meta_name(doc, n)
+        if name == "__proto__" { continue }
+        let at = names.len()
+        for k in 0..names.len() { if meta_name(doc, names[k]) == name { at = k; break } }
+        if at == names.len() { names.push(n); values.push(n) } else { values[at] = n }
+    }
+    let own_done = canonical.is_none()
+    let lang_done = lang.is_empty()
+    for k in 0..names.len() {
+        let name: view str = meta_name(doc, names[k])
+        if out.len() > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, name)
+        out.push_byte(':')
+        if !own_done && name == "canonical" { own_done = true; push_own(mut out, doc, canonical, own, parts, mut told) }
+        else if !lang_done && name == "language" { lang_done = true; std.json.push_str(mut out, lang) }
+        else {
+            let v: [u8] = attr_or(doc, values[k], base.atom.CONTENT)
+            let end = first_units(v, 500)
+            std.json.push_str_bytes(mut out, v[..end])
+            if name == "og:title" { title = std.text.from_utf8_lossy(v[..end]) }
+        }
+    }
+    if !own_done {
+        out.push_str(if out.len() > 0 { ",\"canonical\":" } else { "\"canonical\":" })
+        push_own(mut out, doc, canonical, own, parts, mut told)
+    }
+    if !lang_done {
+        out.push_str(if out.len() > 0 { ",\"language\":" } else { "\"language\":" })
+        std.json.push_str(mut out, lang)
+    }
+    title
+}
+
+priv fn push_own(mut out: std.bytes.Bytes, doc: dom.Document, canonical: base.NodeId, own: str, parts: Parts, mut told: u32) {
+    let href: view str = attr_or(doc, canonical, base.atom.HREF)
+    out.push_byte('"')
+    match make(mut out, own, parts, href) {
+        .Done => { out.push_byte('"'); return }
+        .Nowhere => {}
+        .Odd => { told |= TOLD_ODD_OWN }
+    }
+    out.truncate(out.len() - 1)
+    std.json.push_str(mut out, href)
+}
+
+priv fn json_ld_type(s: [u8]) -> bool {
+    let mime: [u8] = "application/ld+json"
+    let i: u64 = 0
+    while i < s.len() && is_ws(s[i]) { i += 1 }
+    if s.len() - i < mime.len() { return false }
+    for c in mime {
+        if lower(s[i]) != c { return false }
+        i += 1
+    }
+    while i < s.len() && is_ws(s[i]) { i += 1 }
+    i == s.len() || s[i] == ';'
+}
+
+/// A data block of the page, when it is JSON to the letter: malformed ones are common.
+priv fn push_block(mut out: std.bytes.Bytes, doc: dom.Document, n: base.NodeId) {
+    let c = doc.nodes[n.ix].first
+    if c.is_some() && doc.nodes[c.ix].next.is_none() && doc.nodes[c.ix].kind is .Text { push_json(mut out, doc.text(c)); return }
+    let text = doc.text_content(n)
+    push_json(mut out, text)
+}
+
+priv fn push_json(mut out: std.bytes.Bytes, d: [u8]) {
+    if !is_json(d) { return }
+    if out.len() > 0 { out.push_byte(',') }
+    out.push_bytes(d)
+}
+
+/// Whether it is one value of JSON, as `JSON.parse` takes it.
+priv fn is_json(d: [u8]) -> bool {
+    // The brackets that are open.
+    let open: Vec<u8> = []
+    let i = json_blank(d, 0)
+    loop {
+        if i >= d.len() { return false }
+        let c = d[i]
+        if c == '{' || c == '[' {
+            i = json_blank(d, i + 1)
+            if i >= d.len() { return false }
+            let close: u8 = if c == '{' { '}' } else { ']' }
+            if d[i] != close {
+                open.push(c)
+                if c == '{' { i = json_key(d, i); if i == 0 { return false } }
+                continue
+            }
+            i += 1
+        } else {
+            i = if c == '"' { json_text(d, i) } else { json_word(d, i) }
+            if i == 0 { return false }
+        }
+        // Behind a value.
+        loop {
+            i = json_blank(d, i)
+            if open.len() == 0 { return i == d.len() }
+            if i >= d.len() { return false }
+            let object = open[open.len() - 1] == '{'
+            if d[i] == ',' {
+                i = json_blank(d, i + 1)
+                if object { i = json_key(d, i); if i == 0 { return false } }
+                break
+            }
+            let close: u8 = if object { '}' } else { ']' }
+            if d[i] != close { return false }
+            open.truncate(open.len() - 1)
+            i += 1
+        }
+    }
+}
+
+@inline
+priv fn json_blank(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && (d[i] == ' ' || d[i] == '\n' || d[i] == '\t' || d[i] == '\r') { i += 1 }
+    i
+}
+
+/// Behind the colon of the name that begins at `from`, at its value; 0 when there is none.
+priv fn json_key(d: [u8], from: u64) -> u64 {
+    if from >= d.len() || d[from] != '"' { return 0 }
+    let i = json_text(d, from)
+    if i == 0 { return 0 }
+    i = json_blank(d, i)
+    if i >= d.len() || d[i] != ':' { return 0 }
+    json_blank(d, i + 1)
+}
+
+/// Behind the text that begins with the quote at `from`; 0 when it is broken.
+priv fn json_text(d: [u8], from: u64) -> u64 {
+    let i = from + 1
+    loop {
+        while i + 16 <= d.len() {
+            let v = std.simd.u8x16.load(d, i)
+            let m = ((v == std.simd.u8x16.splat('"')) | (v == std.simd.u8x16.splat('\\')) | (v < std.simd.u8x16.splat(32))).bitmask()
+            if m != 0 { i += m.trailing_zeros().to_u64(); break }
+            i += 16
+        }
+        if i >= d.len() { return 0 }
+        let c = d[i]
+        if c == '"' { return i + 1 }
+        if c < 32 { return 0 }
+        i += 1
+        if c != '\\' { continue }
+        if i >= d.len() { return 0 }
+        let e = d[i]
+        if e == 'u' {
+            if i + 4 >= d.len() { return 0 }
+            for k in 1..5u64 { if hex_of(d[i + k]) == 255 { return 0 } }
+            i += 5
+        } else if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' { i += 1 }
+        else { return 0 }
+    }
+}
+
+/// Behind the number, `true`, `false` or `null` that begins at `from`; 0 when it is none of them.
+priv fn json_word(d: [u8], from: u64) -> u64 {
+    if has_at(d, from, b"true") || has_at(d, from, b"null") { return from + 4 }
+    if has_at(d, from, b"false") { return from + 5 }
+    let i = from
+    if d[i] == '-' { i += 1 }
+    if i >= d.len() || !digit(d[i]) { return 0 }
+    if d[i] == '0' { i += 1 } else { i = past_digits(d, i) }
+    if i < d.len() && d[i] == '.' {
+        let end = past_digits(d, i + 1)
+        if end == i + 1 { return 0 }
+        i = end
+    }
+    if i < d.len() && (d[i] == 'e' || d[i] == 'E') {
+        i += 1
+        if i < d.len() && (d[i] == '+' || d[i] == '-') { i += 1 }
+        let end = past_digits(d, i)
+        if end == i { return 0 }
+        i = end
+    }
+    i
+}
+
+priv fn past_digits(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && digit(d[i]) { i += 1 }
+    i
+}
+
+// --- the last touch on the Markdown ---
+
+/// Whether it has at least `most` letters as JavaScript counts them.
+priv fn at_least(d: [u8], most: u64) -> bool {
+    if d.len() < most { return false }
+    if d.len() >= most * 3 { return true }
+    units(d) >= most
+}
+
+priv const HEADED: u32 = 1
+priv const UNTIDY: u32 = 2
+priv const TO_NOWHERE: u32 = 4
+priv const TAGGED: u32 = 8
+
+/// What the last touch has to do: whether it has a headline of its own, blanks at the end of a line or too many empty ones, maybe a link to nowhere, maybe letters that draw nothing.
+priv fn touch_for(d: [u8]) -> u32 {
+    let n = d.len()
+    let need: u32 = if n > 1 && d[0] == '#' && blank_at(d, 1) > 0 { HEADED } else { 0 }
+    let at: u64 = 0
+    loop {
+        let e = std.bytes.find_byte(d, at, n, '\n')
+        if e == n { break }
+        if e > 0 && (d[e - 1] == ' ' || d[e - 1] == '\t') { need |= UNTIDY }
+        if e + 2 < n {
+            if d[e + 1] == '\n' && d[e + 2] == '\n' { need |= UNTIDY }
+            if d[e + 1] == '#' && blank_at(d, e + 2) > 0 { need |= HEADED }
+        }
+        at = e + 1
+    }
+    if std.bytes.find(d, 0, n, b"#)") < n { need |= TO_NOWHERE }
+    if std.bytes.find_byte(d, 0, n, 0xF3) < n { need |= TAGGED }
+    need
+}
+
+/// The page's own headline as the first line when the main text begins below it, links to nowhere as plain words, no blanks at the end of a line, no more than one empty
+/// line, nothing around it. Nearly all of it is so already, and then nothing is copied.
+priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str) -> std.bytes.Bytes {
+    let out = move md
+    let need = touch_for(out.view_range(0, out.len()))
+    let name = headline_of(h1)
+    if !name.is_empty() && need & HEADED == 0 {
+        out = with_headline(out.view_range(0, out.len()), name)
+        need |= touch_for(name)
+    }
+    if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own) }
+    if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len())) }
+    let (a, b) = trimmed(out.view_range(0, out.len()))
+    if a > 0 {
+        let inner = std.bytes.Bytes.with_capacity(b - a)
+        inner.push_bytes(out.view_range(a, b))
+        out = move inner
+    } else { out.truncate(b) }
+    if need & TAGGED != 0 { out = without_tags(out.view_range(0, out.len())) }
+    out
+}
+
+/// A headline without the sign at its end that links to it.
+priv fn headline_of(h1: str) -> str {
+    let d: [u8] = h1
+    let n = d.len()
+    let end = if n > 0 && d[n - 1] == '#' { n - 1 } else if n > 1 && d[n - 2] == 0xC2 && (d[n - 1] == 0xB6 || d[n - 1] == 0xA7) { n - 2 } else { return base.own(h1) }
+    while blank_before(d, end) > 0 { end -= blank_before(d, end) }
+    base.own(h1[..end])
+}
+
+/// The line that says it becomes the headline of the page; without one it stands in front.
+priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + h1.len() + 8)
+    let said: [u8] = h1
+    let at: u64 = 0
+    while at < d.len() {
+        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        if has_at(d, at, b"## ") && end >= at + 3 {
+            let row = d[at + 3..end]
+            let (a, b) = trimmed(row)
+            if row[a..b] == said {
+                out.push_bytes(d[..at])
+                out.push_str("# ")
+                out.push_str(h1)
+                out.push_bytes(d[end..])
+                return out
+            }
+        }
+        at = end + 1
+    }
+    out.push_str("# ")
+    out.push_str(h1)
+    out.push_str("\n\n")
+    out.push_bytes(d)
+    out
+}
+
+priv fn tidied(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let empty: u32 = 0
+    let at: u64 = 0
+    while at < d.len() {
+        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let to = end
+        if end < d.len() { while to > at && (d[to - 1] == ' ' || d[to - 1] == '\t') { to -= 1 } }
+        if to > at { out.push_bytes(d[at..to]); empty = 0 }
+        if end < d.len() {
+            empty += 1
+            if empty < 3 { out.push_byte('\n') }
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// Behind the picture that begins with the "!" at `at`, as Markdown writes one; `at` when none does. `plain`: its address holds no bracket and no blank.
+priv fn past_picture(d: [u8], at: u64, plain: bool) -> u64 {
+    if at + 1 >= d.len() || d[at] != '!' || d[at + 1] != '[' { return at }
+    let i = at + 2
+    while i < d.len() && d[i] != ']' && d[i] != '[' {
+        if plain && d[i] == '\n' { return at }
+        if d[i] == '\\' && !plain { if i + 1 >= d.len() || d[i + 1] == '\n' { return at }; i += 1 }
+        i += 1
+    }
+    if i + 1 >= d.len() || d[i] != ']' || d[i + 1] != '(' { return at }
+    let end = past_address(d, i + 2, plain)
+    if end == 0 { at } else { end }
+}
+
+/// Behind the ")" of the address that begins at `from`; 0 without one.
+priv fn past_address(d: [u8], from: u64, plain: bool) -> u64 {
+    let i = from
+    while i < d.len() && d[i] != ')' {
+        if plain { if d[i] == '(' || blank_at(d, i) > 0 { return 0 } }
+        else if d[i] == '[' { return 0 }
+        else if d[i] == '\\' { if i + 1 >= d.len() || d[i + 1] == '\n' { return 0 }; i += 1 }
+        i += 1
+    }
+    if i < d.len() { i + 1 } else { 0 }
+}
+
+/// Where the words of the link end that begins with the "[" at `at`, at its "]"; 0 when it is none. `pictures`: they may stand among the words.
+priv fn words_end(d: [u8], at: u64, pictures: bool) -> u64 {
+    let i = at + 1
+    while i < d.len() && d[i] != ']' {
+        if d[i] == '\\' { if i + 1 >= d.len() || d[i + 1] == '\n' { return 0 }; i += 2; continue }
+        if d[i] == '[' { return 0 }
+        if pictures && d[i] == '!' { let end = past_picture(d, i, true); if end > i { i = end; continue } }
+        i += 1
+    }
+    if i + 1 < d.len() && d[i + 1] == '(' { i } else { 0 }
+}
+
+/// A link to nowhere ("#", a button dressed as a link) is only its words.
+priv fn grounded(d: [u8], own: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let page: [u8] = own
+    let mark = std.bytes.find_byte(page, 0, page.len(), '#')
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        i = std.bytes.find_byte(d, i, d.len(), '[')
+        if i == d.len() { break }
+        if i > 0 && (d[i - 1] == '!' || d[i - 1] == '\\') { i += 1; continue }
+        let words = words_end(d, i, true)
+        let end = if words == 0 { 0 } else { past_address(d, words + 2, true) }
+        if end == 0 { i += 1; continue }
+        let to = d[words + 2..end - 1]
+        if to.len() == mark + 1 && to[mark] == '#' && to[..mark] == page[..mark] {
+            out.push_bytes(d[from..i])
+            out.push_bytes(d[i + 1..words])
+            from = end
+        }
+        i = end
+    }
+    out.push_bytes(d[from..])
+    out
+}
+
+/// Unicode's tag characters draw nothing and can carry a hidden message; only the flags of England, Scotland and Wales use them.
+priv fn without_tags(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let i: u64 = 0
+    while i < d.len() {
+        let end = i
+        while end + 3 < d.len() && d[end] == 0xF3 && d[end + 1] == 0xA0 && d[end + 2] is 0x80 | 0x81 { end += 4 }
+        if end == i { out.push_byte(d[i]); i += 1; continue }
+        // Behind a black flag, and no more than six of them.
+        if i >= 4 && has_at(d, i - 4, b"\xF0\x9F\x8F\xB4") && end - i <= 24 { out.push_bytes(d[i..end]) }
+        i = end
+    }
+    out
+}
+
+/// How many letters a reader sees of a Markdown text, without its marks, its pictures and the addresses of its links; fifty is enough to know.
+priv fn plain_length(d: [u8]) -> u64 {
+    // Most pages have that many before their first link.
+    let n: u64 = 0
+    for i in 0..std.num.min(d.len(), 2000) {
+        let c = d[i]
+        if c == '[' || c == '!' || c == '\\' { break }
+        if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { n += 1; if n >= FEW_LETTERS { return n } }
+    }
+    // A long text shows it in its first lines.
+    if units(d) > 6000 {
+        let cut = first_units(d, 5001)
+        while cut > 0 && d[cut - 1] != '\n' { cut -= 1 }
+        let k = plain_units(d[..cut], FEW_LETTERS)
+        if k >= FEW_LETTERS { return k }
+    }
+    plain_units(d, FEW_LETTERS)
+}
+
+/// The same, counted up to `most`.
+priv fn plain_units(d: [u8], most: u64) -> u64 {
+    // Pictures first, then what is left of the links around them.
+    let bare = std.bytes.Bytes.with_capacity(d.len())
+    let i: u64 = 0
+    while i < d.len() {
+        let end = if d[i] == '!' { past_picture(d, i, false) } else { i }
+        if end > i { i = end; continue }
+        bare.push_byte(d[i])
+        i += 1
+    }
+    let s: [u8] = bare.view_range(0, bare.len())
+    let n: u64 = 0
+    let gap = false
+    // Where the words of the running link end, and where the text goes on behind it.
+    let words = s.len()
+    let behind: u64 = 0
+    i = 0
+    while i < s.len() {
+        if i == words { i = behind; words = s.len(); continue }
+        if s[i] == '[' && words == s.len() && (i == 0 || s[i - 1] != '\\') {
+            let end = words_end(s, i, false)
+            behind = if end == 0 { 0 } else { past_address(s, end + 2, false) }
+            if behind > 0 { words = end; i += 1; continue }
+        }
+        let c = s[i]
+        let blank = blank_at(s, i)
+        if blank > 0 { gap = true; i += blank; continue }
+        if c == '#' || c == '*' || c == '_' || c == '`' || c == '>' || c == '|' || c == '-' { gap = true; i += 1; continue }
+        if c & 0xC0 != 0x80 {
+            if gap && n > 0 { n += 1 }
+            gap = false
+            n += if c >= 0xF0 { 2 } else { 1 }
+            if n >= most { return n }
+        }
+        i += 1
+    }
+    n
+}
+
+test "JSON to the letter" {
+    for good in ["{}", " [1, -2.5e+3, \"a\\u00e4\\n\", true, null, {\"a\": [], \"b\": {\"c\": false}}]\n", "\"x\"", "0", "[[],[[]]]", "\"${"x".repeat(40)}\\\\\"", "{\"a\":1,\"a\":2}"] { assert is_json(good) }
+    for bad in ["", " ", "{", "[1,]", "{\"a\":1,}", "{a:1}", "{'a':1}", "[1 2]", "01", "1.", ".5", "1e", "+1", "tru", "\"a", "\"a\nb\"", "\"\\x\"", "\"\\u12g4\"", "[1]]", "{}{}", "// a\n{}", "{\"a\"}", "{\"a\":}", "[}", "nul", "-"] { assert !is_json(bad) }
+}
+
+priv fn last_touch(md: str, h1: str) -> str {
+    let d = std.bytes.Bytes.with_capacity(md.len())
+    d.push_str(md)
+    at_last(d, h1, "https://a.org/b?c#d").into_str_lossy()
+}
+
+test "the last touch on the Markdown" {
+    assert last_touch("a  \nb\n\n\n\nc\n", "") == "a\nb\n\nc" && last_touch("\n a \t\n \n\n\nb", "") == "a\n\nb"
+    assert last_touch("## T #\n\n## T\n\nx", "T") == "## T #\n\n# T\n\nx" && last_touch("x\n\n# y", "T") == "x\n\n# y" && last_touch("x", "T \u{b6}") == "# T\n\nx" && last_touch("#\nx", "T") == "#\nx"
+    assert last_touch("[a](https://a.org/b?c#) ![x](https://a.org/b?c#) \\[a](https://a.org/b?c#) [b ![i](j) c](https://a.org/b?c#), [d](https://a.org/b?c#e)", "") == "a ![x](https://a.org/b?c#) \\[a](https://a.org/b?c#) b ![i](j) c, [d](https://a.org/b?c#e)"
+    assert last_touch("x", "T\u{e0041} [a](https://a.org/b?c#)") == "# T a\n\nx"
+    assert last_touch("a\u{e0041}\u{e0042}b \u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}", "") == "ab \u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"
+}
+
+test "how much a Markdown text says" {
+    assert plain_units("# Hello  *world*", 99) == 11 && plain_units("![a](b) [c d](e) - f", 99) == 5 && plain_units("[![a](b)](c)", 99) == 0 && plain_units("\\[a](b)", 99) == 7
+    assert plain_length("x".repeat(60)) >= 50 && plain_length("[${"x".repeat(60)}](y)") >= 50 && plain_length("[a](${"x".repeat(60)})") == 1
+}

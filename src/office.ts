@@ -1,0 +1,84 @@
+// Word, Excel, PowerPoint, OpenDocument, RTF, the formats before 2007, books (EPUB) and tables as text, as Markdown. The engine (engine/office) is sealed like the others:
+// whatever a file contains, it reaches nothing, and its work and its memory have a limit.
+import { start, type Common } from "./engine.ts";
+import { readPage } from "./page.ts";
+
+type OfficeEngine = Common & { office_read(file: number, fileBytes: number, kind: number, out: number, outBytes: number): number };
+const MB = 1_048_576,
+  MEMORY = 512 * MB,
+  MAX_TEXT = 64 * MB;
+/** Engine steps for one file: some five seconds. */
+const WORK = 20_000_000_000n;
+const KINDS = ["office", "csv", "tsv", "epub"] as const;
+export type OfficeKind = (typeof KINDS)[number];
+export type Office = { title: string; markdown: string; notes: string[] };
+
+/** What such a file is, by its first bytes; undefined when it is none. A table as text has no such bytes: its type or its name says it. */
+export function officeKind(file: Uint8Array, type = "", name = ""): OfficeKind | undefined {
+  const text = (from: number, to?: number) => new TextDecoder("latin1").decode(file.subarray(from, to)),
+    head = text(0, 4_096);
+  if (head.startsWith("PK\x03\x04")) {
+    if (head.includes("mimetypeapplication/epub+zip")) return "epub";
+    // (the list of what lies in it stands at its end)
+    return /\[Content_Types\]\.xml|mimetypeapplication\/vnd\.oasis\.opendocument/.test(head + text(-65_536)) ? "office" : undefined;
+  }
+  if (head.startsWith("{\\rtf") || head.startsWith("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")) return "office";
+  if (/html/i.test(type) || /^\s*</.test(head)) return undefined;
+  return /^text\/csv\b/i.test(type)
+    ? "csv"
+    : /^text\/tab-separated-values\b/i.test(type)
+      ? "tsv"
+      : /\.csv$/i.test(name)
+        ? "csv"
+        : /\.tsv$/i.test(name)
+          ? "tsv"
+          : undefined;
+}
+
+/** Throws with the reason when the file cannot be read: damaged, under a password, too large. */
+export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
+  const e = start<OfficeEngine>("office", MEMORY, WORK),
+    hold = (bytes: number) => {
+      const at = e.blood_alloc(bytes, 16) >>> 0;
+      if (!at) throw new Error("this file needs too much memory");
+      return at;
+    }; // one instance a file: nothing stays behind
+  const at = hold(file.length || 1);
+  new Uint8Array(e.memory.buffer, at, file.length).set(file);
+  let said: string;
+  for (let room = Math.min(MAX_TEXT, file.length * 8 + MB); ; ) {
+    const out = hold(room),
+      n = e.office_read(at, file.length, KINDS.indexOf(kind), out, room) >>> 0;
+    if (n <= room) {
+      said = new TextDecoder().decode(new Uint8Array(e.memory.buffer, out, n));
+      break;
+    }
+    if (n > MAX_TEXT) throw new Error("the text of this file is too long");
+    e.blood_free(out, room);
+    room = n;
+  }
+  if (!said.startsWith("+")) throw new Error(said.slice(1) || "this file cannot be read");
+  const [first, ...texts] = said.slice(1).split("\0");
+  if (kind === "epub")
+    return { title: first.replace(/\s+/g, " ").trim(), markdown: texts.map(chapter).filter(Boolean).join("\n\n"), notes: [] };
+  const markdown = texts.join("").trim();
+  return {
+    title:
+      /^#{1,2} (.+)$/m
+        .exec(markdown.slice(0, 5_000))?.[1]
+        .replace(/\\([^\w\s])/g, "$1")
+        .trim() ?? "",
+    markdown,
+    notes: first ? first.split("\n") : [],
+  };
+}
+
+const BOOK = "https://book.invalid/";
+/** A chapter is a page; its addresses lead to other parts of the book and are only their words. */
+const chapter = (html: string): string =>
+  readPage(html, BOOK)
+    .markdown.replace(/!\[((?:\\.|[^[\]\\])*)\]\(https:\/\/book\.invalid\/[^)\s]*\)/g, (_, words: string) =>
+      words.trim() ? `(picture: ${words.trim()})` : "",
+    )
+    .replace(/(?<!\\)\[((?:\\.|[^[\]\\])*)\]\(https:\/\/book\.invalid\/[^)\s]*\)/g, "$1")
+    .trim();

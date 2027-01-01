@@ -1,0 +1,473 @@
+/// What the head and the foot of a page say that the page itself does not: opening hours, a phone, a mail address, a place with its postcode. src/foot.ts cuts them out
+/// of the page and has them read by the page engine; here their lines are sorted out.
+namespace site
+
+/// Between the lines of one address, until it is known whether the page has them all. It is a letter of icon fonts, and those are gone by then.
+const AND: str = "\u{E001}"
+/// So many lines of one page at the most.
+const MOST_LINES: u64 = 16
+
+/// `broken`: the next line belongs to the same paragraph.
+priv struct Row { text: str, broken: bool }
+
+/// `part`: the head or the foot as Markdown. `known`: the lines told before, each with its line end, then a zero and the words of the page. ["...",...]
+pub fn foot(part: [u8], known: [u8]) -> std.bytes.Bytes {
+    let zero = std.bytes.find_byte(known, 0, known.len(), 0)
+    let before: Vec<str> = []
+    let at: u64 = 0
+    while at < zero {
+        let end = std.bytes.find_byte(known, at, zero, '\n')
+        before.push(text_of(known[at..end]))
+        at = end + 1
+    }
+    let lines = with_street(rows_of(part))
+    let words = if zero < known.len() { zero + 1 } else { zero }
+    let new = fresh(lines, before, known[words..known.len()])
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_byte('[')
+    for i in 0..new.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, new[i])
+    }
+    out.push_byte(']')
+    out
+}
+
+/// The lines of the text without pictures, stars and icons. The words of a link stay only when it leads to a phone, a mail program or a map, or when they are what we look for.
+priv fn rows_of(part: [u8]) -> Vec<Row> {
+    let one = unlinked(part, true, " ")
+    let two = told_links(one.view_range(0, one.len()))
+    let three = unboxed(two.view_range(0, two.len()))
+    let four = unstarred(three.view_range(0, three.len()))
+    let d: [u8] = four.view_range(0, four.len())
+    let out: Vec<Row> = []
+    let at: u64 = 0
+    while at <= d.len() {
+        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let text = bare_line(d[at..end])
+        if !text.is_empty() { out.push(Row { text, broken: end >= at + 2 && d[end - 1] == ' ' && d[end - 2] == ' ' }) }
+        at = end + 1
+    }
+    out
+}
+
+priv fn told_links(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        let open = std.bytes.find_byte(d, at, d.len(), '[')
+        if open == d.len() { break }
+        at = open + 1
+        let close = until_sign(d, open + 1, ']')
+        if close + 1 >= d.len() || d[close + 1] != '(' { continue }
+        let end = target_end(d, close + 2)
+        if end == 0 { continue }
+        let words = d[open + 1..close]
+        out.push_bytes(d[from..open])
+        out.push_byte(' ')
+        if leads_to_somebody(d[close + 2..end - 1]) || phone_in(words).is_some() || mail_in(words).is_some() || says_when(words) {
+            out.push_bytes(words)
+            out.push_byte(' ')
+        }
+        from = end
+        at = end
+    }
+    out.push_bytes(d[from..d.len()])
+    out
+}
+
+/// Behind the ")" that ends the address of a link, 0 without one. A title in quotes and a pair of brackets may stand in it.
+priv fn target_end(d: [u8], from: u64) -> u64 {
+    let at = from
+    while at < d.len() {
+        let c = d[at]
+        if c == ')' { return at + 1 }
+        if c == '[' { return 0 }
+        if c == '\\' {
+            at += 1
+            if at == d.len() || ends_line(d, at) { return 0 }
+            at += glyph(d, at).bytes
+        } else if c == '"' {
+            at = title_end(d, at + 1)
+            if at == 0 { return 0 }
+        } else if c == '(' {
+            at += 1
+            while at < d.len() && d[at] != '(' && d[at] != ')' && blank_at(d, at) == 0 { at += 1 }
+            if at == d.len() || d[at] != ')' { return 0 }
+            at += 1
+        } else {
+            at += 1
+        }
+    }
+    0
+}
+
+/// Behind the quote that ends a title of 300 letters at the most, 0 without one.
+priv fn title_end(d: [u8], from: u64) -> u64 {
+    let at = from
+    let n: u64 = 0
+    while at < d.len() {
+        let c = d[at]
+        if n > 300 || c == '\n' { return 0 }
+        if c == '"' { return at + 1 }
+        if c == '\\' {
+            at += 1
+            if at == d.len() || ends_line(d, at) { return 0 }
+        }
+        n += letters_of(d[at])
+        at += glyph(d, at).bytes
+    }
+    0
+}
+
+/// "tel:...", "mailto:...", or a map.
+priv fn leads_to_somebody(to: [u8]) -> bool {
+    if here(b"tel:", to, 0, true) || here(b"mailto:", to, 0, true) { return true }
+    for at in 0..to.len() { if here(b"map", to, at, true) || here(b"goo.gl", to, at, true) || here(b"g.page", to, at, true) { return true } }
+    false
+}
+
+/// <name@site.com> without its brackets.
+priv fn unboxed(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        let open = std.bytes.find_byte(d, at, d.len(), '<')
+        if open == d.len() { break }
+        at = open + 1
+        let sign = open + 1
+        let n: u64 = 0
+        while sign < d.len() && !among(b"<>@", d[sign]) && blank_at(d, sign) == 0 { n += letters_of(d[sign]); sign += 1 }
+        if n == 0 || n > 64 || sign == d.len() || d[sign] != '@' { continue }
+        let to = sign + 1
+        n = 0
+        while to < d.len() && d[to] != '<' && d[to] != '>' && blank_at(d, to) == 0 { n += letters_of(d[to]); to += 1 }
+        if n == 0 || n > 255 || to == d.len() || d[to] != '>' { continue }
+        out.push_bytes(d[from..open])
+        out.push_bytes(d[open + 1..to])
+        from = to + 1
+        at = from
+    }
+    out.push_bytes(d[from..d.len()])
+    out
+}
+
+/// Without the stars that make words bold; one behind a backslash is a letter of the text.
+priv fn unstarred(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        let star = std.bytes.find_byte(d, at, d.len(), '*')
+        if star == d.len() { break }
+        at = star + 1
+        if star > 0 && d[star - 1] == '\\' { continue }
+        out.push_bytes(d[from..star])
+        from = at
+    }
+    out.push_bytes(d[from..d.len()])
+    out
+}
+
+/// A blank, a sign that draws nothing, or a picture of an icon font: how many bytes, 0 when none stands here.
+priv fn gap_at(d: [u8], at: u64) -> u64 {
+    let c = d[at]
+    if c < 0xC2 || c == 0xC2 { return blank_at(d, at) }
+    if at + 2 >= d.len() { return 0 }
+    if c == 0xEE || (c == 0xEF && d[at + 1] <= 0xA3) { return 3 }
+    if c == 0xE2 && ((d[at + 1] == 0x80 && d[at + 2] >= 0x8B && d[at + 2] <= 0x8F) || (d[at + 1] == 0x81 && d[at + 2] == 0xA0)) { return 3 }
+    blank_at(d, at)
+}
+
+/// One line without the blanks, bars, dots and dashes around it.
+priv fn bare_line(d: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let blank = false
+    let at: u64 = 0
+    while at < d.len() {
+        let skip: u64 = if here(b" | ", d, at, false) { 3 } else { gap_at(d, at) }
+        if skip > 0 { blank = true; at += skip; continue }
+        if blank { out.push_byte(' '); blank = false }
+        out.push_byte(d[at])
+        at += 1
+    }
+    if blank { out.push_byte(' ') }
+    let t: [u8] = out.view_range(0, out.len())
+    let from: u64 = 0
+    let to = t.len()
+    while from < to {
+        let skip: u64 = if among(b" |,;-#", t[from]) { 1 } else { dot_at(t, from) }
+        if skip == 0 || from + skip > to { break }
+        from += skip
+    }
+    while to > from {
+        let b = before(t, to)
+        if !among(b" |,;-", t[b]) && dot_at(t, b) == 0 { break }
+        to = b
+    }
+    // A "+ 49" that begins a line would be a point of a list, so the page engine writes "\+ 49".
+    if here(b"\\+ ", t[..to], from, false) {
+        let n = from + 3
+        while n < to && digit(t[n]) { n += 1 }
+        if n > from + 3 && n <= from + 6 && n < to && (t[n] == ' ' || t[n] == '(') { return "+${text_of(t[from + 3..to])}" }
+    }
+    text_of(t[from..to])
+}
+
+/// · • –
+priv fn dot_at(d: [u8], at: u64) -> u64 { if here("·", d, at, false) { 2 } else if here("•", d, at, false) || here("–", d, at, false) { 3 } else { 0 } }
+
+/// Whether a line says something of its own, so that it is no street of the line below.
+priv fn tells(d: [u8]) -> bool { units(d) > 80 || place_in(d).is_some() || phone_in(d).is_some() || mail_in(d).is_some() || says_when(d) }
+
+/// A postcode and its town alone say little: the street stands in the lines above it, or with a house number in the paragraph before.
+priv fn with_street(rows: Vec<Row>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..rows.len() {
+        let from = i
+        if stands_alone(rows[i].text) {
+            let size = units(rows[i].text)
+            // (five lines and 180 letters: what is longer is a paragraph to the reader, and would take the postcode with it)
+            while i - from < 5 && from > 0 && !tells(rows[from - 1].text) {
+                size += units(rows[from - 1].text) + 2
+                if size > 180 || includes(bare_words(rows[from].text), bare_words(rows[from - 1].text)) { break }
+                if !rows[from - 1].broken && !((from == i || is_unit(rows[from].text)) && has_house(rows[from - 1].text)) { break }
+                from -= 1
+            }
+        }
+        let line = std.bytes.Bytes.with_capacity(200)
+        for k in from..i + 1 {
+            if k > from { line.push_str(AND) }
+            line.push_str(rows[k].text)
+        }
+        out.push(line.into_str_lossy())
+    }
+    out
+}
+
+/// A short line with a place, and no other number in it.
+priv fn stands_alone(d: [u8]) -> bool {
+    if units(d) > 80 { return false }
+    let .Some(p) = place_in(d) else { return false }
+    for i in 0..d.len() { if digit(d[i]) && (i < p.from || i >= p.to) { return false } }
+    true
+}
+
+/// A part of a house: its street stands one line higher still.
+priv fn is_unit(d: [u8]) -> bool {
+    for w in ["suite", "ste", "unit", "level", "floor", "shop", "apt", "office"] { if here(w, d, 0, true) && !is_letter(d, w.len()) { return true } }
+    false
+}
+
+/// 12 King St, Torstraße 98. Not a year, not a price, not a copyright line.
+priv fn has_house(d: [u8]) -> bool {
+    let run: u64 = 0
+    let three = false
+    let at: u64 = 0
+    while at < d.len() {
+        if among(b"$%", d[at]) || here("€", d, at, false) || here("£", d, at, false) || rights_at(d, at) > 0 { return false }
+        run = if is_letter(d, at) { run + 1 } else { 0 }
+        three = three || run >= 3
+        at += glyph(d, at).bytes
+    }
+    if !three { return false }
+    for i in 0..d.len() {
+        if !digit(d[i]) || (i > 0 && !blank_before(d, i)) { continue }
+        let n = i
+        while digit_at(d, n) { n += 1 }
+        if n - i > 5 || (n - i == 4 && (here(b"19", d, i, false) || here(b"20", d, i, false))) { continue }
+        if house_ends(d, n) { return true }
+    }
+    false
+}
+
+/// "12", "12 b", "12-14 b", and behind it a blank, a comma, a dot or nothing.
+priv fn house_ends(d: [u8], at: u64) -> bool {
+    for a in [at, past_one(d, at)] {
+        for b in [a, if a < d.len() && letter(d[a]) { a + 1 } else { a }] {
+            if stops(d, b) { return true }
+            let dash = past_one(d, b)
+            if dash >= d.len() || (d[dash] != '-' && d[dash] != '/') { continue }
+            let from = past_one(d, dash + 1)
+            let to = from
+            while digit_at(d, to) { to += 1 }
+            if to == from || to - from > 5 { continue }
+            if stops(d, to) || (letter(d[to]) && stops(d, to + 1)) { return true }
+        }
+    }
+    false
+}
+
+priv fn stops(d: [u8], at: u64) -> bool { at >= d.len() || d[at] == ',' || d[at] == '.' || blank_at(d, at) > 0 }
+
+/// How many bytes "©", "(c)" or "copyright" has here.
+priv fn rights_at(d: [u8], at: u64) -> u64 { if here("©", d, at, false) { 2 } else if here(b"(c)", d, at, true) { 3 } else if here(b"copyright", d, at, true) { 9 } else { 0 } }
+
+/// A blank for each of those and for the year behind it.
+priv fn without_rights(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let at: u64 = 0
+    while at < d.len() {
+        let n = rights_at(d, at)
+        if n == 0 { out.push_byte(d[at]); at += 1; continue }
+        at += n
+        while at < d.len() && !is_letter(d, at) { at += glyph(d, at).bytes }
+        out.push_byte(' ')
+    }
+    out
+}
+
+/// The first mail address in a line.
+pub fn mail_in(d: [u8]) -> Option<Span> {
+    let at: u64 = 0
+    loop {
+        let sign = std.bytes.find_byte(d, at, d.len(), '@')
+        if sign == d.len() { return .None }
+        at = sign + 1
+        let from = sign
+        while from > 0 && sign - from < 64 && (word(d[from - 1]) || among(b".+-", d[from - 1])) { from -= 1 }
+        if from == sign { continue }
+        // Up to four names, each with a dot behind it, then the last one, of letters.
+        let best: u64 = 0
+        let part = at
+        for _ in 0..4u64 {
+            let end = part
+            while end < d.len() && (word(d[end]) || d[end] == '-') { end += 1 }
+            if end == part || end - part > 63 || end == d.len() || d[end] != '.' { break }
+            part = end + 1
+            let last = part
+            while last < d.len() && letter(d[last]) { last += 1 }
+            if last - part >= 2 { best = last }
+        }
+        if best > 0 { return .Some(Span { from, to: best }) }
+    }
+}
+
+/// Letters and numbers in small letters, one blank between the words. (Greek has two small letters for one capital.)
+priv fn bare_words(text: [u8]) -> std.bytes.Bytes {
+    let low = std.text.lower(text_of(text)).replace("ς", "σ")
+    let d: [u8] = low
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let gap = false
+    let at: u64 = 0
+    while at < d.len() {
+        let from = at
+        while is_letter(d, at) || is_number(d, at) { at += glyph(d, at).bytes }
+        if at == from { gap = out.len() > 0; at += glyph(d, at).bytes; continue }
+        if gap { out.push_byte(' '); gap = false }
+        out.push_bytes(d[from..at])
+    }
+    out
+}
+
+priv fn only_digits(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(64)
+    for i in 0..d.len() { if digit(d[i]) { out.push_byte(d[i]) } }
+    out
+}
+
+priv fn includes(all: std.bytes.Bytes, some: std.bytes.Bytes) -> bool {
+    let d: [u8] = all.view_range(0, all.len())
+    some.len() == 0 || std.bytes.find(d, 0, d.len(), some.view_range(0, some.len())) < d.len()
+}
+
+/// "9 - 18:00", "10:00 to 18:00", "7 pm until late"
+priv fn says_span(d: [u8]) -> bool {
+    for at in 0..d.len() {
+        if !digit(d[at]) || (at > 0 && digit(d[at - 1])) { continue }
+        let n = if digit_at(d, at + 1) { at + 2 } else { at + 1 }
+        if until_hour(d, n) || half_until(d, n) { return true }
+        if n < d.len() && among(b":.hH", d[n]) && digits_at(d, n + 1, 2) && !digit_at(d, n + 3) && (until_hour(d, n + 3) || half_until(d, n + 3)) { return true }
+    }
+    false
+}
+
+/// "am - 5 pm"
+priv fn half_until(d: [u8], from: u64) -> bool {
+    let at = past_one(d, from)
+    for w in ["am", "pm", "uhr", "h", "a.m", "p.m"] {
+        if !here(w, d, at, true) { continue }
+        let end = at + w.len()
+        if !is_letter(d, end) && until_hour(d, end) { return true }
+        if w.len() == 3 && w != "uhr" && end < d.len() && d[end] == '.' && !is_letter(d, end + 1) && until_hour(d, end + 1) { return true }
+    }
+    false
+}
+
+/// "- 18:00", " to 5 pm", " until late"
+priv fn until_hour(d: [u8], from: u64) -> bool {
+    let at = past_one(d, from)
+    if at >= d.len() { return false }
+    let to = if d[at] == '-' { at + 1 } else if here("–", d, at, false) || here("—", d, at, false) { at + 3 } else if said_at("à", d, at) { at + 2 } else { after_one(d, at, ["to", "till", "til", "until", "bis"]) }
+    if to == 0 { return false }
+    let hour = past_one(d, to)
+    is_clock(d, hour) || after_one(d, hour, ["late", "close", "midnight"]) != 0
+}
+
+/// Those of the lines that say something the page does not.
+priv fn fresh(all: Vec<str>, told: Vec<str>, page: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let looked: u64 = 0
+    // What the page has is only put together when a line asks for it.
+    let ready = false
+    let have = std.bytes.Bytes.with_capacity(0)
+    let numbers = std.bytes.Bytes.with_capacity(0)
+    for i in 0..all.len() {
+        // The days in one line, their hours in the next.
+        let pair = i + 1 < all.len() && units(all[i]) < 80 && units(all[i + 1]) < 80 && names_day(all[i]) && !says_when(all[i]) && says_span(all[i + 1]) && !names_day(all[i + 1])
+        let line = if pair { "${all[i]} ${all[i + 1]}" } else { all[i].clone() }
+        if units(line) > 200 { continue }
+        let kept = without_rights(line)
+        let own: [u8] = kept.view_range(0, kept.len())
+        let phone = phone_in(own)
+        let mail = mail_in(own)
+        let says = says_when(own) || place_in(own).is_some()
+        if !says && phone.is_none() && mail.is_none() { continue }
+        looked += 1
+        if told.len() + out.len() >= MOST_LINES || looked > 200 { break }
+        if !ready {
+            have = bare_words(page)
+            numbers = only_digits(page)
+            ready = true
+        }
+        let known = true
+        for part in line.split(AND) { if !includes(have, bare_words(part)) { known = false } }
+        let its = bare_words(line)
+        for x in told { if includes(bare_words(x), its) { known = true } }
+        for x in out { if includes(bare_words(x), its) { known = true } }
+        if known { continue }
+        let new = says
+        if phone is .Some(p) {
+            let whole = only_digits(own[p.from..p.to])
+            let last = std.bytes.Bytes.with_capacity(8)
+            let from = if whole.len() > 7 { whole.len() - 7 } else { 0 }
+            last.push_bytes(whole.view_range(from, whole.len()))
+            if !includes(numbers, last) { new = true }
+        }
+        if mail is .Some(m) { if !includes(have, bare_words(own[m.from..m.to])) { new = true } }
+        if new { out.push(line.replace(":$AND", ": ").replace(AND, ", ")) }
+    }
+    out
+}
+
+test "the lines of a foot that say something, with the street above a postcode, and not twice" {
+    let part = "[Home](/) [Imprint](/i)\n\nExample Ltd  \n12 King Street  \nLondon SW1A 1AA\n\nMon - Fri\n\n9 am to 5 pm\n\n**Tel** [020 7946 0000](tel:1) \u{E123} | \n\n<info@a.example>\n\n© 2026 Example, 1010 Vienna\n"
+    assert foot(part, "\0Call 020 7946 0000 today").to_str()? == "[\"Example Ltd, 12 King Street, London SW1A 1AA\",\"Mon - Fri 9 am to 5 pm\",\"info@a.example\",\"© 2026 Example, 1010 Vienna\"]"
+    assert foot(part, "London SW1A 1AA\nMon - Fri 9 am to 5 pm\n\0info@a.example").to_str()? == "[\"Example Ltd, 12 King Street, London SW1A 1AA\",\"Tel 020 7946 0000\",\"© 2026 Example, 1010 Vienna\"]"
+}
+
+test "a line without what stands around it" {
+    for (line, bare) in [(" | · a  b – ", "a b"), ("\\+ 49 30 123", "+49 30 123"), ("\\+ 1234 5", "\\+ 1234 5"), ("# a | b", "a b"), ("\u{200B}\u{F0E0}x\u{A0}y", "x y"), ("--", "")] { assert bare_line(line) == bare }
+}
+
+test "house numbers" {
+    for line in ["12 King St", "Torstraße 98", "Main Road 4 b, Town", "Weg 12-14", "5a, High Street", "Platz 3 / 4b"] { assert has_house(line) }
+    for line in ["since 2026", "only $ 12 today", "© 12 Firm", "Room x12", "ab 12", "123456 words"] { assert !has_house(line) }
+}
+
+test "from one hour to another" {
+    for line in ["9 - 18:00", "10:00–18:00", "9am to 5pm", "9 a.m. till 5 p.m.", "7 pm until late", "8h à 12h", "8 bis 12 Uhr", "11.30-14.30"] { assert says_span(line) }
+    for line in ["9 - 18", "9 - 1800 people", "10:00", "9 tomorrow", "a - 5 pm", "123 - 4 pm"] { assert !says_span(line) }
+}

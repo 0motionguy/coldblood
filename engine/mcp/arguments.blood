@@ -1,0 +1,118 @@
+/// The arguments of a tool as it wants them. Models write numbers as words and one word for a list: that is taken as meant. What cannot be meant is told in a sentence the agent can act on.
+namespace door
+
+@derive(Copy, Eq)
+enum Kind { Text, Whole, YesNo, Texts }
+
+struct Field { name: str, kind: Kind, standard: Option<str>, least: f64, most: Option<f64> }
+
+/// What the agent is told when an argument cannot be meant.
+struct Wrong { why: str }
+
+/// The fields of a tool, in their order, out of the JSON Schema of what it takes.
+fn fields_of(input: std.json.Value) -> Vec<Field> {
+    let out: Vec<Field> = []
+    let .Some(all) = input.get_view("properties") else { return out }
+    let .Object { keys, values } = all else { return out }
+    for i in 0..std.num.min(keys.len(), values.len()) {
+        let f = values.get(i)
+        let word = if f.get_view("type") is .Some(t) { t.as_str() ?? "" } else { "" }
+        let kind: Kind = if word == "integer" { .Whole } else if word == "boolean" { .YesNo } else if word == "array" { .Texts } else { .Text }
+        let standard: Option<str> = if f.get_view("default") is .Some(d) { .Some(d.encode()) } else { .None }
+        let least = if f.get_view("minimum") is .Some(m) { m.as_f64() ?? 0.0 } else { 0.0 }
+        let most: Option<f64> = if f.get_view("maximum") is .Some(m) { m.as_f64() } else { .None }
+        out.push(Field { name: keys.get(i).clone(), kind, standard, least, most })
+    }
+    out
+}
+
+/// `given` as JSON in the order of the tool's fields; `notes` gets what is to be told about it.
+fn checked(tool: str, fields: Vec<Field>, given: std.json.Value, mut notes: Vec<str>) -> str fails { Wrong } {
+    if given is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i).clone()
+            if !(fields.any { f => f.name == key }) {
+                let names = std.text.join(fields.map { f => f.name.clone() }, ", ")
+                fail Wrong { why: "$tool knows no `$key`. It takes: $names" }
+            }
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    for f in fields {
+        let text = f.standard.clone()
+        if given.get_view(f.name) is .Some(v) && !v.is_null() { text = .Some(as_wanted(f, v, mut notes)?) }
+        let .Some(t) = text else { continue }
+        out.push_byte(if out.len() == 0 { '{' } else { ',' })
+        std.json.push_str(mut out, f.name)
+        out.push_byte(':')
+        out.push_str(t)
+    }
+    if out.len() == 0 { out.push_byte('{') }
+    out.push_byte('}')
+    out.into_str_lossy()
+}
+
+/// The largest whole number that JavaScript counts to without a gap.
+const MOST_WHOLE: f64 = 9007199254740991.0
+
+fn as_wanted(f: Field, v: std.json.Value, mut notes: Vec<str>) -> str fails { Wrong } {
+    match f.kind {
+        .Whole => {
+            let said = v.as_f64()
+            if v.as_str() is .Some(word) { said = number_word(word) }
+            let .Some(x) = said else { fail Wrong { why: "`${f.name}` has to be a whole number" } }
+            let whole = x.floor().min(MOST_WHOLE).max(-MOST_WHOLE)
+            let kept = whole.max(f.least)
+            if f.most is .Some(m) { kept = kept.min(m).max(f.least) }
+            let n = kept.to_i64()
+            if whole > kept { notes.push("`${f.name}` goes up to $n") }
+            "$n"
+        }
+        .YesNo => {
+            let word = v.as_str() ?? ""
+            if v.as_bool() is .Some(b) { if b { "true" } else { "false" } }
+            else if word == "true" || word == "false" { word }
+            else { fail Wrong { why: "`${f.name}` has to be true or false" } }
+        }
+        .Text => {
+            if !v.is_str() { fail Wrong { why: "`${f.name}` has to be a text" } }
+            v.encode()
+        }
+        .Texts => {
+            let texts: Vec<str> = []
+            let word = v.as_str() ?? ""
+            let inner: Option<std.json.Value> = if word.starts_with("[") { (try std.json.Value.parse(word)).ok() } else { .None }
+            let all = true
+            if inner is .Some(list) && list.is_array() { all = take_texts(list, mut texts) }
+            else if v.is_str() { texts.push(word) }
+            else { all = v.is_array() && take_texts(v, mut texts) }
+            if !all { fail Wrong { why: "`${f.name}` has to be a list of texts, for example [\"/docs\"]" } }
+            let out = std.bytes.Bytes.new()
+            for t in texts {
+                if t.is_empty() { continue }
+                out.push_byte(if out.len() == 0 { '[' } else { ',' })
+                std.json.push_str(mut out, t)
+            }
+            if out.len() == 0 { out.push_byte('[') }
+            out.push_byte(']')
+            out.into_str_lossy()
+        }
+    }
+}
+
+/// The texts of a list; false when something else stands in it.
+fn take_texts(list: std.json.Value, mut out: Vec<str>) -> bool {
+    for i in 0..list.len() {
+        let .Some(x) = list.at_view(i) else { return false }
+        let .Some(t) = x.as_str() else { return false }
+        out.push(t)
+    }
+    true
+}
+
+/// "300" and " 300 ", as JavaScript reads them.
+fn number_word(word: str) -> Option<f64> {
+    let t = word.trim()
+    if t.is_empty() { return .None }
+    (try std.json.decode<f64>(t)).ok()
+}

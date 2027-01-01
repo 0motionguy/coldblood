@@ -1,0 +1,32 @@
+# A release on GitHub puts the same version on npm, lays the one file for Claude Desktop beside the release, and tells the registry of agent servers.
+# No key is kept for it: npm knows this workflow as a trusted publisher (to be set once at npmjs.com, after a first version was published by hand), the registry knows whose repository it is.
+name: release
+on: { release: { types: [published] } }
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: write, id-token: write }
+    timeout-minutes: 20
+    env: { TAG: "${{ github.event.release.tag_name }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24", registry-url: "https://registry.npmjs.org" }
+      - name: The tag names the version that is in the package
+        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck && npm run build && npm test
+      - run: npm publish --access public --ignore-scripts
+      - name: One file for Claude Desktop
+        run: node desktop/build.mjs && gh release upload "$TAG" ./*.mcpb
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: The registry of agent servers
+        run: |
+          curl -fsSL -o publisher.tgz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.63/mcp-publisher_linux_amd64.tar.gz
+          echo "f941fe70294f400d98705b584c889d68172409eca22b392cc1e0a59eaf2ae043  publisher.tgz" | sha256sum -c -
+          tar -xzf publisher.tgz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

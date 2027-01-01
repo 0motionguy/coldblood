@@ -1,0 +1,571 @@
+/// What is put right in a page before it is parsed: mail addresses that Cloudflare wrote as hex, the notice above the pages of American authorities, headlines that were
+/// taken apart for an animation, and the empty tags of XHTML. Most pages need nothing of it: one look tells, sixteen letters at a time.
+///
+/// The page was written by a stranger. Whatever is looked for here is looked for from a word that it cannot do without, and measured from there with a limit.
+namespace extract
+
+pub const OPEN_MAILS: u32 = 1
+pub const NO_SEAL: u32 = 2
+pub const SAID: u32 = 4
+pub const PAIRS: u32 = 8
+
+/// The page with those of the repairs that were asked for; `.None` when it stays as it is.
+pub fn opened(page: [u8], asked: u32) -> Option<std.bytes.Bytes> {
+    let need = needs(page) & asked
+    if asked & PAIRS != 0 && is_xhtml(page) { need |= PAIRS }
+    if need == 0 { return .None }
+    let text = std.bytes.Bytes.with_capacity(page.len() + 1024)
+    text.push_bytes(page)
+    if need & OPEN_MAILS != 0 {
+        text = open_tags(text.view_range(0, text.len()))
+        text = open_links(text.view_range(0, text.len()))
+    }
+    if need & NO_SEAL != 0 { text = without_seal(text.view_range(0, text.len())) }
+    if need & SAID != 0 { text = as_said(text.view_range(0, text.len())) }
+    if need & PAIRS != 0 { text = closed_pairs(text.view_range(0, text.len())) }
+    .Some(text)
+}
+
+// --- one look ---
+
+@inline
+priv fn has_at(d: [u8], at: u64, word: [u8]) -> bool { at + word.len() <= d.len() && same_bytes(word, 0, d, at, word.len()) }
+
+/// The same in capitals or not; `word` is lower case.
+priv fn low_at(d: [u8], at: u64, word: [u8]) -> bool {
+    if at + word.len() > d.len() { return false }
+    for i in 0..word.len() { if lower(d[at + i]) != word[i] { return false } }
+    true
+}
+
+/// Which of the first three repairs a page could need. Every word that tells has a hyphen, and two letters behind it that hardly any other word has:
+/// "email-protection#", "data-cfemail=", "usa-banner", "aria-label=".
+priv fn needs(d: [u8]) -> u32 {
+    let found: u32 = 0
+    let i: u64 = 0
+    let small = std.simd.u8x16.splat(32)
+    while i + 18 <= d.len() {
+        let one = std.simd.u8x16.load(d, i + 1) | small
+        let two = std.simd.u8x16.load(d, i + 2) | small
+        let hit = (std.simd.u8x16.load(d, i) == std.simd.u8x16.splat('-'))
+            & ((two == std.simd.u8x16.splat('a')) & ((one == std.simd.u8x16.splat('l')) | (one == std.simd.u8x16.splat('b'))) | (one == std.simd.u8x16.splat('c')) & (two == std.simd.u8x16.splat('f')) | (one == std.simd.u8x16.splat('p')) & (two == std.simd.u8x16.splat('r')))
+        let bits = hit.bitmask()
+        while bits != 0 {
+            found |= need_at(d, i + bits.trailing_zeros().to_u64())
+            bits &= bits - 1
+        }
+        i += 16
+    }
+    while i < d.len() { if d[i] == '-' { found |= need_at(d, i) }; i += 1 }
+    found
+}
+
+/// What the hyphen at `at` belongs to.
+priv fn need_at(d: [u8], at: u64) -> u32 {
+    if (at >= 5 && has_at(d, at - 5, b"email-protection#")) || (at >= 4 && has_at(d, at - 4, b"data-cfemail=")) { return OPEN_MAILS }
+    if at >= 3 && has_at(d, at - 3, b"usa-banner") { return NO_SEAL }
+    if at >= 4 && low_at(d, at - 4, b"aria-label=") && in_headline(d, at - 4) { return SAID }
+    0
+}
+
+/// Whether the attribute at `at` stands in the tag of a headline or a paragraph.
+priv fn in_headline(d: [u8], at: u64) -> bool {
+    let i = at
+    while i > 0 && at - i < 4000 && d[i - 1] != '<' && d[i - 1] != '>' { i -= 1 }
+    i > 0 && d[i - 1] == '<' && headline_at(d, i) != 0
+}
+
+/// How long the name is that stands behind a "<", when it is that of a headline or a paragraph and a blank follows; 0 otherwise.
+priv fn headline_at(d: [u8], at: u64) -> u64 {
+    if at + 2 >= d.len() { return 0 }
+    let c = lower(d[at])
+    let n: u64 = if c == 'p' { 1 } else if c == 'h' && d[at + 1] >= '1' && d[at + 1] <= '6' { 2 } else { return 0 }
+    if blank_at(d, at + n) > 0 { n } else { 0 }
+}
+
+/// How many bytes the blank at `at` has, as JavaScript knows blanks; 0 when it is none.
+priv fn blank_at(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    let c = d[at]
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 0xC2 { return 0 }
+    if c == 0xC2 { return if at + 1 < d.len() && d[at + 1] == 0xA0 { 2 } else { 0 } }
+    if at + 2 >= d.len() { return 0 }
+    let b = d[at + 1]
+    let e = d[at + 2]
+    if c == 0xE2 && ((b == 0x80 && (e <= 0x8A || e == 0xA8 || e == 0xA9 || e == 0xAF)) || (b == 0x81 && e == 0x9F)) { return 3 }
+    if (c == 0xE1 && b == 0x9A && e == 0x80) || (c == 0xE3 && b == 0x80 && e == 0x80) || (c == 0xEF && b == 0xBB && e == 0xBF) { return 3 }
+    0
+}
+
+/// A stretch without the blanks at its ends.
+priv fn trimmed(d: [u8]) -> (u64, u64) {
+    let a: u64 = 0
+    let b = d.len()
+    while a < b {
+        let n = blank_at(d, a)
+        if n == 0 { break }
+        a += n
+    }
+    while b > a {
+        let n: u64 = 0
+        for k in 1..4u64 { if n == 0 && b >= a + k && blank_at(d, b - k) == k { n = k } }
+        if n == 0 { break }
+        b -= n
+    }
+    (a, b)
+}
+
+/// How many letters a stretch has, as JavaScript counts them: none for the later bytes of one, two for those beyond U+FFFF.
+@overflow(wrap)
+priv fn units(d: [u8]) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i + 16 <= d.len() {
+        let v = std.simd.u8x16.load(d, i)
+        n += ((v & 0xC0) != 0x80).bitmask().popcount().to_u64() + (v >= std.simd.u8x16.splat(0xF0)).bitmask().popcount().to_u64()
+        i += 16
+    }
+    while i < d.len() { if d[i] & 0xC0 != 0x80 { n += if d[i] >= 0xF0 { 2 } else { 1 } }; i += 1 }
+    n
+}
+
+/// Where the next "<" or ">" stands, or the end.
+@inline
+priv fn next_angle(d: [u8], from: u64) -> u64 {
+    let i = from
+    while i < d.len() && d[i] != '<' && d[i] != '>' { i += 1 }
+    i
+}
+
+/// A letter, a digit or "_" of ASCII.
+@inline
+priv fn ascii_word(c: u8) -> bool { c < 128 && wordish(lower(c)) }
+
+@inline
+priv fn hex_of(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let l = lower(c)
+    if l >= 'a' && l <= 'f' { l - 'a' + 10 } else { 255 }
+}
+
+// --- mail addresses that were written as hex ---
+
+/// The first byte is the key for the others. "" for what is no plain address.
+priv fn mail_in(hex: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(hex.len() / 2)
+    let key = hex_of(hex[0]) << 4 | hex_of(hex[1])
+    for i in 1..hex.len() / 2 { out.push_byte((hex_of(hex[i * 2]) << 4 | hex_of(hex[i * 2 + 1])) ^ key) }
+    let text = out.into_str_lossy()
+    let d: [u8] = text
+    let (a, b) = trimmed(d)
+    if is_mail(d[a..b]) { base.own(text[a..b]) } else { "" }
+}
+
+/// name@host.end, and behind a "?" what the mail is to say.
+priv fn is_mail(d: [u8]) -> bool {
+    let i: u64 = 0
+    let at: u64 = 0
+    let asked = d.len()
+    while i < d.len() {
+        let c = d[i]
+        if c == '<' || c == '>' || c == '"' || c == '\'' || c == '`' || blank_at(d, i) > 0 { return false }
+        if asked == d.len() {
+            if c == '@' { if at > 0 || i == 0 { return false }; at = i }
+            if c == '?' { asked = i }
+        }
+        i += 1
+    }
+    if at == 0 { return false }
+    for k in at + 2..asked { if d[k] == '.' && k + 1 < asked { return true } }
+    false
+}
+
+/// The run of hex from `at` on, when it has 8 to 600 signs; 0 otherwise.
+priv fn hex_run(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i < d.len() && i < at + 601 && hex_of(d[i]) != 255 { i += 1 }
+    if i - at >= 8 && i - at <= 600 { i - at } else { 0 }
+}
+
+/// <a href="/cdn-cgi/l/email-protection" data-cfemail="...">[email protected]</a>: the address in place of the words, and in the link.
+priv fn open_tags(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + 1024)
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find(d, at, d.len(), b"-")
+        if at == d.len() { break }
+        at += 1
+        if at < 5 || !low_at(d, at - 5, b"data-cfemail=") { continue }
+        let mark = at - 5
+        // Back to the "<": a name, a blank, and nothing longer than 500 letters before the mark.
+        let open = mark
+        while open > from && mark - open < 2100 && d[open - 1] != '<' && d[open - 1] != '>' { open -= 1 }
+        if open == from || d[open - 1] != '<' { continue }
+        let name = open
+        while name < mark && name - open < 13 && lower(d[name]) >= 'a' && lower(d[name]) <= 'z' { name += 1 }
+        let gap = blank_at(d, name)
+        if name == open || name - open > 12 || gap == 0 || name + gap > mark || units(d[name + gap..mark]) > 500 { continue }
+        let hex = mark + 14
+        if hex >= d.len() || (d[hex - 1] != '"' && d[hex - 1] != '\'') { continue }
+        let n = hex_run(d, hex)
+        if n == 0 || hex + n >= d.len() || (d[hex + n] != '"' && d[hex + n] != '\'') { continue }
+        let after = hex + n + 1
+        let close = next_angle(d, after)
+        if close >= d.len() || d[close] != '>' || units(d[after..close]) > 500 { continue }
+        let text = close + 1
+        let end = text
+        while end < d.len() && end - text < 900 && d[end] != '<' { end += 1 }
+        let tail = end + 2 + (name - open)
+        if tail >= d.len() || d[end] != '<' || d[end + 1] != '/' || d[tail] != '>' || units(d[text..end]) > 200 { continue }
+        if !std.bytes.eq_ignore_ascii_case(d, end + 2, tail, std.bytes.to_str(d[open..name]) ?? "") { continue }
+        let mail = mail_in(d[hex..hex + n])
+        at = tail + 1
+        if mail.is_empty() { continue }
+        out.push_bytes(d[from..name])
+        push_with_mail(mut out, d[name..mark], mail)
+        out.push_bytes(d[after..close + 1])
+        let m: [u8] = mail
+        out.push_bytes(m[..std.bytes.find_byte(m, 0, m.len(), '?')])
+        out.push_bytes(d[end..tail + 1])
+        from = tail + 1
+    }
+    out.push_bytes(d[from..])
+    out
+}
+
+/// What stands in the tag before the hex, with the address in its link.
+priv fn push_with_mail(mut out: std.bytes.Bytes, d: [u8], mail: str) {
+    for i in 0..d.len() {
+        if !low_at(d, i, b"href=") || i + 5 >= d.len() || (d[i + 5] != '"' && d[i + 5] != '\'') { continue }
+        let end = i + 6
+        while end < d.len() && d[end] != '"' && d[end] != '\'' { end += 1 }
+        if end == d.len() || end < i + 22 || !low_at(d, end - 16, b"email-protection") { continue }
+        out.push_bytes(d[..i])
+        out.push_str("href=\"mailto:")
+        out.push_str(mail)
+        out.push_byte('"')
+        out.push_bytes(d[end + 1..])
+        return
+    }
+    out.push_bytes(d)
+}
+
+/// https://example.org/cdn-cgi/l/email-protection#...: the address itself.
+priv fn open_links(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + 1024)
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find_byte(d, at, d.len(), '#')
+        if at == d.len() { break }
+        at += 1
+        if at < 28 || !low_at(d, at - 28, b"/cdn-cgi/l/email-protection#") { continue }
+        let n = hex_run(d, at)
+        if n == 0 || at - 28 < from { continue }
+        let mail = mail_in(d[at..at + n])
+        if mail.is_empty() { continue }
+        let start = host_before(d, at - 28)
+        out.push_bytes(d[from..if start < from { at - 28 } else { start }])
+        out.push_str("mailto:")
+        out.push_str(mail)
+        at += n
+        from = at
+    }
+    out.push_bytes(d[from..])
+    out
+}
+
+/// Where "https://host" begins that ends at `end`, or `end`.
+priv fn host_before(d: [u8], end: u64) -> u64 {
+    let i = end
+    while i > 0 && end - i < 1000 && d[i - 1] != '/' && d[i - 1] != '"' && d[i - 1] != '\'' && d[i - 1] != '<' && d[i - 1] != '>' && d[i - 1] > ' ' { i -= 1 }
+    let n = units(d[i..end])
+    if n == 0 || n > 253 { return end }
+    if i >= 8 && low_at(d, i - 8, b"https://") { i - 8 } else if i >= 7 && low_at(d, i - 7, b"http://") { i - 7 } else { end }
+}
+
+// --- the notice of American authorities ---
+
+/// Without "Here's how you know": "A lock or https:// means you've safely connected". It stands above every page of theirs.
+priv fn without_seal(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() { break }
+        at += 1
+        if !low_at(d, at, b"section") || blank_at(d, at + 7) == 0 { continue }
+        let end = next_angle(d, at)
+        let there = false
+        for i in at + 8..end {
+            if (d[i] == 'c' || d[i] == 'C') && !ascii_word(d[i - 1]) && low_at(d, i, b"class=\"usa-banner") && i + 17 < d.len() && (d[i + 17] == '"' || blank_at(d, i + 17) > 0) { there = true }
+        }
+        if !there { continue }
+        let close = std.bytes.find(d, at - 1, d.len(), b"</section>")
+        if close == d.len() { break }
+        out.push_bytes(d[..at - 1])
+        out.push_bytes(d[close + 10..])
+        return out
+    }
+    out.push_bytes(d)
+    out
+}
+
+// --- headlines in pieces ---
+
+/// Headlines and paragraphs that were taken apart for an animation: every piece is hidden from readers, often there twice, and what they say stands in aria-label.
+/// It counts only where it is the very same letters.
+priv fn as_said(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    if std.bytes.find(d, 0, d.len(), b"aria-hidden") == d.len() { out.push_bytes(d); return out }
+    let from: u64 = 0
+    let at: u64 = 0
+    let left: u32 = 500
+    while left > 0 {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() { break }
+        at += 1
+        let n = headline_at(d, at)
+        if n == 0 { continue }
+        let end = next_angle(d, at)
+        if end == d.len() || d[end] != '>' || units(d[at + n + 1..end]) > 900 { continue }
+        let (a, b) = label_in(d, at + n + blank_at(d, at + n), end)
+        let start = end + 1
+        let name = at
+        at = start
+        if a == b { continue }
+        left -= 1
+        let close = closing(d, start, d[name..name + n])
+        if close == 0 || !only_says(d[start..close], d[a..b]) { continue }
+        out.push_bytes(d[from..start])
+        out.push_bytes(d[a..b])
+        from = close
+        at = close
+    }
+    out.push_bytes(d[from..])
+    out
+}
+
+/// Where the value of the first aria-label with something in it stands between `from` and `to`.
+priv fn label_in(d: [u8], from: u64, to: u64) -> (u64, u64) {
+    for i in from..to {
+        if (d[i] != 'a' && d[i] != 'A') || !low_at(d, i, b"aria-label=") || i + 11 >= to { continue }
+        if i > from && blank_before(d, i) == 0 { continue }
+        let quote = d[i + 11]
+        if quote != '"' && quote != '\'' { continue }
+        let end = std.bytes.find_byte(d, i + 12, to, quote)
+        if end < to && end > i + 12 { return (i + 12, end) }
+    }
+    (0, 0)
+}
+
+priv fn blank_before(d: [u8], at: u64) -> u64 {
+    for k in 1..4u64 { if at >= k && blank_at(d, at - k) == k { return k } }
+    0
+}
+
+/// Where "</name>" stands behind `from`, within 20,000 letters; 0 without one.
+priv fn closing(d: [u8], from: u64, name: [u8]) -> u64 {
+    let at = from
+    let most = std.num.min(d.len(), from + 80_000)
+    loop {
+        at = std.bytes.find_byte(d, at, most, '<')
+        if at >= most { return 0 }
+        if at + 2 + name.len() < d.len() && d[at + 1] == '/' {
+            let same = true
+            for i in 0..name.len() { if lower(d[at + 2 + i]) != lower(name[i]) { same = false } }
+            let end = at + 2 + name.len()
+            while same && blank_at(d, end) > 0 { end += blank_at(d, end) }
+            if same && end < d.len() && d[end] == '>' { return if units(d[from..end + 1]) <= 20_000 { at } else { 0 } }
+        }
+        at += 1
+    }
+}
+
+/// Whether the letters of `d`, without its tags and blanks, are those of `label`, once or several times; or there are none.
+priv fn only_says(d: [u8], label: [u8]) -> bool {
+    let its = letters_only(d)
+    let one = letters_only(label)
+    if one.len() == 0 { return false }
+    if its.len() % one.len() != 0 { return false }
+    for i in 0..its.len() { if its.byte(i) != one.byte(i % one.len()) { return false } }
+    true
+}
+
+priv fn letters_only(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let i: u64 = 0
+    while i < d.len() {
+        let n = blank_at(d, i)
+        if n > 0 { i += n; continue }
+        if d[i] == '<' {
+            let end = next_angle(d, i + 1)
+            if end < d.len() && d[end] == '>' { i = end + 1; continue }
+        }
+        out.push_byte(d[i])
+        i += 1
+    }
+    out
+}
+
+// --- XHTML ---
+
+/// XHTML may close an empty title or script in one tag; an HTML parser takes the rest of the page for its text.
+priv fn is_xhtml(d: [u8]) -> bool {
+    let i: u64 = 0
+    while i < d.len() && i < 500 && blank_at(d, i) > 0 { i += blank_at(d, i) }
+    if i >= 500 { return false }
+    if low_at(d, i, b"<?xml") { return true }
+    if !low_at(d, i, b"<!doctype") { return false }
+    let k = i + 9
+    while k < d.len() && d[k] != '>' && k < 1500 {
+        if low_at(d, k, b"xhtml") { return units(d[..k + 5]) <= 500 }
+        k += 1
+    }
+    false
+}
+
+priv fn closed_pairs(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + 256)
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find(d, at, d.len(), b"/>")
+        if at == d.len() { break }
+        let end = at + 2
+        // Back to the "<" of this tag.
+        let open = at
+        while open > from && d[open - 1] != '<' && d[open - 1] != '>' { open -= 1 }
+        at = end
+        if open == from || d[open - 1] != '<' { continue }
+        for name in ["title", "script", "style", "textarea"] {
+            if !low_at(d, open, name) || ascii_word(d[open + name.len()]) { continue }
+            out.push_bytes(d[from..end - 2])
+            out.push_str("></")
+            out.push_bytes(d[open..open + name.len()])
+            out.push_byte('>')
+            from = end
+        }
+    }
+    out.push_bytes(d[from..])
+    out
+}
+
+// --- a front page that is nothing but menu, head and foot ---
+
+/// The page with its boxes opened: <nav>, <header>, <footer>, <aside> and <menu> are plain boxes, and no name says what a box is for. What is hidden stays hidden.
+priv fn boxes_opened(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + 256)
+    let at: u64 = 0
+    loop {
+        let open = std.bytes.find_byte(d, at, d.len(), '<')
+        out.push_bytes(d[at..open])
+        if open == d.len() { return out }
+        let name = open + 1
+        let ends = name < d.len() && d[name] == '/'
+        if ends { name += 1 }
+        let behind = name
+        for word in ["nav", "header", "footer", "aside", "menu"] {
+            let end = name + word.len()
+            if low_at(d, name, word) && end < d.len() && (d[end] == '>' || blank_at(d, end) > 0) { behind = end }
+        }
+        out.push_bytes(d[open..name])
+        if behind > name { out.push_str("div") }
+        at = behind
+        if ends || name >= d.len() || lower(d[name]) < 'a' || lower(d[name]) > 'z' { continue }
+        let close = next_angle(d, at)
+        if close == d.len() || d[close] != '>' { continue }
+        push_nameless(mut out, d[at..close])
+        at = close
+    }
+}
+
+/// What stands in a tag, without its class, id and role; of the classes those stay that hide.
+priv fn push_nameless(mut out: std.bytes.Bytes, d: [u8]) {
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        let gap = blank_at(d, i)
+        if gap == 0 { i += 1; continue }
+        let at = i + gap
+        let kind: u64 = if low_at(d, at, b"class=") { 6 } else if low_at(d, at, b"id=") { 3 } else if low_at(d, at, b"role=") { 5 } else { 0 }
+        let end = if kind == 0 { 0 } else { past_value(d, at + kind) }
+        if end == 0 { i += gap; continue }
+        out.push_bytes(d[from..i])
+        if kind == 6 { push_hiding(mut out, d[at + 6..end]) }
+        from = end
+        i = end
+    }
+    out.push_bytes(d[from..])
+}
+
+/// Behind the value that begins at `at`: in quotes, or up to a blank or a quote. 0 when there is none.
+priv fn past_value(d: [u8], at: u64) -> u64 {
+    if at >= d.len() { return 0 }
+    if d[at] == '"' || d[at] == '\'' {
+        let end = std.bytes.find_byte(d, at + 1, d.len(), d[at])
+        return if end == d.len() { 0 } else { end + 1 }
+    }
+    let i = at
+    while i < d.len() && d[i] != '"' && d[i] != '\'' && blank_at(d, i) == 0 { i += 1 }
+    if i > at { i } else { 0 }
+}
+
+/// The names in a class attribute that hide: "hidden", "d-none", "visually-hidden".
+priv fn push_hiding(mut out: std.bytes.Bytes, d: [u8]) {
+    let any = false
+    let i: u64 = 0
+    while i < d.len() {
+        let gap = blank_at(d, i)
+        if gap > 0 || d[i] == '"' || d[i] == '\'' { i += if gap > 0 { gap } else { 1 }; continue }
+        let a = i
+        let hides = false
+        while i < d.len() && blank_at(d, i) == 0 {
+            if !hides { for word in ["hidden", "hide", "d-none", "sr-only", "screenreader", "screen-reader", "visually", "invisible", "collapse"] { if low_at(d, i, word) { hides = true } } }
+            i += 1
+        }
+        if !hides { continue }
+        out.push_str(if any { " " } else { " class=\"" })
+        any = true
+        for k in a..i { if d[k] != '"' && d[k] != '\'' { out.push_byte(d[k]) } }
+    }
+    if any { out.push_byte('"') }
+}
+
+priv fn put_right(page: str, asked: u32) -> str {
+    match opened(page, asked) {
+        .Some(t) => t.into_str_lossy()
+        .None => "as it was"
+    }
+}
+
+test "a mail address that was written as hex" {
+    let page = "<p>Write to <a class=\"m\" href=\"/cdn-cgi/l/email-protection\" data-cfemail=\"2a43444c456a4f524b475a464f0445584d\">[email&#160;protected]</a> or <a href=\"https://example.org/cdn-cgi/l/email-protection#2a43444c456a4f524b475a464f0445584d\">us</a></p>"
+    assert put_right(page, OPEN_MAILS) == "<p>Write to <a class=\"m\" href=\"mailto:info@example.org\" >info@example.org</a> or <a href=\"mailto:info@example.org\">us</a></p>"
+    // What is no address stays as it is.
+    assert put_right("<a data-cfemail=\"0011223344\">x</a>", OPEN_MAILS) == "<a data-cfemail=\"0011223344\">x</a>"
+    assert put_right(page, NO_SEAL | SAID | PAIRS) == "as it was"
+}
+
+test "the notice above the pages of American authorities" {
+    assert put_right("<body><section class=\"usa-banner\" aria-label=\"x\">Here's how you know</section><p>Text</p>", NO_SEAL) == "<body><p>Text</p>"
+    assert put_right("<body><section class=\"usa-banner-not\">Here</section><p>Text</p>", NO_SEAL) == "<body><section class=\"usa-banner-not\">Here</section><p>Text</p>"
+}
+
+test "a headline in pieces is what its label says, when that is the same letters" {
+    assert put_right("<h1 class=\"a\" aria-label=\"Two words\"><span aria-hidden=\"true\">Two</span> <span aria-hidden=\"true\">words</span></h1>", SAID) == "<h1 class=\"a\" aria-label=\"Two words\">Two words</h1>"
+    assert put_right("<P aria-label='ab' >a<i>b</i>a<i aria-hidden>b</i></P >c", SAID) == "<P aria-label='ab' >ab</P >c"
+    assert put_right("<h2 aria-label=\"Other\"><i aria-hidden=true>Two</i></h2>", SAID) == "<h2 aria-label=\"Other\"><i aria-hidden=true>Two</i></h2>"
+    assert put_right("<div aria-label=\"Two\"><i aria-hidden=true>Two</i></div>", OPEN_MAILS | NO_SEAL | SAID | PAIRS) == "as it was"
+}
+
+test "the empty tags of XHTML" {
+    assert put_right("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0\"><title/><script src=\"a.js\" /><br/>x", PAIRS) == "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0\"><title></title><script src=\"a.js\" ></script><br/>x"
+    assert put_right("<!doctype html><title/><script src=\"a.js\" /><br/>x", PAIRS) == "as it was"
+}
+
+test "a page with its boxes opened" {
+    assert boxes_opened("<nav class=\"menu hidden-sm\" id=top>a</nav><header>b<p role='x' title=\"y\">c</header ><navy>").into_str_lossy() == "<div class=\"hidden-sm\">a</div><div>b<p title=\"y\">c</div ><navy>"
+}

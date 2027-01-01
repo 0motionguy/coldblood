@@ -1,0 +1,196 @@
+# Coldblood
+
+![A stream of blood, cut by a blade of light, comes out of it as ice with rows of data in it: scrape in cold blood](site/card.jpg)
+
+Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker.
+
+```sh
+npx coldblood https://www.cisa.gov/known-exploited-vulnerabilities-catalog
+```
+
+```
+# Known Exploited Vulnerabilities Catalog
+...
+Showing 1 to 20 of 1882 results
+
+PaperCut | MF
+
+### [CVE-2026-160619](https://www.cve.org/CVERecord?id=CVE-2026-160619)
+
+PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contains a deserialization of untrusted ...
+
+- Known To Be Used in Ransomware Campaigns? **Unknown**
+- Forensic triage required per BOD 26-04: **Yes**
+
+- Date Added: 2026-12-30
+- Due Date: 2027-01-02
+...
+```
+
+288 KB of HTML, 25 KB of text. The part that reads is written in [Blood](https://blood-lang.org) and sealed as WebAssembly: it has no way to a file, the network or the clock.
+
+## How fast
+
+One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fetch the page:
+
+| Page | In | Out | |
+|---|---:|---:|---:|
+| CISA, exploited vulnerabilities | 288 KB | 25 KB | 4 ms |
+| arXiv, a day of AI papers | 1,177 KB | 861 KB | 26 ms |
+| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
+| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
+
+**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, without a network in between: its 544 pages on this computer, 50 ms an answer, from the start of the program to the last file. As they come: Coldblood 2.2 s, firecrawl-blood 3.8 s, Scrapy with html2text 54 s, Crawl4AI 72 s. With 16 requests at once for each, Coldblood takes 2.2 s and firecrawl-blood 2.0 s. [bench/](bench/) has the table, with spider (Rust) in it.
+
+A crawl begins with eight requests at once and sends one more with every answer that comes as quickly as the first ones did, up to 16 or to what `--at-once` allows. It reads the pages on other threads meanwhile.
+
+## How well
+
+The public benchmark [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark), its 511 test pages, its own formula: how much of the content is found and how little else (F1). Readers that write Markdown:
+
+| Reader | F1 | Pages with 0.8 or more | All 511 in |
+|---|---:|---:|---:|
+| **Coldblood, `--sharp`** | 0.888 | 425 | 1.3 s |
+| bleedability | 0.886 | 422 | 4.8 s |
+| **Coldblood** | 0.881 | 418 | 1.0 s |
+| trafilatura | 0.867 | 401 | 12 s |
+| Defuddle | 0.863 | 409 | 101 s |
+| rs-trafilatura | 0.856 | 411 | |
+| firecrawl-blood | 0.842 | 383 | 1.0 s |
+| Readability (Mozilla) | 0.837 | 387 | 106 s |
+| bloodstream | 0.817 | 363 | 0.2 s |
+| Crawl4AI | 0.795 | 346 | 72 s |
+| MarkItDown (Microsoft) | 0.721 | 251 | 44 s |
+
+With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura and Defuddle in more than 99 of a hundred draws and of all below them in every one. With bleedability it is level (60 to 40); Coldblood as it comes is a little behind that one (24 to 76). As plain text, without Markdown, rs-trafilatura reaches 0.891.
+
+The seconds: one Ryzen 9 5950X, each reader alone, one page after the other, out of memory, with as many cores as it wants (only MarkItDown takes more than one). [bench/](bench/) says how to repeat all of it, how each reader was called, and what others publish about themselves.
+
+**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables. These are 237 of its pages that nobody here has looked at, in per cent of 960 questions answered right:
+
+| Reader | Mean | Tables | A page takes |
+|---|---:|---:|---:|
+| **Coldblood** | 75.6 | 78.4 | 18 ms |
+| bloodparse, the program | 74.0 | 77.3 | 27 ms, with its start |
+| pdfblood | 63.4 | 72.7 | 24 ms, with its start |
+| pymupdf4llm, with its layout network | 56.8 | 71.9 | 750 ms |
+| pypdfium2 | 45.7 | 0 | 40 ms |
+| pypdf | 43.7 | 0 | 48 ms |
+| pdfminer.six | 38.6 | 0 | 116 ms |
+| MarkItDown (Microsoft) | 34.1 | 17.0 | 276 ms |
+| pdfplumber | 15.4 | 0 | 159 ms |
+
+Coldblood reads PDFs with bloodparse's own reader, sealed and without its big companion PDFium, takes page numbers and most running heads out by rules of its own, and has a second reader for the files and pages that the first one leaves, and for price lists. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
+
+**What a website is built with:** the front pages of sixty websites drawn by lot, the same recorded answer for every program. How many products each names, over all sixty:
+
+| Program | Products named |
+|---|---:|
+| **Coldblood**, the page alone | 789 |
+| **Coldblood**, with the public records of the domain | 1,233 |
+| httpx | 433 |
+| webanalyze | 278 |
+| WhatWeb | 119 |
+
+Of forty findings that only Coldblood has, drawn by lot and looked up by hand, 39 were right.
+
+## Use it
+
+```sh
+coldblood https://example.com                 # a page
+coldblood report.pdf table.xlsx talk.pptx      # files: also Word, OpenDocument, RTF, EPUB, CSV, saved pages
+coldblood crawl https://example.com --max 200 --out pages/
+coldblood autopsy stripe.com                  # what it is built with, and what its domain gives away
+coldblood drill discord.com/login --live      # deeper: its data doors, WebSockets, libraries, routes, caching
+coldblood contacts https://example.com        # who stands behind it: mail, phone, address, profiles, people
+coldblood proof                               # what the sealed part could reach: nothing
+```
+
+### Deeper: `drill`
+
+The autopsy looks at the page. The drill also reads the programs the page loads, and says what they talk to, each finding with the file and the words where it stands. A piece of what it says about `discord.com/login`:
+
+```
+  open lines  WebSocket  wss://gateway.discord.gg              the page: WAY_ENDPOINT":"wss://gateway.discord.gg"
+              WebSocket  wss://remote-auth-gateway.discord.gg  the page: UTH_ENDPOINT":"wss://remote-auth-gateway.discord.gg"
+  runs with   WebAssembly  libdiscore-wasm-fetch.bc69c9e0d6940d84.…: ion(e){return WebAssembly.instantiate(e,n)}
+              web workers  619666.09dd54383afdd816.js: let n=new Worker(t);return new iI(n)
+  loading     HTTP/2, offers HTTP/3, TLSv1.3 by Google Trust Services until 2027-02-23, page 67 KB as 13 KB (br), 312 programs named
+  heaviest    619666.09dd54383afdd816.js 343 KB, 40715.b38a501065648eae.js 43 KB; 59 name a source map
+  keeping     page: private; at the edge: HIT; 60 of 60 programs for a month or longer
+  says        robots.txt, 9 sitemaps, security.txt
+```
+
+- **Data doors**: the addresses a program asks for data, with GET or POST where the program says it, names of GraphQL questions and of functions on the server. And what the site hands out by itself: its feeds, its API, the page as JSON (17 of 60 front pages drawn by lot say where) or as Markdown.
+- **Open lines**: WebSockets, streams of events, and the services that keep them.
+- **What it carries and runs with**: libraries that write their own version, workers, WebAssembly, WebGL, IndexedDB, passkeys, tools for agents (WebMCP).
+- **How it loads and what is kept**: protocol, packing, the heaviest programs, what may stay in the browser and for how long.
+- **What it says to programs like yours**: llms.txt, an API catalog, the card of an MCP server, and which AI programs its robots.txt turns away.
+
+`--live` also opens the page in the browser you have and listens: which doors it really asks, the names of the fields that come back (never what stands in them), how many messages a line brings, how long until the first words stand there. `--twice` opens it a second time and says what the cache saved. It asks for what the page itself loads and for five files that stand there for visitors like it; an address it finds is never tried, and what looks like a key is not told.
+
+It reads the programs with an engine of its own in Blood: the 738 programs of 15 well-known websites, 60 MB, in 0.28 seconds on one core.
+
+A page that is empty until its scripts ran is opened in the Chrome, Edge, Brave or Chromium you already have, without a window and with a profile that is thrown away. `--no-browser` forbids it.
+
+### In your agent
+
+```sh
+npm install -g coldblood
+coldblood connect
+```
+
+`connect` finds the agents on your computer, shows what it would do, and asks before it does it. It knows Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Antigravity, Windsurf, Devin, Kiro, Zed, Copilot CLI, OpenCode, Kilo Code, Cline, Amp, Droid, Junie, Kimi Code, Pi, OpenClaw and LM Studio. Eight of them were started with what it writes, and all eight connected: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code, Droid, Pi and OpenClaw. Seven of them also listed the five tools; Gemini CLI did not ask for them. Into a settings file it writes its own entry and changes nothing else; the file as it was stays beside it. An entry you made yourself is left alone. `coldblood connect cursor codex` does it for these two, and `coldblood disconnect` takes it out again.
+
+Installed like this it answers an agent after 0.1 seconds and takes about 30 MB while it waits. Through `npx` each session takes 2 seconds and 133 MB (Windows 11, Node 24.5). To try it without installing anything:
+
+| | |
+|---|---|
+| Claude Code | `claude mcp add coldblood -- npx -y coldblood mcp` |
+| Codex | `codex mcp add coldblood -- npx -y coldblood mcp` |
+| One click | [Cursor](https://cursor.com/install-mcp?name=coldblood&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImNvbGRibG9vZCIsIm1jcCJdfQ%3D%3D) · [VS Code](https://vscode.dev/redirect/mcp/install?name=coldblood&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22coldblood%22%2C%22mcp%22%5D%7D) · [Kiro](https://kiro.dev/launch/mcp/add?name=coldblood&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22coldblood%22%2C%22mcp%22%5D%7D) · [LM Studio](https://lmstudio.ai/install-mcp?name=coldblood&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImNvbGRibG9vZCIsIm1jcCJdfQ%3D%3D) |
+| Any other | `{ "mcpServers": { "coldblood": { "command": "npx", "args": ["-y", "coldblood", "mcp"] } } }` |
+| Claude Desktop, with a double click | the `.mcpb` file of the [newest release](https://github.com/0motionguy/coldblood/releases/latest) |
+| As a Claude Code plugin | `claude plugin marketplace add 0motionguy/coldblood`, then `claude plugin install coldblood@coldblood` |
+| As a skill, for agents that use a shell | `npx skills add 0motionguy/coldblood` |
+
+Five tools: `read_page`, `crawl_site`, `inspect_site`, `drill_site`, `find_contacts`. They read public web addresses and nothing else: no files of yours, and no address inside your network unless you start it with `--private`.
+
+It speaks the [MCP standard](https://modelcontextprotocol.io/specification/2026-07-28) of 28 July 2026 and the four versions before it. A long crawl reaches the agent in parts that fit into its window, the first one after 40 seconds at the latest, and goes on reading meanwhile. What a site is built with and who stands behind it come as text and as typed data.
+
+### In your code
+
+```js
+import { read, crawl, autopsy, drill, contacts, readPage, readPdf } from "coldblood";
+
+const page = await read("https://example.com");   // { title, markdown, links, meta, data, status, via, notes }
+const text = readPdf(bytes).text;                  // bytes in, text out, no network
+```
+
+In a browser or an edge worker, where there is no Node, hand over the engines yourself, each one that you use:
+
+```js
+import { useEngines, readPage, readPdf } from "coldblood/web";
+const engine = (name) => WebAssembly.compileStreaming(fetch(`/${name}.wasm`)); // unpacked from wasm/ in the package
+useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: await engine("pdf") }); // a PDF has two readers
+```
+
+## Manners
+
+It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
+
+It counts nothing and sends nothing home; [PRIVACY.md](PRIVACY.md) says what leaves your computer, to whom, and why.
+
+## Do not take our word for it
+
+There are eight engines, each a file of its own: one reads pages, two read PDFs (where the first does not understand a page in full, or takes its words apart, the second one's page is told), one reads Office files and books, one knows websites (what they are built with, who stands behind them, their `robots.txt` and sitemaps), one finds the doors in their programs, one judges what is content, and one speaks with your agent. `coldblood proof` takes them out of the package you installed and prints what they ask their host for. The answer is an empty list; that is a property of a WebAssembly file, not a promise. A counter built into each file ends it after a fixed amount of work, and its memory has a ceiling, so a page made to hang a reader does not hang this one.
+
+They are built from the sources in `engine/`, and a check on GitHub builds them anew with every change and holds them against the ones in the package:
+
+```sh
+for name in page paper pdf office site places judge mcp; do docker build -f engine/$name/Dockerfile -o wasm engine; done
+```
+
+## Whose work is in it
+
+The page engine stands on [Blood Browser](https://github.com/context-dot-dev/blood-browser) (MIT) and on the word lists of [Defuddle](https://github.com/kepano/defuddle) (MIT), the engines for PDFs are the reader of [bloodparse](https://github.com/doug-andrade/bloodparse) (Apache 2.0) and [pdfsheaf](https://github.com/Hilani/pdfsheaf) (BSD 3-Clause), and the one for Office files is that part of bloodparse. [NOTICES.md](NOTICES.md) says what is theirs and what is ours. Coldblood itself is MIT.

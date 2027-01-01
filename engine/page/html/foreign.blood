@@ -1,0 +1,81 @@
+/// Names that the tokenizer has put in lower case and SVG and MathML spell otherwise.
+namespace html
+
+const SVG_ATTRS: [str; 58] = [
+    "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits", "diffuseConstant",
+    "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits", "kernelMatrix", "kernelUnitLength",
+    "keyPoints", "keySplines", "keyTimes", "lengthAdjust", "limitingConeAngle", "markerHeight", "markerUnits",
+    "markerWidth", "maskContentUnits", "maskUnits", "numOctaves", "pathLength", "patternContentUnits", "patternTransform",
+    "patternUnits", "pointsAtX", "pointsAtY", "pointsAtZ", "preserveAlpha", "preserveAspectRatio", "primitiveUnits",
+    "refX", "refY", "repeatCount", "repeatDur", "requiredExtensions", "requiredFeatures", "specularConstant",
+    "specularExponent", "spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage",
+    "tableValues", "targetX", "targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector",
+    "zoomAndPan",
+]
+
+const SVG_NAMES: [str; 37] = [
+    "altGlyph", "altGlyphDef", "altGlyphItem", "animateColor", "animateMotion", "animateTransform", "clipPath",
+    "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+    "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
+    "feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting",
+    "feSpotLight", "feTile", "feTurbulence", "foreignObject", "glyphRef", "linearGradient", "radialGradient",
+    "textPath",
+]
+
+/// By first letter, a bit for every length that occurs: nearly every name is ruled out by it.
+const SVG_ATTR_LENGTHS: [u32; 128] = name_lengths(SVG_ATTRS)
+const SVG_NAME_LENGTHS: [u32; 128] = name_lengths(SVG_NAMES)
+
+priv fn name_lengths(names: [str]) -> [u32; 128] {
+    let t: [u32; 128] = [0; 128]
+    for i in 0..names.len() { let b: [u8] = names[i]; t[b[0] & 127] |= 1u32 << (b.len().to_u32() & 31) }
+    t
+}
+
+/// The right spelling of a name that the tokenizer has put in lower case. `known`: by the number of a name, its spelling, once it has been looked up.
+priv fn spelled(mut doc: dom.Document, mut known: Vec<u32>, name: base.Atom, names: [str], lengths: [u32; 128]) -> base.Atom {
+    if name.ix < known.len() && known[name.ix] != 0 { return base.Atom { ix: known[name.ix] } }
+    let k = place_of(doc.atoms.text(name), names, lengths)
+    let right = if k == names.len() { name } else { doc.atoms.intern(names[k]) }
+    while known.len() <= name.ix.to_u64() { known.push(0) }
+    known[name.ix] = right.ix
+    right
+}
+
+/// Where a name stands in the list, whatever its capitals, or the length of the list.
+priv fn place_of(t: [u8], names: [str], lengths: [u32; 128]) -> u64 {
+    if t.len() == 0 || (lengths[t[0] & 127] >> (t.len().to_u32() & 31)) & 1 == 0 { return names.len() }
+    for i in 0..names.len() { if names[i].len() == t.len() && std.bytes.eq_ignore_ascii_case(t, 0, t.len(), names[i]) { return i } }
+    names.len()
+}
+
+/// An attribute of a foreign element with its name spelled and its namespace told apart.
+priv fn fixed_attr(mut doc: dom.Document, mut known: Vec<u32>, a: dom.Attr, ns: dom.Ns) -> dom.Attr {
+    let name = if ns is .Svg { spelled(mut doc, mut known, a.name, SVG_ATTRS, SVG_ATTR_LENGTHS) } else if doc.atoms.text(a.name) == "definitionurl" { base.atom.DEFINITION_URL } else { a.name }
+    if !doc.atoms.text(name).starts_with("x") { return dom.Attr { name, value: a.value } }
+    let full: str = doc.atoms.text(name).to_owned()
+    if full == "xmlns" { return dom.Attr { name, ns: .XmlNs, value: a.value } }
+    let space: dom.Ns = .None
+    let from: u64 = 6
+    match full {
+        "xmlns:xlink" => { space = .XmlNs }
+        "xml:lang" | "xml:space" => { space = .Xml; from = 4 }
+        "xlink:actuate" | "xlink:arcrole" | "xlink:href" | "xlink:role" | "xlink:show" | "xlink:title" | "xlink:type" => { space = .XLink }
+        _ => { return dom.Attr { name, value: a.value } }
+    }
+    let local = doc.atoms.intern(full[from..])
+    dom.Attr { name: local, ns: space, value: a.value }
+}
+
+test "names of SVG are spelled as SVG spells them" {
+    let d = dom.Document.new("", 8)
+    let k: Vec<u32> = []
+    let e: Vec<u32> = []
+    let of = d.atoms.intern("viewbox")
+    assert d.atoms.text(fixed_attr(mut d, mut k, dom.Attr { name: of }, .Svg).name) == "viewBox" && d.atoms.text(fixed_attr(mut d, mut k, dom.Attr { name: of }, .MathMl).name) == "viewbox"
+    let link = d.atoms.intern("xlink:href")
+    let a = fixed_attr(mut d, mut k, dom.Attr { name: link }, .Svg)
+    assert d.atoms.text(a.name) == "href" && a.ns is .XLink
+    let g = d.atoms.intern("lineargradient")
+    assert d.atoms.text(spelled(mut d, mut e, g, SVG_NAMES, SVG_NAME_LENGTHS)) == "linearGradient" && spelled(mut d, mut e, base.atom.A, SVG_NAMES, SVG_NAME_LENGTHS) == base.atom.A
+}

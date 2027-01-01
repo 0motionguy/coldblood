@@ -1,0 +1,6 @@
+/// What a website is built with and who stands behind it: text in, JSON out. No capabilities: it cannot open files, the network or the clock.
+Package {
+    name: "site"
+    caps: []
+    ffi: Ffi { symbols: ["site_new", "site_in", "site_tell", "site_robots", "site_sitemap", "site_contacts", "site_foot"] }
+}
