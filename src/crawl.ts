@@ -183,6 +183,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     !o.exclude?.some((x) => u.pathname.includes(x));
   const line: { url: string; depth: number }[] = [];
   let root = first.origin,
+    copies = 0,
     next = 0,
     asked = 0,
     paused = 0,
@@ -270,8 +271,15 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
       }
     }
     // Two copies of an article can have different links in their menus.
-    if (page.markdown && texts.has(page.markdown)) out.skipped.push({ url, why: "the same text as another page" });
-    else {
+    if (page.markdown && texts.has(page.markdown)) {
+      out.skipped.push({ url, why: "the same text as another page" });
+      // Copies do not use a result slot. Give them a budget of their own for calendars and other endless lists.
+      if (++copies >= max) {
+        out.stopped ??= `reached the limit of ${max} duplicate pages`;
+        maps.abort();
+        return;
+      }
+    } else {
       // A browser can use the fragment to choose the view.
       if (depth && page.via === "plain") {
         const hash = page.url.indexOf("#");

@@ -996,6 +996,29 @@ test("duplicate articles contribute their different links, whichever arrives fir
   }
 });
 
+test("an endless calendar of copies stops even when every copy adds a fresh address", async () => {
+  const max = 6;
+  let requests = 0;
+  const own = http.createServer((q, a) => {
+    const day = Number(q.url!.slice(1));
+    requests++;
+    a.setHeader("content-type", "text/html");
+    a.end(`<main><p>${("Map for pier " + Math.min(day, max - 1) + " and the weekday ferry times. ").repeat(16)}</p></main>
+      <nav><a href="/${day + 1}">Tomorrow</a></nav>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    const c = await crawl(`http://127.0.0.1:${(own.address() as AddressInfo).port}/1`, { ...open, depth: 100, max });
+    assert.equal(c.pages.length, max - 1);
+    assert.equal(c.skipped.length, max);
+    assert.equal(requests, 2 * max - 1);
+    assert.match(c.stopped ?? "", /limit of 6 duplicate pages/);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
 test("a root crawl waits for a late sitemap hint only when the ordinary maps give no addresses", async () => {
   let ordinary = false;
   const own = http.createServer((q, a) => {
