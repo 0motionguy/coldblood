@@ -116,11 +116,13 @@ export function pace(most: number) {
     heard(ms: number) {
       if (late.push(ms) > 12) late.shift();
       if (late.length < 4) return;
-      const middle = late.toSorted((a, b) => a - b)[late.length >> 1];
+      const sorted = late.toSorted((a, b) => a - b),
+        middle = sorted[sorted.length >> 1];
       usual = Math.min(usual, middle);
       if (middle <= usual * 2 + 50) room = Math.min(most, room + 1);
-      else if (late.length === 12 && middle > usual * 4 + 200) {
-        room = Math.max(least, room * 0.7);
+      else if (sorted.length === 12 && sorted[5] > usual * 4 + 200) {
+        // Seven slow answers out of twelve. A 429 or 503 may already have put us below the usual floor.
+        room = Math.min(room, Math.max(least, room * 0.7));
         late.length = 0; // what was asked before says nothing about the new number
       }
     },
