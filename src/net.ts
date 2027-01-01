@@ -227,7 +227,7 @@ async function once(u: URL, o: GetOptions, signal: AbortSignal): Promise<{ res: 
 /** GETs a public address, following redirects. A bad status is no error: the caller decides. */
 export async function get(raw: string | URL, o: GetOptions = {}): Promise<Got> {
   let u = typeof raw === "string" ? webAddress(raw) : raw;
-  const clock = AbortSignal.timeout(o.timeoutMs ?? 20_000),
+  const clock = AbortSignal.timeout(Math.ceil(o.timeoutMs ?? 20_000)),
     silent = new AbortController(),
     early = o.firstMs === undefined ? undefined : setTimeout(() => silent.abort(), o.firstMs);
   const signal = AbortSignal.any([clock, silent.signal, ...(o.signal ? [o.signal] : [])]);

@@ -771,6 +771,11 @@ test("packed answers: every way of packing, one that breaks off in the middle, o
   }
 });
 
+test("a deadline may leave a fraction of a millisecond", async () => {
+  const page = await read(at + "/one", { private: true, browser: "never", timeoutMs: 5_000.5 });
+  assert.equal(page.title, "One");
+});
+
 test("a site that says nothing is given up early where somebody else can ask; one that has begun may take its time", async () => {
   const t = performance.now();
   await assert.rejects(get(at + "/slow", { private: true, timeoutMs: 5_000, firstMs: 100 }), fails("time"));
