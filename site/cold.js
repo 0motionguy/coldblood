@@ -264,7 +264,7 @@ function gives(h, x) {
   one.setEnd(words, at + 1);
   const gap = one.getBoundingClientRect(),
     k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width / 2 - h.getBoundingClientRect().left),
-    next = k > 0.8 && k < 1.1 ? k : 1;
+    next = k > 0.74 && k < 1.1 ? k : 1;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
   h.style.fontSize = next === 1 ? "" : `calc(var(--text-head) * ${next.toFixed(3)})`;
@@ -1134,8 +1134,8 @@ const KINDS = {
           const some = ["Firecrawl", "Scrapy", "Crawl4AI"].map((x) => [x, rows[name.indexOf(x)]]),
             then = (n) => [`Page ${n}`, `: Coldblood ${seconds(rows[0].when[n - 1])}, ${some.map(([x, r]) => `${x} ${seconds(r.when[n - 1])}`).join(", ")}`];
           return [
-            [seconds(rows[0].took), `: Coldblood ${pages.length} pages, ${some.map(([x, r]) => `${x} ${behind(r, rows[0].took)}`).join(", ")}`],
             then(300),
+            [seconds(rows[0].took), `: Coldblood ${pages.length} pages, ${some.map(([x, r]) => `${x} ${behind(r, rows[0].took)}`).join(", ")}`],
             then(500),
           ];
         },
@@ -1143,7 +1143,7 @@ const KINDS = {
           const at = Array(pages.length).fill(1e9),
             first = came[p].map(([page, ms]) => ((at[page] = ms / 1000), page)),
             order = [...first, ...[...pages.keys()].filter((i) => at[i] === 1e9)]; // (a page that never came has its place at the end, and stays dark)
-          return lane(Array(pages.length).fill(Number(text)), at, order, took);
+          return { ...lane(Array(pages.length).fill(Number(text)), at, order, took), faint: text ? 0 : 0.42 };
         }),
         says(page, rows, name) {
           const t = (p) => (rows[p].at[page] < 1e8 ? seconds(rows[p].at[page]) : "never"),
@@ -1344,6 +1344,7 @@ function choose_race(id) {
     title = race.field.dataset.title;
   h.setAttribute("aria-label", title);
   for (const half of picture ? h.children : [h]) half.textContent = title;
+  h.classList.toggle("wide-gap", id !== "pages"); // (the blade stands in the gap before the last word, and leans)
   $("#again").textContent = id === "stack" ? "Count again" : "Race again";
   traced.page = -1;
   traced.hand = false;

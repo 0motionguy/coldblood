@@ -49,7 +49,11 @@ Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
 <!-- /glance -->`;
-const block = /<!-- glance -->[^]*?<!-- \/glance -->/;
-if (!block.test(readme)) throw new Error("README.md has no place for it: <!-- glance --><!-- /glance -->");
-writeFileSync(at("README.md"), readme.replace(block, () => said));
+const block = /<!-- glance -->[^]*?<!-- \/glance -->/,
+  times = (name) => words[Math.floor(second / reader(name).second)] ?? String(Math.floor(second / reader(name).second)),
+  line = `<!-- speed -->**${Math.round(second)} web pages a second on one core**: more than ${times("Beautiful Soup")} times as many as Beautiful Soup, ${times("Microsoft")} times as many as Microsoft's MarkItDown, ${times("Firefox")} times as many as Firefox's Readability, [in the same run](${race.run}). It is written in Blood.<!-- /speed -->`,
+  first = /<!-- speed -->[^]*?<!-- \/speed -->/;
+for (const place of [block, first]) if (!place.test(readme)) throw new Error("README.md has no place for it: <!-- glance --><!-- /glance --> and <!-- speed --><!-- /speed -->");
+writeFileSync(at("README.md"), readme.replace(block, () => said).replace(first, () => line));
+console.log(line);
 console.log(said);
