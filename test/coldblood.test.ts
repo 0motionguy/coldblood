@@ -823,6 +823,50 @@ test("one worker can alternate ordinary pages, contacts and the sharper reading"
   }
 });
 
+test("depth zero asks only for the first page and its rules", async () => {
+  asked.length = 0;
+  const c = await crawl(at + "/", { private: true, browser: "never", depth: 0 });
+  assert.deepEqual(c.pages.map((p) => p.title), ["Front"]);
+  assert.deepEqual(asked, ["/robots.txt", "/"]);
+});
+
+test("a full crawl stops waiting for sitemaps, and repeated entries in an index cost one request", async () => {
+  const maps: string[] = [],
+    options = { private: true, browser: "never" } as const;
+  let hold = true;
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    if (path === "/robots.txt") return void a.end("User-agent: *\nAllow: /");
+    if (path.endsWith(".xml")) {
+      maps.push(path);
+      if (hold) return void a.write("<urlset>");
+      if (path === "/sitemap_index.xml") {
+        const files = [path, "/sitemap.xml", "/more.xml", "/more.xml"];
+        return void a.end(`<sitemapindex>${files.map((f) => `<sitemap><loc>${base}${f}</loc></sitemap>`).join("")}</sitemapindex>`);
+      }
+      return void a.end(`<urlset><url><loc>${base}/listed</loc></url></urlset>`);
+    }
+    a.setHeader("content-type", "text/html");
+    a.end(`<!doctype html><main><h1>${path}</h1><p>${("The news from " + path + " today. ").repeat(15)}</p><a href="/child">Child</a></main>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const c = await crawl(base, { ...options, max: 2, signal: AbortSignal.timeout(5_000) });
+    assert.equal(c.stopped, undefined);
+    assert.deepEqual(c.pages.map((p) => new URL(p.url).pathname), ["/", "/child"]);
+    assert.ok(maps.length);
+    hold = false;
+    maps.length = 0;
+    const all = await crawl(base, { ...options, max: 5 });
+    assert.deepEqual(all.pages.map((p) => new URL(p.url).pathname).sort(), ["/", "/child", "/listed"]);
+    assert.deepEqual(maps.sort(), ["/more.xml", "/sitemap.xml", "/sitemap_index.xml"]);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
 test("a longer crawl reads on other threads what it would read itself: each page of a chain is found only through the one before", async () => {
   const c = await crawl(at + "/chain/1", { private: true, browser: "never", depth: 50 });
   assert.deepEqual([c.pages.length, c.skipped, c.pages.at(-1)!.title], [30, [], "Link 30"]);
