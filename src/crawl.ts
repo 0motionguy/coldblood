@@ -61,19 +61,34 @@ async function robotsOf(origin: string, o: ReadOptions): Promise<Robots> {
 }
 /** The addresses in a site's sitemaps; an index of them is followed one level down, 25 files at most. */
 export async function sitemap(origin: string, named: string[], most: number, o: ReadOptions = {}): Promise<string[]> {
-  const files = [...new Set([...named, `${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`])],
+  const files: string[] = [],
     out = new Set<string>();
+  const include = (file: string) => {
+    if (files.length < 25 && !files.includes(file)) files.push(file);
+  };
+  for (const file of named) include(file);
+  include(`${origin}/sitemap.xml`);
+  include(`${origin}/sitemap_index.xml`);
   const ask = (file: string) =>
     get(file, { timeoutMs: 12_000, private: o.private, signal: o.signal })
       .then((r) => (r.status === 200 ? listed(decode(r.body, r.type)) : null))
       .catch(() => null);
-  for (let i = 0; i < files.length && i < 25 && out.size < most && !o.signal?.aborted; ) {
-    const some = files.slice(i, Math.min(i + 4, 25));
+  for (let i = 0; i < files.length && out.size < most && !o.signal?.aborted; ) {
+    const some = files.slice(i, i + 4);
     i += some.length;
-    for (const list of await Promise.all(some.map(ask)))
-      for (const at of list?.urls ?? [])
-        if (list!.index) files.push(at);
-        else if (out.size < most) out.add(at);
+    for (const list of await Promise.all(some.map(ask))) {
+      if (o.signal?.aborted || out.size >= most) break;
+      if (!list) continue;
+      for (const at of list.urls) {
+        if (list.index) {
+          if (files.length === 25) break;
+          include(at);
+        } else {
+          out.add(at);
+          if (out.size >= most) break;
+        }
+      }
+    }
   }
   return [...out];
 }
@@ -115,16 +130,16 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     deep = o.depth ?? 3,
     out: Crawl = { pages: [], skipped: [] };
   const off = () => void (out.stopped ??= typeof o.signal?.reason === "string" ? o.signal.reason : "it was called off");
-  if (o.signal?.aborted) off();
-  o.signal?.addEventListener("abort", off, { once: true });
+  if (o.signal?.aborted) return (off(), out);
   const hands = crew(),
-    asking = robotsOf(first.origin, o);
-  const early = max > 8 ? setTimeout(() => hands.ready(), 20) : undefined; // (once the first question is out, while the site thinks about its answer)
+    asking = robotsOf(first.origin, o),
+    warm = deep > 0 && max > 8;
+  const early = warm ? setTimeout(() => hands.ready(), 20) : undefined; // (once the first question is out, while the site thinks about its answer)
   let robots = await asking,
     site = bare(first.hostname);
   clearTimeout(early);
   if (robots.closed) return (hands.close(), { ...out, stopped: "its robots.txt could not be served, and that means: not now" });
-  if (max > 8) hands.ready();
+  if (warm) hands.ready();
   const wait = Math.max(o.delayMs ?? 0, Math.min(delayOf(robots, NAME), 30) * 1000),
     seen = new Set<string>(),
     known = new Set<string>(),
@@ -151,6 +166,9 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
   };
   add(first.href, 0, true);
   if (!line.length) return (hands.close(), { ...out, stopped: "robots.txt does not allow this page" });
+  if (o.signal?.aborted) return (hands.close(), off(), out);
+  o.signal?.addEventListener("abort", off, { once: true });
+  const maps = new AbortController();
 
   /** `come`: told when the site has answered and is waited for no more. */
   const one = async ({ url, depth }: { url: string; depth: number }, come: () => void) => {
@@ -182,6 +200,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
         if (p.status !== 429 && p.status !== 503) return void out.skipped.push({ url, why: p.message });
         if (again) {
           out.stopped = `the site asks for fewer requests (HTTP ${p.status})`;
+          maps.abort();
           return;
         }
         if (paused < Date.now()) speed.much(); // (those that were on their way with it say the same thing)
@@ -207,24 +226,28 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     if (page.markdown && texts.has(page.markdown)) return void out.skipped.push({ url, why: "the same text as another page" });
     texts.add(page.markdown);
     out.pages.push(page);
+    if (out.pages.length >= max) maps.abort();
     o.onPage?.(page, out.pages.length);
-    if (depth) await mapped; // (what the site lists itself comes before what is found two links away)
-    if (depth < deep)
+    if (depth < deep) {
+      if (depth) await mapped; // (what the site lists itself comes before what is found two links away)
       for (const { url: to } of page.links as Link[])
         if (!known.has(to)) {
           // most links of a page stand on every other one as well
           known.add(to);
           add(to, depth + 1);
         }
+    }
   };
 
   try {
     await one(line[asked++], () => {});
-    let mapping = first.pathname === "/" && out.pages.length > 0 && out.pages.length < max;
-    if (mapping)
-      mapped = sitemap(new URL(out.pages[0].url).origin, robots.sitemaps, max * 3, o).then((urls) => {
+    let mapping = deep > 0 && first.pathname === "/" && out.pages.length > 0 && out.pages.length < max && !out.stopped;
+    if (mapping) {
+      const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
+      mapped = sitemap(new URL(out.pages[0].url).origin, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
         for (const url of urls) add(url, 1);
       });
+    }
     // Every answer makes room for the next question: one, two when the site is quick, none when it got slow. A page that has come is no burden for the site while it is read here,
     // but no more than six wait for that.
     await new Promise<void>((done, no) => {
@@ -260,6 +283,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
       go();
     });
   } finally {
+    maps.abort();
     hands.close();
     o.signal?.removeEventListener("abort", off); // what is over cannot be called off any more
   }
