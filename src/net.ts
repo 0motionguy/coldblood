@@ -6,7 +6,7 @@ import https from "node:https";
 import { createRequire } from "node:module";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import tls from "node:tls";
-import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { brotliDecompressSync, createBrotliDecompress, createGunzip, createInflate, gunzipSync, inflateSync } from "node:zlib";
 import { onward, Problem, recordsFrom, webAddress, type GetOptions, type Got, type RecordType } from "./address.ts";
 import { AGENT } from "./version.ts";
 
@@ -261,38 +261,49 @@ export async function get(raw: string | URL, o: GetOptions = {}): Promise<Got> {
   throw new Problem("site-error", `${u.hostname} sends its visitor on and on`);
 }
 
-async function bodyOf(res: IncomingMessage, most: number): Promise<{ body: Uint8Array; cut: boolean; wire: number }> {
-  const how = String(res.headers["content-encoding"] ?? "")
-    .trim()
-    .toLowerCase();
-  const open =
-    how === "br"
-      ? createBrotliDecompress()
-      : how === "gzip" || how === "x-gzip"
-        ? createGunzip()
-        : how === "deflate"
-          ? createInflate()
-          : undefined;
-  if (open) res.on("error", (e) => open.destroy(e));
-  const stream = open ? res.pipe(open) : res,
-    parts: Buffer[] = [];
-  let size = 0,
-    wire = 0;
-  if (open) res.on("data", (d: Buffer) => (wire += d.length));
-  const packed = () => (open ? wire : size);
+const ZIPS = {
+  br: [brotliDecompressSync, createBrotliDecompress],
+  gzip: [gunzipSync, createGunzip],
+  "x-gzip": [gunzipSync, createGunzip],
+  deflate: [inflateSync, createInflate],
+} as const;
+type Body = { body: Uint8Array; cut: boolean };
+/** What comes in parts, `most` bytes at the most. What came before the line broke still reads. */
+async function collect(from: AsyncIterable<Buffer>, most: number): Promise<Body> {
+  const parts: Buffer[] = [];
+  let size = 0;
   try {
-    for await (const part of stream as AsyncIterable<Buffer>) {
+    for await (const part of from) {
       parts.push(part);
-      if ((size += part.length) > most) {
-        res.destroy();
-        return { body: Buffer.concat(parts).subarray(0, most), cut: true, wire: packed() };
-      }
+      if ((size += part.length) > most) return { body: Buffer.concat(parts).subarray(0, most), cut: true };
     }
   } catch (e) {
-    if (!size) throw e; // what came before the line broke still reads
-    return { body: Buffer.concat(parts), cut: true, wire: packed() };
+    if (!size) throw e;
+    return { body: Buffer.concat(parts), cut: true };
   }
-  return { body: Buffer.concat(parts), cut: false, wire: packed() };
+  return { body: parts.length === 1 ? parts[0]! : Buffer.concat(parts), cut: false };
+}
+async function bodyOf(res: IncomingMessage, most: number): Promise<Body & { wire: number }> {
+  const zip =
+    ZIPS[
+      String(res.headers["content-encoding"] ?? "")
+        .trim()
+        .toLowerCase() as keyof typeof ZIPS
+    ];
+  const got = await collect(res, zip ? Math.max(most, 1_000_000) : most), // (packed it says more than its length)
+    wire = got.body.length;
+  if (!zip || !wire) return { ...got, wire };
+  const [atOnce, inParts] = zip;
+  // In one go: a stream for every answer, by way of another thread, cost a crawl more than the unpacking itself.
+  try {
+    return { body: atOnce(got.body, { maxOutputLength: most }), cut: got.cut, wire };
+  } catch {
+    // larger than was asked for, or broken in the middle: as far as it goes
+    const stream = inParts();
+    stream.end(got.body);
+    const some = await collect(stream, most);
+    return { body: some.body, cut: true, wire };
+  }
 }
 
 function problemOf(e: unknown, u: URL, late: boolean): Problem {

@@ -1,13 +1,14 @@
 // Everything offline: the engines on small pages and files, and the network part against a server of our own.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { brotliDecompressSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from "node:zlib";
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
 import { pace } from "../src/crawl.ts";
@@ -16,6 +17,8 @@ import { decode, get, isPrivate, Problem } from "../src/net.ts";
 import { delayOf, mayRead, parseRobots } from "../src/robots.ts";
 import { seen } from "../src/seen.ts";
 
+/** Lines that do not pack well. */
+const LINES = Buffer.from(Array.from({ length: 2_500 }, (_, i) => createHash("sha1").update(String(i)).digest("hex")).join("\n"));
 const STATION = `<!doctype html><html lang="en"><head><title>Frostline Observatory</title><script type="application/ld+json">{"@type":"ResearchOrganization","name":"Frostline Observatory","telephone":"+1 503 555 0142","address":{"streetAddress":"12 King St","postalCode":"97201","addressLocality":"Portland"}}</script></head><body>
 <nav><a href="/">Home</a> <a href="/data">Data</a> <a href="/contact">Contact</a></nav>
 <div id="cookie-consent">We use cookies to improve your experience. <button>Accept all</button></div>
@@ -638,7 +641,13 @@ before(async () => {
         const n = Number(req.url!.slice(7));
         page(`Link ${n}`, n < 30 ? `<a href="/chain/${n + 1}">the next one</a> <a href="/chain/1">the first one</a>` : "");
       } else if (req.url === "/zip") res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" }).end(gzipSync(STATION));
-      else if (req.url === "/feeds.pdf") res.writeHead(200, { "content-type": "application/octet-stream" }).end(CARD);
+      else if (req.url!.startsWith("/packed/")) {
+        const [, , how, what] = req.url!.split("/"),
+          all = { gzip: gzipSync, br: brotliCompressSync, deflate: deflateSync }[how]!(LINES);
+        res
+          .writeHead(200, { "content-type": "text/plain", "content-encoding": how })
+          .end(what === "whole" ? all : what === "broken" ? all.subarray(0, all.length * 0.6) : "");
+      } else if (req.url === "/feeds.pdf") res.writeHead(200, { "content-type": "application/octet-stream" }).end(CARD);
       else if (req.url === "/round") res.writeHead(302, { location: "/round" }).end();
       else if (req.url === "/inside") res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" }).end();
       else if (req.url === "/wall") res.writeHead(403, { "content-type": "text/html" }).end("<title>Access denied</title>Access denied");
@@ -692,6 +701,22 @@ test("a zipped page, a PDF under a wrong name, plain JSON, and what is said when
   await assert.rejects(read(at + "/nothing", open), fails("not-found"));
   await assert.rejects(read(at + "/round", open), fails("site-error"));
   await assert.rejects(read(at + "/slow", { ...open, timeoutMs: 200 }), fails("time"));
+});
+
+test("packed answers: every way of packing, one that breaks off in the middle, one larger than was asked for, and one that is empty", async () => {
+  const got = async (path: string, maxBytes?: number) => {
+    const { body, cut, wire } = await get(`${at}/packed/${path}`, { private: true, maxBytes });
+    return { length: body.length, cut, same: LINES.subarray(0, body.length).equals(body), wire };
+  };
+  for (const how of ["gzip", "br", "deflate"]) {
+    const whole = await got(`${how}/whole`),
+      some = await got(`${how}/whole`, 5_000),
+      broken = await got(`${how}/broken`);
+    assert.deepEqual([whole.length, whole.cut, whole.same, whole.wire < 70_000], [LINES.length, false, true, true], how);
+    assert.deepEqual([some.length, some.cut, some.same], [5_000, true, true], how);
+    assert.ok(broken.length > 20_000 && broken.length < LINES.length && broken.cut && broken.same, `${how}: ${JSON.stringify(broken)}`);
+    assert.deepEqual(await got(`${how}/empty`), { length: 0, cut: false, same: true, wire: 0 }, how);
+  }
 });
 
 test("a site that says nothing is given up early where somebody else can ask; one that has begun may take its time", async () => {
