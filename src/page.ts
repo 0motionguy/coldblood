@@ -56,7 +56,7 @@ export function readCounted(html: string | Uint8Array, own: string, o: PageOptio
   let page: Page,
     letters = -1,
     size = 0;
-  const how = { counted, sized: !!o.sharp };
+  const how = { counted, sized: !!o.sharp, attachments: !!o.attachments };
   try {
     ({ page, letters, size } = finished(html, url, how, large ? LARGE_WORK : WORK));
   } catch (e) {
@@ -68,6 +68,7 @@ export function readCounted(html: string | Uint8Array, own: string, o: PageOptio
     }
   }
   const before = page.markdown;
+  if (o.attachments) discover(page);
   page.url = own;
   if (o.sharp && page.kind !== "words" && page.kind !== "whole")
     try {
@@ -78,7 +79,6 @@ export function readCounted(html: string | Uint8Array, own: string, o: PageOptio
   const foot =
     !o.foot || page.kind === "words" ? [] : footLines(open(html), { text: plain(page.markdown), meta: page.meta, data: page.data });
   if (foot.length) page.markdown = `${page.markdown}\n\n${foot.join("\n")}`.trim();
-  if (o.attachments) discover(html, page);
   return { page, letters: counted && letters < 0 ? plain(before).length : letters };
 }
 const textOf = (html: string | Uint8Array): string => (typeof html === "string" ? html : new TextDecoder().decode(html));
@@ -99,7 +99,7 @@ const words = (html: string | Uint8Array, url: string): Page => {
 function finished(
   html: string | Uint8Array,
   url: string,
-  how: { counted: boolean; sized: boolean },
+  how: { counted: boolean; sized: boolean; attachments: boolean },
   work: bigint,
 ): { page: Page; letters: number; size: number } {
   let { page, left, hidden, letters, size, base } = pageTold<Page>(html, url, { ...how, work });
