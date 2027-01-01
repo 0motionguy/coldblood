@@ -221,6 +221,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         if (out.stopped) return; // it was on its way when all of it ended
         if (p.status !== 429 && p.status !== 503) return void out.skipped.push({ url, why: p.message });
         if (again) {
+          out.skipped.push({ url, why: p.message });
           out.stopped = `the site asks for fewer requests (HTTP ${p.status})`;
           maps.abort();
           return;

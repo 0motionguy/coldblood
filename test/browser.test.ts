@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { read } from "../src/read.ts";
+import { crawl } from "../src/crawl.ts";
 import { closeChrome, findChrome, render } from "../src/chrome.ts";
 
 const box = mkdtempSync(join(tmpdir(), "stand-in-"));
@@ -110,7 +111,7 @@ test("the first visit keeps its status and waits for data even when the text sta
     if (req.url === "/news") return void setTimeout(() => res.end("News arrived"), 1_100);
     if (req.url !== "/") return void res.end();
     res.setHeader("content-type", "text/html");
-    if (++visits === 2) return void res.writeHead(503).end("<main>Come back later</main>");
+    if (++visits === 2) return void res.writeHead(503, { "retry-after": "90" }).end("<main>Come back later</main>");
     res.end(`<!doctype html><main>More to come</main><script>
       fetch("/news").then(r => r.text()).then(t => setTimeout(() => document.querySelector("main").innerText = t, 120));
     </script>`);
@@ -121,7 +122,58 @@ test("the first visit keeps its status and waits for data even when the text sta
       first = await render(url, { private: true, opened: {}, twice: true });
     assert.equal(visits, 2);
     assert.equal(first.status, 200);
+    assert.equal(first.waitMs, undefined);
     assert.match(first.html, /<main>News arrived<\/main>/);
+  } finally {
+    await closeChrome();
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("the final browser document reports its refusal or retry time and keeps any useful plain text", {
+  skip: !findChrome() && "no browser here",
+  timeout: 60_000,
+}, async () => {
+  const forced = { private: true, browser: "always" } as const,
+    hits = new Map<string, number>();
+  const own = http.createServer((req, res) => {
+    const path = req.url!, n = (hits.get(path) ?? 0) + 1;
+    hits.set(path, n);
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-type", "text/html");
+    if (path === "/robots.txt") return void res.writeHead(404).end();
+    if (path === "/403") return void res.writeHead(403, { "X-Coldblood-Gate": "unrelated" }).end("<p>No entry</p>");
+    if (path === "/later") return void res.writeHead(503, { "retry-after": "11" }).end("<p>Later</p>");
+    if (path === "/retry" && n === 1) return void res.writeHead(503, { "Retry-After": "1" }).end("<p>Busy</p>");
+    if (path === "/retry") return void res.end("<p>The ferry runs today.</p>");
+    if ((path === "/shell" || path === "/partial") && n === 1)
+      return void res.end(`<div id="root">${path === "/partial" ? "Useful words" : ""}</div><script></script>`);
+    if (path === "/frame") return void res.writeHead(503, { "retry-after": "77" }).end("<p>Another document</p>");
+    if (path === "/shell" || path === "/partial" || path === "/busy")
+      return void res.writeHead(429, { "ReTry-AfTer": path === "/busy" ? "0" : "7" }).end('<p>Slow down</p><iframe src="/frame"></iframe>');
+    res.end();
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    await assert.rejects(read(base + "/403", forced), { code: "refused", status: 403 });
+    await assert.rejects(read(base + "/later", { private: true }), { code: "refused", status: 503, waitMs: 11_000 });
+    assert.equal(hits.get("/later"), 1);
+    await assert.rejects(read(base + "/shell", { private: true }), { code: "refused", status: 429, waitMs: 7_000 });
+    const partial = await read(base + "/partial", { private: true });
+    assert.equal(partial.via, "plain");
+    assert.match(partial.markdown, /Useful words/);
+    assert.match(partial.notes.join(" "), /HTTP 429.*7 s/);
+    const recovered = await crawl(base + "/retry", { ...forced, depth: 0 });
+    assert.equal(hits.get("/retry"), 2);
+    assert.match(recovered.pages[0]?.markdown, /ferry runs today/);
+    const busy = await crawl(base + "/busy", { ...forced, depth: 0 });
+    assert.equal(hits.get("/busy"), 2);
+    assert.equal(busy.pages.length, 0);
+    assert.match(busy.stopped!, /HTTP 429/);
+    assert.equal(busy.skipped[0].url, base + "/busy");
+    assert.match(busy.skipped[0].why, /HTTP 429/);
   } finally {
     await closeChrome();
     own.closeAllConnections();
