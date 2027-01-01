@@ -19,6 +19,7 @@ const [rows, dir, out] = process.argv.slice(2),
     });
 const WHO = {
   coldblood: ["Coldblood", JSON.parse(readFileSync("package.json", "utf8")).version, "this project", "Markdown"],
+  "coldblood-before": ["Coldblood before", "0.2.0", "this project", "Markdown"],
   "firecrawl-blood": ["Firecrawl, fcb crawl", "0.6.0", "Firecrawl", "Markdown"],
   spider: ["Spider", "2.55.2", "spider-rs", "HTML"],
   katana: ["Katana", "1.9.0", "ProjectDiscovery", "HTML"],

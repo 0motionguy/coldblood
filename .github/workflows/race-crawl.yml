@@ -4,9 +4,9 @@ name: race of the crawlers
 on:
   workflow_dispatch:
     inputs: { rounds: { description: "How many rounds", default: "3" } }
-  push: { branches: [race-crawl] }
+  push: { branches: [race-crawl, race-crawl-next] }
 permissions: { contents: read }
-concurrency: { group: race-crawl, cancel-in-progress: true }
+concurrency: { group: "race-crawl-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
   crawlers:
@@ -18,6 +18,10 @@ jobs:
         with: { node-version: "22" }
       - name: Coldblood
         run: npm ci --ignore-scripts && npm run build
+      - name: Coldblood as it was in the race before
+        run: |
+          git fetch -q --depth 1 origin d9a43c886190d160d00f267b75b395b426717de1 && git worktree add -q /tmp/before FETCH_HEAD && cd /tmp/before && npm ci --ignore-scripts && npm run build
+          mkdir "$GITHUB_WORKSPACE/bench/race-crawl/before" && cp -r dist wasm package.json "$GITHUB_WORKSPACE/bench/race-crawl/before/"
       - name: The others
         shell: bash # (with pipefail)
         run: docker build --progress=plain -t race bench/race-crawl 2>&1 | grep -vE "^#[0-9]+ [0-9.]+ *$" | tail -n 120
@@ -27,7 +31,7 @@ jobs:
           echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
           unzip -q docs.zip -d docs && ls docs
       - name: The race
-        run: bash bench/race-crawl/race.sh docs/* "${{ inputs.rounds || '3' }}" rows.jsonl
+        run: bash bench/race-crawl/race.sh docs/* 7 rows.jsonl coldblood coldblood-before firecrawl-blood spider
       - name: The count
         if: always()
         run: node bench/race-crawl/count.mjs rows.jsonl docs/* race-crawl.json | tee -a "$GITHUB_STEP_SUMMARY"
