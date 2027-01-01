@@ -281,6 +281,17 @@ test("attachment discovery stays separate from reading in the CLI and both agent
   assert.deepEqual(asked.slice(start), ["/article", "/article", "/article"]);
 });
 
+test("the page reader chooses one source per image, including lazy and responsive pictures", () => {
+  const page = readPage(`<article>
+    <img src="/real.png" data-src="data:," alt="First">
+    <img data-original="/lazy.jpg" alt="Second">
+    <img srcset="/small.jpg 200w, /big.jpg 800w" alt="Third">
+    <picture><source srcset="/one.png 1x, /two.png 2x"><img alt="Fourth"></picture>
+    <div hidden><img src="/invisible.jpg"></div></article>`, at, { attachments: true });
+  assert.deepEqual(page.attachments?.map((f) => f.url), ["/real.png", "/lazy.jpg", "/big.jpg", "/two.png"].map((p) => at + p));
+  assert.ok(!("embedded" in page));
+});
+
 test("the attachment list is bounded even on long galleries", () => {
   const html = "<main>" + Array.from({ length: 80 }, (_, i) => `<img alt="Print" data-src="/${i}.png" src="data:,">`).join("") + "</main>";
   const page = readPage(html, at, { attachments: true });

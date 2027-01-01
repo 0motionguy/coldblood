@@ -177,7 +177,7 @@ export function speaker<E extends Common & Partial<Pick<PageEngine, "page_utf8">
 }
 
 const page = speaker<PageEngine>("page", (letters) => Math.max(24 * 1024 * 1024, letters * 32));
-const READ = Array.from({ length: 16 }, (_, how) => how).map(
+const READ = Array.from({ length: 32 }, (_, how) => how).map(
   (how): Call<PageEngine> =>
     (e, at, room, bytes, url, urlBytes) =>
       e.page_read(at, room, bytes, url, urlBytes, how),
@@ -215,8 +215,8 @@ function told(answer: Uint8Array): Told<any> {
 export const pageTold = <P>(
   html: string | Uint8Array,
   url: string,
-  { settled = false, counted = false, sized = false, rough = false, work = WORK } = {},
-): Told<P> => page(READ[+settled + 2 * +counted + 4 * +sized + 8 * +rough], html, url, work, told);
+  { settled = false, counted = false, sized = false, rough = false, attachments = false, work = WORK } = {},
+): Told<P> => page(READ[+settled + 2 * +counted + 4 * +sized + 8 * +rough + 16 * +attachments], html, url, work, told);
 /** What can be put right in a page's text before anybody reads it (engine/page/extract/open.blood). MAILS: the addresses that Cloudflare writes as hex. ALL: also the notice above American authorities, and headlines in pieces. */
 export const OPEN = { MAILS: 1, ALL: 7 } as const;
 export const opened = (html: string, what: number): string =>
@@ -230,7 +230,7 @@ export const pageCheck = (title: string, seen: string): number =>
 /** Its title, and roughly what a person sees of it. */
 export const pageShown = (html: string): string[] =>
   page((e, at, room, bytes) => e.page_shown(at, room, bytes), html, "", LARGE_WORK, text).split("\0");
-export function pageSelect(html: string | Uint8Array, question: unknown): Record<string, unknown> {
+export function pageSelect(html: string, question: unknown): Record<string, unknown> {
   const answers = page(SELECT, html, JSON.stringify(question)) as Record<string, unknown> | null;
   if (!answers) throw new TooMuchWork("this page is too large or too deeply nested to answer all of it");
   return answers;
@@ -249,4 +249,4 @@ export type Question = { readonly [name: string]: Ask };
 type Value<S> = S extends `${string}#` ? number : string | null;
 type Answer<A> = A extends readonly [string, infer Q] ? Answers<Q>[] : A extends readonly [infer S] ? Value<S>[] : Value<A>;
 export type Answers<Q> = { -readonly [K in keyof Q]: Answer<Q[K]> };
-export const select = <const Q extends Question>(html: string | Uint8Array, question: Q): Answers<Q> => pageSelect(html, question) as Answers<Q>;
+export const select = <const Q extends Question>(html: string, question: Q): Answers<Q> => pageSelect(html, question) as Answers<Q>;

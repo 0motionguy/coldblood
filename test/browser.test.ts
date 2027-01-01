@@ -145,6 +145,11 @@ test("the final browser document reports its refusal or retry time and keeps any
     res.setHeader("cache-control", "no-store");
     res.setHeader("content-type", "text/html");
     if (path === "/robots.txt") return void res.writeHead(404).end();
+    if (path === "/viewer") return void res.end(`<div id="root"></div><script>
+      const view = document.createElement("object");
+      view.data = "/report.pdf";
+      document.getElementById("root").append(view);
+    </script>`);
     if (path === "/403") return void res.writeHead(403, { "X-Coldblood-Gate": "unrelated" }).end("<p>No entry</p>");
     if (path === "/lost") {
       if (n === 1) return void res.writeHead(403).end("<p>No entry</p>");
@@ -172,6 +177,8 @@ test("the final browser document reports its refusal or retry time and keeps any
   await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
   try {
+    const viewer = await read(base + "/viewer", { private: true, attachments: true });
+    assert.deepEqual(viewer.attachments?.map((f) => f.url), [base + "/report.pdf"]);
     await assert.rejects(read(base + "/403", forced), { code: "refused", status: 403 });
     await assert.rejects(read(base + "/lost", { private: true }), { code: "refused", status: 403 });
     assert.ok(hits.get("/lost")! >= 2);
