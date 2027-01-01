@@ -14,8 +14,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 53115211602 -n offline-reader-linux-amd64
-          echo "c06f5147364f4887cd954934c83608db9b7aedcb94a028fbdd4105c583ed4bb1  reader-linux-amd64.tar.gz" | sha256sum -c -
+          gh run download 53116150942 -n offline-reader-linux-amd64
+          echo "807d818f27f15c24b536995487300d83286d3f23a3c72bfcc07ad04e9ad3fe1b  reader-linux-amd64.tar.gz" | sha256sum -c -
           docker load -i reader-linux-amd64.tar.gz
       - name: Build the library and check the documentation
         run: |
@@ -26,6 +26,6 @@ jobs:
       - name: Compare saved files with one CPU, 512 MiB and no network
         run: |
           export SEAT=1
-          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-1
+          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-2
           trap 'docker stop -t 20 coldblood-reader-078a && docker rm coldblood-reader-078a' EXIT
           node bench/check-offline.mjs

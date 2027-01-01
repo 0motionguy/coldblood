@@ -15,7 +15,7 @@ const pages=source.map((name,i)=>({id:"doc-"+i, url:"https://example.org/3/"+nam
 const answers=pages.map(({id,url,html})=>JSON.stringify({id,...seen(html,url,200)}));
 const lines = pages.map(p=>JSON.stringify(p)+"\n");
 const acknowledgements=pages.map(p=>JSON.stringify({op:"ack",id:p.id})+"\n");
-console.log("SIZE",pages.length,"pages",lines.reduce((n,x)=>n+Buffer.byteLength(x),0),"bytes in",answers.reduce((n,x)=>n+Buffer.byteLength(x),0),"out, largest input",Math.max(...lines.map(x=>Buffer.byteLength(x))));
+console.log("SIZE",pages.length,"pages",lines.reduce((n,x)=>n+Buffer.byteLength(x),0),"bytes in",answers.reduce((n,x)=>n+Buffer.byteLength(x),0),"out, largest input and output",Math.max(...lines.map(x=>Buffer.byteLength(x))),Math.max(...answers.map(x=>Buffer.byteLength(x))));
 const direct=`
  import "./dist/engines.js";
  import {seen} from "./dist/seen.js";
@@ -54,8 +54,8 @@ async function run(keep) {
       process.stdin.write(acknowledgements.slice(i,end).join(""));
       for(let k=i;k<end;k++) {
         const r=JSON.parse((await iterator.next()).value);
-        assert(r.acknowledged&&r.id===pages[k].id);
-        ack++;
+        assert.equal(r.id,pages[k].id);
+        if (r.acknowledged) ack++;
       }
     }
   }
@@ -64,6 +64,7 @@ async function run(keep) {
   const wall=performance.now()-t,cpu=usage()-u;
   console.log("OFFLINE",keep?"journal":"direct","ok",ok,"refused",refused,"changed",changed,"ack",ack,"ms",wall.toFixed(1),"cpu",cpu.toFixed(1),"peak",docker("cat","/sys/fs/cgroup/memory.peak"),"storage",docker("du","-s","/jobs"));
   assert.equal(ok,595);
+  if (keep) assert.equal(ack,595);
   return [wall,cpu];
 }
 const saved=[],plain=[];
