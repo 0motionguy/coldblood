@@ -5,8 +5,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { brotliCompressSync } from "node:zlib";
-import { inTags, drillText, fileAt, foreign, inlineOf, nothing, plain, scan, textAt } from "../src/drill.ts";
-import { broke, placesIn } from "../src/engine.ts";
+import { drillText, fileAt, fits, foreign, inPage, nothing, plain, scan } from "../src/drill.ts";
 import { shapeOfText } from "../src/shape.ts";
 import { findChrome } from "../src/chrome.ts";
 import { closeChrome, closeConnections, drill } from "../src/index.ts";
@@ -14,35 +13,6 @@ import { closeChrome, closeConnections, drill } from "../src/index.ts";
 const said = (code: string) => scan("a.js", code),
   doors = (code: string) => said(code).doors.map((d) => `${d.method} ${d.address}`.trim()),
   lines = (code: string) => said(code).lines.map((l) => `${l.name} ${l.address}`.trim());
-
-test("a text in quotes: what the program puts in is a brace, a space or no end is no address", () => {
-  assert.deepEqual(
-    [
-      '"/api/a"',
-      "'/b'",
-      "`/users/${userId}/posts?page=${e}`",
-      "`${r}//${window.location.host}/ws`",
-      '"\\/api\\/x"',
-      '"two words"',
-      '"/no-end',
-      "x",
-      "`/a/${b.map((c)=>{return c})}/z`",
-    ].map((c) => textAt(c, 0)),
-    ["/api/a", "/b", "/users/{userId}/posts?page={}", "{}//{host}/ws", "/api/x", undefined, undefined, undefined, "/a/{}/z"],
-  );
-  assert.deepEqual(
-    [
-      '"/users/"+userId+"/posts/"+e.id+"/x"',
-      '"/api/".concat(e,"/lines/").concat(t.lineId)',
-      '"/api/"+[a,b].join()',
-      '"/a","/b"',
-      '"/a"+(b?1:2)',
-      '"/q?x="+encodeURIComponent(term)',
-    ].map((c) => textAt(c, 0)),
-    ["/users/{userId}/posts/{}/x", "/api/{}/lines/{lineId}", "/api/{}", "/a", "/a{}", "/q?x={encodeURIComponent}"],
-    "what the program joins on to it belongs to it",
-  );
-});
 
 test("an address is told without keys, of its question only the names; files and the bare root are none", () => {
   assert.deepEqual(
@@ -152,14 +122,8 @@ test("data doors: by the call and its method, or by an address that only a progr
     ["https://acme.example/api/v9", "https://acme.example/api"],
     "an address without http is one, a page about an API is none",
   );
-  assert.equal(
-    inlineOf(
-      '<script src="/a.js"></script><a href="/api/x">x</a><SCRIPT type="module">one</SCRIPT><script type="application/ld+json">{}</script><script>two</script><script>open',
-    ),
-    "one\n;\ntwo",
-  );
   assert.deepEqual(
-    doors(inlineOf('<script>a={"u":"https:\\/\\/a.example\\/api\\/x","v":"\\u002Fapi\\u002Fy"}</script>')),
+    inPage('<script>a={"u":"https:\\/\\/a.example\\/api\\/x","v":"\\u002Fapi\\u002Fy"}</script>').doors.map((d) => d[1]),
     ["https://a.example/api/x", "/api/y"],
     "data in a page often writes its slashes otherwise",
   );
@@ -477,25 +441,24 @@ test("services that keep lines open by their host or by a word of their programs
 
 test("addresses for data in the tags of a page: what its programs read there, where htmx asks, where a form goes; pictures, files and pages about an API are none", () => {
   assert.deepEqual(
-    inTags(`<script defer data-domain="a.example" data-api="https://count.example/api/event?token=1"></script><div class="x" data-endpoint='/api/cart?key=1&amp;id=2' data-image="/v1/pic/7" data-src="https://cdn.example/content/v1/9/a"></div>
-    <button hx-post="/cart/add" hx-get="/cart?page=2">x</button><form method="post" action="/api/contact"></form><form action="/search"></form><a data-url="/docs/api/start" data-href="/shop">x</a><i data-api="/api/one.png" data-api-url="//api.example/x" data-again="/api/contact" data-w3="https://schema.org/api/x"></i>`).map(
-      (d) => `${d.method} ${d.address} | ${d.where}`.trim(),
-    ),
+    inPage(`<script defer data-domain="a.example" data-api="https://count.example/api/event?token=1"></script><div class="x" data-endpoint='/api/cart?key=1&amp;id=2' data-image="/v1/pic/7" data-src="https://cdn.example/content/v1/9/a"></div>
+    <button hx-post="/cart/add" hx-get="/cart?page=2">x</button><form method="post" action="/api/contact"></form><form action="/search"></form><a data-url="/docs/api/start" data-href="/shop">x</a><i data-api="/api/one.png" data-api-url="//api.example/x" data-again="/api/contact" data-w3="https://schema.org/api/x"></i>`)
+      .tags,
     [
-      " https://count.example/api/event?token | data-api",
-      " /api/cart?key&id | data-endpoint",
-      "POST /cart/add | hx-post",
-      "GET /cart?page | hx-get",
-      " /api/contact | action",
-      " https://api.example/x | data-api-url",
-    ].map((x) => x.replace("| ", "| the page: in its attribute ").trim()),
+      ["", "https://count.example/api/event?token", "data-api"],
+      ["", "/api/cart?key&id", "data-endpoint"],
+      ["POST", "/cart/add", "hx-post"],
+      ["GET", "/cart?page", "hx-get"],
+      ["", "/api/contact", "action"],
+      ["", "https://api.example/x", "data-api-url"],
+    ],
   );
   const slow = performance.now(),
     long = "a".repeat(3_000_000);
-  inTags(` data-${long}`);
-  inTags(' data-x="/'.repeat(300_000));
-  inTags(` action="/${long}`);
-  inTags(" data-a ".repeat(400_000));
+  inPage(` data-${long}`);
+  inPage(' data-x="/'.repeat(300_000));
+  inPage(` action="/${long}`);
+  inPage(" data-a ".repeat(400_000));
   assert.ok(performance.now() - slow < 10_000, `${Math.round(performance.now() - slow)} ms`);
 });
 test("counting, advertising and chat are other people's programs, but not on their own websites", () => {
@@ -738,12 +701,10 @@ const BITS = [
   "-",
   ".",
 ];
-test("the engine points to every place where a pattern finds something: with it and without it a program says the same", () => {
-  assert.ok(placesIn(Buffer.from('fetch("/x")')), "wasm/places.wasm.br is there and answers");
+test("four thousand programs made by chance say what they said to the patterns in JavaScript that this engine was written from", () => {
   let seed = 20261231;
   const dice = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0), Math.floor((seed / 4294967296) * n)),
-    plainly = (s: ReturnType<typeof said>) =>
-      JSON.stringify({ ...s, talks: [...s.talks].filter((x) => /^(?:https?:)?\/\//.test(x)), files: [...s.files] });
+    all = createHash("sha256");
   let found = 0;
   for (let n = 0; n < 4_000; n++) {
     let code = "x".repeat(dice(17));
@@ -754,13 +715,30 @@ test("the engine points to every place where a pattern finds something: with it 
         (cut === 0 ? bit.slice(0, dice(bit.length + 1)) : cut === 1 ? bit.slice(dice(bit.length + 1)) : bit) +
         ["", "", ";", ",", " ", "\n", "+", "(", "a"][dice(9)];
     }
-    const fast = plainly(scan("a.js", code)),
-      slow = plainly(scan("a.js", code, nothing(), () => undefined));
-    assert.equal(fast, slow, `program ${n}: ${JSON.stringify(code)}`);
-    found += scan("a.js", code).doors.length;
+    const s = scan("a.js", code);
+    all.update(JSON.stringify({ ...s, talks: [...s.talks], files: [...s.files] }));
+    found += s.doors.length;
   }
   assert.ok(found > 10_000, String(found));
-  assert.equal(broke.places, 0);
+  assert.equal(all.digest("hex"), "b5146945f88a377e3be50ed4e70ce9eb91ec3878e635d0ff94a3fe51f675f8a4");
+});
+
+test("an address that was asked is known by what a program says of it, and a pattern made to be slow costs no time", () => {
+  for (const [pattern, path, beginning] of [
+    ["/api/items/{}", "/api/items/7", ""],
+    ["/api/items/{}?page", "/api/items/7", ""],
+    ["/api/items/{}", "/api/items/7/x", undefined],
+    ["/api/v{}-{id}x/a", "/api/v1-22x/a", ""],
+    ["/api/v{}-{id}x/a", "/api/v1x/a", undefined],
+    ["{base}/v3/{}", "https://a.example/shop/v3/9", "https://a.example/shop"],
+    ["{}/v3/{}", "/v3/9", ""],
+    ["{}/v3/{}", "/v4/9", undefined],
+    ["/a", "/b", undefined],
+  ] as const)
+    assert.equal(fits(pattern, path), beginning, `${pattern} ${path}`);
+  const t = process.cpuUsage();
+  fits(`/${"{}a".repeat(60)}b`, `/${"a".repeat(5_000)}`);
+  assert.ok(process.cpuUsage(t).user < 500_000);
 });
 
 test("a program made to be slow is read in time", () => {
@@ -780,7 +758,7 @@ test("a program made to be slow is read in time", () => {
   ]) {
     const t = process.cpuUsage(); // (of this program alone: other work on the computer does not count)
     said(code);
-    inlineOf(`<script>${code.replaceAll("/", "<script>")}`);
+    inPage(`<script>${code.replaceAll("/", "<script>")}`);
     const ms = Math.round(process.cpuUsage(t).user / 1000);
     assert.ok(ms < 1_500, `${code.slice(0, 20)}: ${ms} ms`);
   }
@@ -823,7 +801,8 @@ const AS_READ = `http://HERE/  HTTP 200, N s: the page and 5 of its programs
   turns away  GPTBot
   (a bare address has no name records)`;
 
-const asked: string[] = [];
+const asked: string[] = [],
+  SLOW = 'fetch("/a",{'.repeat(250_000);
 const FILES: Record<string, [string, string, Record<string, string>?]> = {
   "/": [
     "text/html",
@@ -885,6 +864,12 @@ const FILES: Record<string, [string, string, Record<string, string>?]> = {
   "/fresh.js": ["text/javascript", "1", { "cache-control": "no-store" }],
   "/api/kept": ["application/json", '{"a":1}', { "cache-control": "max-age=86400" }],
   "/old.js": ["text/javascript", "document.title"],
+  "/slow": [
+    "text/html",
+    `<!doctype html><title>Slow</title><h1>words</h1><script>${SLOW}</script><script src="/slow.js"></script><script src="/quick.js"></script>`,
+  ],
+  "/slow.js": ["text/javascript", SLOW],
+  "/quick.js": ["text/javascript", 'fetch("/api/quick")'],
   "/live": [
     "text/html",
     '<!doctype html><title>Live</title><h1>Live</h1><p id="p">words that stand there</p><script>const w="/api/named";fetch("/api/named?token=abc").then((r)=>r.json()).then((j)=>{p.textContent=j.said});fetch("/data/"+["a","b"].join("-"),{method:"POST"});new WebSocket("ws://"+location.host+"/feed?key=1");new EventSource("/events");const b="";fetch(b+"/api/led");const s="ws://"+location.host+"/second";new WebSocket(s);new window["Web"+"Socket"]("ws://"+location.host+"/third");fetch("/pricing?_rsc=1a2b",{headers:{RSC:"1"}});fetch("/about/team",{headers:{"next-router-prefetch":"1"}})</script>',
@@ -1107,6 +1092,15 @@ test("a number of files is a number of files, and a site that turns us away stil
       ["the card of its MCP server Acme tools", "its API catalog: what the API can do", "its API catalog"],
       "it answers HTTP 404: only its headers and name records speak",
     ],
+  );
+});
+
+test("programs made to be slow are given up after a moment, and it says so; the others are read", async () => {
+  const d = await drill(`http://127.0.0.1:${(site.address() as AddressInfo).port}/slow`, { private: true });
+  const own = d.doors.map((x) => x.address).filter((a) => a.startsWith("/"));
+  assert.deepEqual(
+    [own, d.notes.filter((n) => /too much work/.test(n))],
+    [["/api/quick"], ["the programs in the page itself take too much work to read", "1 of its programs took too much work to read"]],
   );
 });
 

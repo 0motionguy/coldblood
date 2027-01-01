@@ -1,7 +1,7 @@
-/// Where words stand in a program: one export, bytes in, numbers out. No capabilities: it cannot open files or the network.
+/// What the programs of a website say of whom they talk to: bytes in, JSON out. No capabilities: it cannot open files or the network.
 Package {
     name: "places"
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     caps: []
-    ffi: Ffi { symbols: ["places_find"] }
+    ffi: Ffi { symbols: ["places_tell", "places_page", "places_plain"] }
 }

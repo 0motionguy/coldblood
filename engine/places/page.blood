@@ -1,0 +1,172 @@
+/// A page: the programs that stand in it themselves, and the addresses for data in its tags.
+namespace places
+
+/// What `tell` says of the programs that stand in the page, and with it "tags":[[method,address,attribute],...], "ahead": whether it has the next page loaded ahead, and "forms": whether a form of
+/// it is a tool for agents.
+pub fn page(html: [u8]) -> std.bytes.Bytes {
+    let programs = inline_of(html)
+    let out = tell("the page", programs)
+    out.truncate(out.len() - 1)
+    out.push_str(",\"tags\":[")
+    let tags = std.bytes.Bytes.new()
+    tags_of(mut tags, html)
+    out.push_bytes(tags)
+    out.push_str("],\"ahead\":")
+    out.push_str(if tag_says(html, "<script", 200, "type=", "speculationrules") { "true" } else { "false" })
+    out.push_str(",\"forms\":")
+    out.push_str(if tag_says(html, "<form", 500, "toolname=", "") { "true}" } else { "false}" })
+    out
+}
+
+/// Where a tag begins that is called so, large letters as small ones; the end of the page when there is none.
+priv fn find_tag(d: [u8], from: u64, name: [u8]) -> u64 {
+    let at = from
+    loop {
+        at = std.bytes.find_byte(d, at, d.len(), '<')
+        if at == d.len() || like(d, at, name) { return at }
+        at += 1
+    }
+}
+
+/// The programs that stand in the page itself, without its links and pictures. (Data in a page is often written with "\/" or "\u002F" for "/".)
+fn inline_of(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() / 4)
+    let at: u64 = 0
+    loop {
+        at = find_tag(d, at, "<script")
+        if at == d.len() { break }
+        let open = std.bytes.find_byte(d, at, d.len(), '>')
+        let end = if open == d.len() { open } else { find_tag(d, open, "</script") }
+        if end == d.len() { break }
+        if !is_elsewhere(d[at..open]) {
+            if out.len() > 0 { out.push_str("\n;\n") }
+            let from = open + 1
+            loop {
+                let k = std.bytes.find_byte(d, from, end, '\\')
+                out.push_bytes(d[from..k])
+                if k == end { break }
+                let n: u64 = if k + 1 < end && d[k + 1] == '/' { 2 } else if k + 6 <= end && like(d, k + 1, b"u002f") { 6 } else { 0 }
+                if n > 0 { out.push_byte('/') } else { out.push_byte('\\') }
+                from = k + std.num.max(n, 1)
+            }
+        }
+        at = end
+    }
+    out
+}
+
+/// Whether the program of this tag lies in a file of its own, or is none.
+priv fn is_elsewhere(tag: [u8]) -> bool {
+    for i in 0..tag.len() {
+        if like(tag, i, b"ld+json") || (white(tag[i]) && like(tag, i + 1, b"src=")) { return true }
+    }
+    false
+}
+
+/// A blank of a page. (A byte of 160 is a half of a letter there.)
+priv fn white(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+const ASKERS: [str; 5] = ["hx-get", "hx-post", "hx-put", "hx-patch", "hx-delete"]
+/// What an attribute is called that holds a picture or a page about one.
+const SHOWN: [str; 12] = ["src", "img", "image", "poster", "thumb", "photo", "icon", "logo", "video", "media", "background", "avatar"]
+
+/// Addresses for data that stand in the tags of a page: what its programs read there (`<script data-api="...">`), where htmx asks and where a form goes. A picture's address stands there too,
+/// and is none.
+priv fn tags_of(mut out: std.bytes.Bytes, d: [u8]) {
+    let told: Set<str> = Set.new()
+    let i: u64 = 0
+    while i + 6 < d.len() {
+        if !white(d[i]) {
+            i += 1
+            continue
+        }
+        let k = i + 1
+        i += 1
+        let e = attribute_end(d, k)
+        if e == 0 { continue }
+        let q = if white(d[e]) { e + 1 } else { e }
+        if q >= d.len() || d[q] != '=' { continue }
+        q += 1
+        if q < d.len() && white(d[q]) { q += 1 }
+        if q >= d.len() || (d[q] != '"' && d[q] != '\'') { continue }
+        let from = q + 1
+        let slash = if like(d, from, b"https:/") { from + 7 } else if like(d, from, b"http:/") { from + 6 } else { from }
+        if slash >= d.len() || d[slash] != '/' { continue }
+        let to = slash + 1
+        while to < d.len() && to < slash + 302 && d[to] != '"' && d[to] != '\'' && d[to] != '<' && d[to] != '>' && !white(d[to]) { to += 1 }
+        if to < slash + 3 || to > slash + 301 || to >= d.len() || d[to] != d[q] { continue }
+        i = to + 1
+        let said = d[from..to]
+        if is_paper(said) { continue }
+        let .Some(address) = plain(with_signs(said)) else { continue }
+        let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(d[k..e]))
+        let asks = name.starts_with("hx-")
+        if !asks && (!is_api(address) || is_docs(address) || (SHOWN.any { w => name.contains(w) })) { continue }
+        if told.len() >= 200 || !told.insert(address.clone()) { continue }
+        let n: [u8] = name
+        row(mut out, [if asks { large(n[3..]) } else { "" }, address, name.clone()])
+    }
+}
+
+/// Where the name of an attribute ends that may hold such an address; 0 when none begins here.
+priv fn attribute_end(d: [u8], at: u64) -> u64 {
+    if like(d, at, b"data-") {
+        let e = at + 5
+        while e < d.len() && e < at + 46 && (named(d[e]) || d[e] == '-') { e += 1 }
+        return if e > at + 5 && e <= at + 45 && e < d.len() { e } else { 0 }
+    }
+    if like(d, at, b"action") && at + 6 < d.len() { return at + 6 }
+    for w in ASKERS { if like(d, at, w) && at + w.len() < d.len() { return at + w.len() } }
+    0
+}
+
+/// "&" for "&amp;".
+priv fn with_signs(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let from: u64 = 0
+    loop {
+        let k = std.bytes.find(d, from, d.len(), b"&amp;")
+        out.push_bytes(d[from..k])
+        if k == d.len() { break }
+        out.push_byte('&')
+        from = k + 5
+    }
+    out
+}
+
+/// Whether a tag `name` says `word`, and behind it `with`, within its first `most` letters.
+priv fn tag_says(d: [u8], name: [u8], most: u64, word: [u8], with: [u8]) -> bool {
+    let at: u64 = 0
+    loop {
+        at = find_tag(d, at, name)
+        if at == d.len() { return false }
+        at += name.len()
+        let i = at
+        while i < d.len() && i <= at + most && d[i] != '<' && d[i] != '>' {
+            if white(d[i]) && like(d, i + 1, word) {
+                let k = i + 1 + word.len()
+                if with.len() > 0 && k < d.len() && (d[k] == '"' || d[k] == '\'') { k += 1 }
+                if like(d, k, with) { return true }
+            }
+            i += 1
+        }
+    }
+}
+
+test "the programs that stand in a page" {
+    for (html, programs) in [
+        ("<script src=\"/a.js\"></script><a href=\"/api/x\">x</a><SCRIPT type=\"module\">one</SCRIPT><script type=\"application/ld+json\">{}</script><script>two</script><script>open", "one\n;\ntwo"),
+        ("<script>a={\"u\":\"https:\\/\\/a.example\\/api\\/x\",\"v\":\"\\u002Fapi\\u002fy\",\"w\":\"\\n\\\\\"}</script>", "a={\"u\":\"https://a.example/api/x\",\"v\":\"/api/y\",\"w\":\"\\n\\\\\"}"), ("<script", ""), ("<script>", ""), ("", ""),
+    ] { assert inline_of(html).to_str()? == programs }
+}
+
+test "addresses for data in the tags of a page" {
+    let out = std.bytes.Bytes.new()
+    tags_of(mut out, "<script data-api=\"https://count.example/api/event?token=1\"></script><div data-endpoint='/api/cart?key=1&amp;id=2' data-image=\"/v1/pic/7\" HX-POST = \"/save/me\" data-x=\"/about\"></div><form action='/graphql' data-again=\"/graphql\" data-open=\"/api/x>")
+    assert out.to_str()? == "[\"\",\"https://count.example/api/event?token\",\"data-api\"],[\"\",\"/api/cart?key&id\",\"data-endpoint\"],[\"POST\",\"/save/me\",\"hx-post\"],[\"\",\"/graphql\",\"action\"]"
+}
+
+test "what else a page says of itself" {
+    assert tag_says("<p><script x type='speculationrules'>", "<script", 200, "type=", "speculationrules") && !tag_says("<script> type=speculationrules", "<script", 200, "type=", "speculationrules")
+    assert tag_says("<FORM a toolname=\"x\">", "<form", 500, "toolname=", "") && !tag_says("<form xtoolname=\"x\">", "<form", 500, "toolname=", "")
+}
