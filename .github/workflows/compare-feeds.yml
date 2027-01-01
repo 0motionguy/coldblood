@@ -1,0 +1,44 @@
+name: Compare page answers, feed enclosures and the source package
+on:
+  push:
+    branches: [try-feed-equality-078a]
+permissions: { contents: read }
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, path: old, ref: 42893117e1bf9b85f168c206db8c3801e9c30a58 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Identical page output and expected feed files
+        run: |
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          node compare-feeds.mjs
+  packed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, ref: 45aacf46fabb062f90e6db5edfea5e9a320f42ff }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, path: trial }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: |
+          npm ci --ignore-scripts
+          npm run build
+          mkdir "$RUNNER_TEMP/clean"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/clean" --json > packed.json
+          node -e "const p=require('./packed.json')[0]; console.log('Package bytes',p.size); if(!p.files.find(f=>f.path==='docs/sources/README.md')) throw Error('missing docs')"
+          cp trial/check-source-package.mjs "$RUNNER_TEMP/clean/"
+          cd "$RUNNER_TEMP/clean"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --offline --no-audit --no-fund ./coldblood-*.tgz
+          node check-source-package.mjs
+          wc -c node_modules/coldblood/dist/source*.js node_modules/coldblood/dist/data-command.js
