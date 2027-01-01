@@ -25,7 +25,8 @@ if(fork) {
   const cpu=process.cpuUsage(),start=performance.now();
   const c=await crawl(url,{private:true,browser:'never',max:300,depth:120,atOnce:Number(limit)});
   const ms=Math.round(performance.now()-start),time=process.cpuUsage(cpu);
-  const contents=c.pages.map(p=>p.markdown).sort().join('\n');
+  const origin=new URL(url).origin;
+  const contents=c.pages.map(p=>p.markdown.replaceAll(origin,'http://fixture.example')).sort().join('\n');
   if(c.pages.length!==many)throw new Error('read '+c.pages.length+' of '+many);
   console.log(JSON.stringify({ms,cpu:Math.round((time.user+time.system)/1000),mb:Math.round(process.resourceUsage().maxRSS/1024),workers,hash:createHash('sha256').update(contents).digest('hex').slice(0,10)}));
   site.closeAllConnections();site.close();closeConnections();
