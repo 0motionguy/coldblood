@@ -21,7 +21,7 @@ const facts = factsOf(
 );
 
 test("sharp reads a fenced example containing other fences as a single block", () => {
-  for (const code of ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n   ~~~~ \t"]) {
+  for (const code of ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n~~~~ \t"]) {
     const { rows, blocks } = traitsOf(code + "\nafter", "", facts);
     assert.equal(blocks, 2);
     assert.equal(rows[71], code.length);

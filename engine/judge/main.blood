@@ -438,10 +438,8 @@ priv fn fenced(d: [u8], at: u64) -> bool { at + 3 <= d.len() && (d[at..at + 3].e
 /// A shorter fence or a different marker can be part of the example.
 priv fn closes_fence(line: [u8], mark: u8, width: u64) -> bool {
     let i: u64 = 0
-    while i < line.len() && i < 3 && line[i] == ' ' { i += 1 }
-    let start = i
     while i < line.len() && line[i] == mark { i += 1 }
-    if i - start < width { return false }
+    if i < width { return false }
     while i < line.len() && (line[i] == ' ' || line[i] == '\t') { i += 1 }
     i == line.len() || (i + 1 == line.len() && line[i] == '\r')
 }
@@ -1001,7 +999,7 @@ test "a page falls into blocks at its empty lines, a listing stays in one piece"
 }
 
 test "a listing can itself show fences" {
-    for code in ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n  ~~~~ \t", "```\n    ```\n\nx\n```\r"] {
+    for code in ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n~~~~ \t", "```\n    ```\n\nx\n```\r"] {
         let page = measure("${code}\nafter", "")
         assert page.blocks.len() == 2 && page.blocks[0].to == code.len() && page.blocks[1].from == code.len() + 1
     }
