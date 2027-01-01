@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { path: candidate, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { path: before, ref: aed5be054ff33c290d933e35eb6a2150656f38b0, persist-credentials: false }
+        with: { path: before, ref: cb5d3a0696bf2d14db5faeb146f08947142493e9, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { path: twice, ref: 52b1b5e0d9b06d7cbcc9b10f977f96e96e8641ac, persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
