@@ -56,7 +56,7 @@ priv struct Walk {
 }
 
 /// `markdown_at`, which also tells whether the plan took the page for a list of links, and how many bytes of text the page shows.
-priv fn planned(doc: dom.Document, o: Options, root: base.NodeId, move f: Known, mut links: Links, mut listing: bool, mut shown: u64) -> std.bytes.Bytes {
+priv fn planned(doc: dom.Document, o: Options, root: base.NodeId, move f: Known, mut links: Links, mut listing: bool, mut shown: u64, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     if root.ix.to_u64() >= doc.nodes.len() { return std.bytes.Bytes.new() }
     let tags = std.mem.take(mut f.tags)
     let gone: Vec<bool> = []
@@ -93,6 +93,7 @@ priv fn planned(doc: dom.Document, o: Options, root: base.NodeId, move f: Known,
     if o.links { hang_links(mut k, doc, f.labelled) }
     walk(mut k, doc, top)
     links = std.mem.replace(mut k.links, no_links())
+    fences = std.mem.take(mut k.w.fences)
     let out = std.mem.take(mut k.w.out)
     if out.len() > 0 { out.push_byte('\n') }
     out
