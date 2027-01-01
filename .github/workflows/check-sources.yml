@@ -1,0 +1,30 @@
+name: Check the optional data sources
+on:
+  push:
+    branches: [try-data-sources-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Check the installed commands and optional export
+        run: |
+          node dist/cli.js data --help
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { savedSource, question } from "coldblood/sources";
+          const q = question("treg", "web", "ice");
+          const raw = JSON.stringify({ rows: [{ url: "https://example.com", snippet: "Water" }] });
+          assert.equal(savedSource(q, raw).items[0].snippet, "Water");
+          JS
+          wc -c dist/source*.js dist/data-command.js
+      - run: node --test test/sources.test.ts
+      - run: npm test
