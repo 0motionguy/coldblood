@@ -1,0 +1,48 @@
+/// Where the letters of a line begin or cease to slant. bloodparse cuts a line into pieces where its weight changes, and nowhere else: one that began with two words in italics was in italics
+/// to its end, and where such a line goes on with a word of the one above, the mark stood inside of the word. These two stand in for bloodparse's own `is_weight_switch` and `weight_pieces`,
+/// which keep.txt leaves out, and count the slant as well. Ours, like coldblood.blood.
+namespace bloodparse;
+
+/// As `is_italic_item` has it, for the font of a stretch.
+priv fn font_is_slanted(name: Option<str>, flags: Option<i32>) -> bool {
+    if flags is .Some(f) && f & FONT_FLAG_ITALIC != 0 { return true }
+    let .Some(n) = name else { return false }
+    n.contains("Italic") || n.contains("Oblique")
+}
+
+priv fn is_weight_switch(name: Option<str>, weight: Option<i32>, flags: Option<i32>, m: ObjTextMeta) -> bool {
+    if name == m.font_name && weight == m.font_weight && flags == m.font_flags { return false }
+    font_is_bold(name, flags) != font_is_bold(m.font_name, m.font_flags) || font_is_slanted(name, flags) != font_is_slanted(m.font_name, m.font_flags)
+}
+
+/// The item cut where its weight or its slant changes. Upright left-to-right runs only: pieces go by x.
+priv fn weight_pieces(s: SegmentBuilder, item: TextItem) -> Vec<TextItem> {
+    if s.weight_runs.is_empty() || s.frame != .Viewport || s.dir_rtl is .Some(true) || !s.rtl_spans.is_empty() { return [] }
+    let pieces: Vec<TextItem> = []
+    let n = s.weight_runs.len()
+    for i in 0..=n {
+        let start = if i == 0 { 0 } else { s.weight_runs[i - 1].start }
+        let end = if i == n { s.text.len() } else { s.weight_runs[i].start }
+        let text = trimmed(s.text.view_of()[start..end])
+        if text.is_empty() { continue }
+        let left = if i == 0 { s.left } else { s.weight_runs[i - 1].left }
+        let right = if i == n { s.right } else { s.weight_runs[i].prev_right }
+        let piece = item.clone()
+        piece.text = text
+        piece.x = left
+        piece.width = (right - left).max(0.0)
+        if i > 0 {
+            piece.font_name = s.weight_runs[i - 1].font_name.clone()
+            piece.font_weight = s.weight_runs[i - 1].font_weight
+            piece.font_flags = s.weight_runs[i - 1].font_flags
+        }
+        piece.words = []
+        piece.char_codes = []
+        pieces.push(piece)
+    }
+    if pieces.len() < 2 { return [] }
+    let bold = font_is_bold(pieces[0].font_name, pieces[0].font_flags)
+    let slanted = font_is_slanted(pieces[0].font_name, pieces[0].font_flags)
+    if (pieces.all { p => font_is_bold(p.font_name, p.font_flags) == bold && font_is_slanted(p.font_name, p.font_flags) == slanted }) { return [] }
+    pieces
+}

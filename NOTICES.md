@@ -13,9 +13,9 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/paper.wasm.br`**, PDF to Markdown, written in Blood
 
-- [bloodparse](https://github.com/doug-andrade/bloodparse) 0.2.0 at commit `5737cc9`, Apache License 2.0, © its authors: its own reader of PDFs, its tables and its Markdown, unchanged; `engine/paper/lay.mjs` leaves out what needs PDFium, OCR or Office.
-  bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. Ours in it are the way in, what takes page numbers out of the text, and the form of its tables (`coldblood.blood`, `heads.blood`, `pipes.blood` in `engine/paper`).
-- [Blood](https://github.com/anomalyco/blood) 0.0.28, its standard library, MIT, © 2026 Anomaly.
+- [bloodparse](https://github.com/doug-andrade/bloodparse) behind 0.2.0, at commit `1cbd64e`, Apache License 2.0, © its authors: its own reader of PDFs, its tables and its Markdown, unchanged but for two lines that the newest Blood takes only in two steps (`engine/paper/newer.mjs`); `engine/paper/lay.mjs` leaves out what needs PDFium, OCR or Office.
+  bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. Ours in it are the way in, what takes page numbers out of the text, where italics begin and end, and the form of its tables (`coldblood.blood`, `heads.blood`, `slant.blood`, `pipes.blood` in `engine/paper`; the last two stand in for three of its functions).
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 
 **`wasm/pdf.wasm.br`**, the second reader of PDFs, written in Blood
 

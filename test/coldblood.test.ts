@@ -406,8 +406,6 @@ The temperature of the water was read at every station once in the morning and o
 
 The depth is that of the core and not of the sea. Where two cores were drilled the deeper of the two is given, and the other one stands in the notes behind the tables.
 
----
-
 | Station | Depth | Ice | Water |
 |---|---|---|---|
 | North | 1200 | 88 | 4.1 |
@@ -515,6 +513,13 @@ test("a PDF has two readers: a page that the first one leaves, makes too little 
       readPdf(form),
     ).text,
     older(form).text,
+  );
+  assert.equal(
+    withPaper(says("+1\0Form *W*-9\n\nRequest for a number, and what goes with it\n\nGive Form *W*-9 to the one who asks for it."), () =>
+      readPdf(form),
+    ).text,
+    "Form *W*-9\n\nRequest for a number, and what goes with it\n\nGive Form *W*-9 to the one who asks for it.",
+    "italics that end in the middle of a word tear nothing",
   );
   const list = pdfOf(
     [
