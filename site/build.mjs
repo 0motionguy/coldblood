@@ -144,7 +144,7 @@ const files = () => {
     const [ours, ...others] = site.lanes;
     if (others.some((l) => l.text && l.seconds <= ours.seconds)) throw new Error("the words on the page do not know that another crawler brings clean text first");
     if (stack.lanes.some((l, i) => i && l.right >= stack.lanes[0].right)) throw new Error("the words on the page do not know that another program names more");
-    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, took(l.seconds), site.came[i].length, !i)));
+    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, took(l.seconds), site.came[i].filter(([, ms]) => ms <= ours.seconds * 1000).length, !i))) // (how far each was when ours was home);
     fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
     return html
       .replaceAll("{{finds}}", String(stack.finds.length))
