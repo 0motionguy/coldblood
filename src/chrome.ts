@@ -12,6 +12,10 @@ import { isCheck } from "./look.ts";
 import { mustBePublic, Problem } from "./net.ts";
 import { shapeOfText } from "./shape.ts";
 
+/** They count visitors and bring no words: a page that still talks to them stands. */
+export const DEAF =
+  /(?:^|\.)(?:google-analytics\.com|analytics\.google\.com|googletagmanager\.com|doubleclick\.net|googleadservices\.com|googlesyndication\.com|facebook\.net|bat\.bing\.(?:com|net)|licdn\.com|analytics\.tiktok\.com|ct\.pinterest\.com|ads-twitter\.com|tr\.snapchat\.com|quantserve\.com|amazon-adsystem\.com|criteo\.com|adsrvr\.org|taboola\.com|outbrain\.com|hotjar\.(?:com|io)|clarity\.ms|fullstory\.com|contentsquare\.net|mouseflow\.com|segment\.(?:com|io)|amplitude\.com|mixpanel\.com|heapanalytics\.com|posthog\.com|hs-analytics\.net|demdex\.net|omtrdc\.net|cloudflareinsights\.com|go-mpulse\.net|akstat\.io|nr-data\.net|sentry\.io|bugsnag\.com|browser-intake-datadoghq\.(?:com|eu))$/;
+
 /** The browser on this computer; COLDBLOOD_CHROME names another one. */
 export function findChrome(): string | undefined {
   const own = process.env.COLDBLOOD_CHROME;
