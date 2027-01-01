@@ -100,11 +100,14 @@ function finished(
     ({ page, left, hidden, letters, size } = pageTold<Page>(html, absolute(base, url) ?? url, { ...how, settled: true, work }));
   const from = page.url; // where its links start: at its own address, or at the one it names in <base>
   if (left & LEFT.LINKS) {
-    const seen = new Set<string>();
+    const seen = new Set<string>(),
+      pages = new Set<string>();
     page.links = page.links.filter((l) => {
-      const to = l.url[0] === "\0" ? absolute(l.url.slice(1), from) : l.url;
-      if (!to || seen.has(to) || seen.size >= 1000) return false;
+      const to = l.url[0] === "\0" ? absolute(l.url.slice(1), from) : l.url,
+        at = to?.split("#", 1)[0];
+      if (!to || seen.has(to) || (seen.size >= 1000 && pages.has(at!))) return false; // (from a thousand on, only those to a page that is not among them)
       seen.add((l.url = to));
+      pages.add(at!);
       return true;
     });
   }
