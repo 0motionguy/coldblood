@@ -1,0 +1,32 @@
+name: three code samples
+on:
+  push: { branches: [try-sample-proof-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Read the same examples before and after
+        run: |
+          git worktree add --detach before 96604ffa1939bcaa837b4c08374e229d93973527
+          node --input-type=module <<'EOF'
+          import {readPage as old} from "./before/src/index.ts";
+          import {readPage as now} from "./src/index.ts";
+          const own="https://reader.example/guide";
+          const samples = [
+            ["python", 'def docs():\n    return "[guide](https://example.org/reference/letters)"'],
+            ["python", 'def template():\n    return """First line of a letter  \n\n\nFinal line of a letter"""'],
+            ["markdown", "A literal link in a Markdown tutorial, even if it points back to this page.\n[example](https://reader.example/guide#)"]
+          ];
+          for (const [lang,body] of samples) {
+            const html='<main><pre><code class="language-'+lang+'">'+body+'</code></pre></main>';
+            const a=old(html,own).markdown,b=now(html,own).markdown;
+            console.log("CHECKS",lang,JSON.stringify(a),JSON.stringify(b));
+            if(!b.includes(body)||a===b)process.exitCode=1;
+          }
+          EOF
