@@ -47,6 +47,7 @@ class Browser {
   private readonly folder: string;
   private readonly over: Promise<void>;
   gone = false;
+  timedOut = false;
   constructor(child: ChildProcess, folder: string) {
     this.child = child;
     this.folder = folder;
@@ -85,7 +86,12 @@ class Browser {
   send(method: string, params: object = {}, sessionId?: string, mostMs = 10_000): Promise<any> {
     if (this.gone) return Promise.reject(new Problem("unreadable", "the browser ended"));
     const id = this.next++,
-      late = mostMs ? setTimeout(() => this.kill(), mostMs) : undefined;
+      late = mostMs
+        ? setTimeout(() => {
+            this.timedOut = true;
+            this.kill();
+          }, mostMs)
+        : undefined;
     return new Promise((done, no) => {
       this.waiting.set(id, { done, no });
       (this.child.stdio[3] as Writable).write(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }) + "\0");
@@ -110,14 +116,14 @@ class Browser {
 let running: Promise<Browser> | undefined, open: Browser | undefined, gate: ReturnType<typeof openGate> | undefined;
 const MARK = "coldblood-",
   RESTS_MS = 300_000;
-async function launch(): Promise<Browser> {
+async function launch(retry = true): Promise<Browser> {
   const chrome = findChrome();
   if (!chrome)
     throw new Problem(
       "unreadable",
       "this page needs a browser, and no Chrome, Edge, Brave or Chromium was found (name one with COLDBLOOD_CHROME)",
     );
-  void sweep();
+  if (retry) void sweep();
   const folder = await mkdtemp(join(tmpdir(), `${MARK}${process.pid}-`));
   const child = spawn(
     chrome,
@@ -142,9 +148,14 @@ async function launch(): Promise<Browser> {
   );
   const b = (open = new Browser(child, folder));
   try {
-    await b.send("Target.setDiscoverTargets", { discover: false }, undefined, 20_000);
+    await b.send("Target.setDiscoverTargets", { discover: false });
   } catch {
     await b.close(true);
+    // Share the twenty seconds between two starts. Only silence before the first page merits a second try.
+    if (open === b) {
+      open = undefined;
+      if (retry && b.timedOut) return launch(false);
+    }
     throw new Problem("unreadable", "the browser on this computer does not start for this program");
   }
   return b;

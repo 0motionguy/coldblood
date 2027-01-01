@@ -1,16 +1,18 @@
 // A stand-in for Chrome, for tests: speaks as much of its language over the two pipes as src/chrome.ts uses and writes a file into its profile as Chrome does.
 //   node --import ./test/stand-in.mjs src/cli.ts ...   the program under test starts this file whenever it would start a browser
-//   STAND_IN=silent    it is there and never answers; the program's twenty seconds of patience are half a second then
+//   STAND_IN=silent    it is there and never answers
+//   STAND_IN=stalled   only the first start is silent
 //   STAND_IN=broken    it ends as soon as it is started
 //   STAND_IN_LOG=...   a file that gets a line with every start, and one with what a page's box is opened with
 import cp from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const how = process.env.STAND_IN,
+  log = process.env.STAND_IN_LOG,
   folder = process.argv.find((a) => a.startsWith("--user-data-dir="))?.slice(16);
 if (process.argv[2] !== "as-browser") {
   const spawn = cp.spawn,
@@ -24,10 +26,24 @@ if (process.argv[2] !== "as-browser") {
         )
       : spawn(program, args, options);
   syncBuiltinESMExports();
-  if (how === "silent") globalThis.setTimeout = (f, ms, ...a) => wait(f, ms === 20_000 ? 500 : ms, ...a);
+  // Shorten only a silent handshake, once the child has actually started, even on a busy runner.
+  if (how === "silent" || how === "stalled") {
+    let starts = 0;
+    globalThis.setTimeout = (f, ms, ...a) => {
+      if (ms !== 10_000 || (how === "stalled" && starts)) return wait(f, ms, ...a);
+      const wanted = ++starts,
+        end = performance.now() + ms,
+        timer = wait(() => {
+          if (performance.now() < end && (!existsSync(log) || readFileSync(log, "utf8").split("started\n").length <= wanted)) timer.refresh();
+          else f(...a);
+        }, 50);
+      return timer;
+    };
+  }
 } else {
+  const silent = how === "silent" || (how === "stalled" && !existsSync(log));
   writeFileSync(join(folder, "Local State"), "{}");
-  if (process.env.STAND_IN_LOG) appendFileSync(process.env.STAND_IN_LOG, "started\n");
+  if (log) appendFileSync(log, "started\n");
   if (how === "broken") process.exit(1);
   const from = new Socket({ fd: 3, readable: true, writable: false }),
     to = new Socket({ fd: 4, readable: false, writable: true });
@@ -39,7 +55,7 @@ if (process.argv[2] !== "as-browser") {
   from.setEncoding("utf8").on("data", (d) => {
     const all = (rest + d).split("\0");
     rest = all.pop();
-    if (how === "silent") return;
+    if (silent) return;
     for (const one of all) {
       const { id, method, params, sessionId } = JSON.parse(one),
         back = (result = {}) => say({ id, result, ...(sessionId && { sessionId }) });
