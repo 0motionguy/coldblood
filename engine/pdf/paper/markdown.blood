@@ -35,7 +35,7 @@ pub fn of_document(d: bpypdf.Doc, mut fonts: bpypdf.FontCache, most: u64) -> Vec
             letters += units(s)
             sheets.push(Sheet { words: [], plain: .Some(s) })
         } else {
-            let words = t.words()
+            let words = whole_numbers(t.words())
             for w in words { letters += units(w.text) + 1 }
             sheets.push(Sheet { plain: if words.len() > MOST { .Some(t.plain()) } else { .None }, words })
         }
@@ -656,6 +656,7 @@ priv fn page(words: [bpypdf.Word], use: [u32], body: f64) -> str {
     let some = false
     let last = NO_LINE
     let kind: u32 = 0
+    let list = is_price_list(lines)
     for (is_table, k) in all {
         if is_table {
             if some { out.push_byte('\n') }
@@ -686,6 +687,7 @@ priv fn page(words: [bpypdf.Word], use: [u32], body: f64) -> str {
             // The next line of a paragraph: close under a long one that went about as far to the right, and not moved in like a first line.
             let b: view Line = lines[last]
             joins = !b.open && b.x1 - b.x0 > l.size * wide && b.x1 > l.x1 - l.size * 5.0 && l.x0 < b.x0 + l.size * (if kind == ITEM { 3.0 } else { 0.8 }) && l.x0 > b.x0 - l.size * 4.0
+            if joins && list && two_items(b.s, s) { joins = false }
         }
         if joins {
             let end = out.len()
