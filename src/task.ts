@@ -17,7 +17,7 @@ Steps, at most five, done in this order until one fails or another page opens:
 {"do":"type","on":5,"text":"words","enter":true}
 {"do":"choose","on":7,"text":"Price"} for a list
 {"do":"key","text":"Escape"}
-{"do":"scroll","text":"down"}
+{"do":"scroll","text":"down"}, or "end": down until nothing more comes, for a list that goes on as one scrolls
 {"do":"wait","text":"words that will appear"}
 {"do":"open","on":12} or {"do":"open","text":"/path"} on this website
 {"do":"back"}

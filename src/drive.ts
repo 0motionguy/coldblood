@@ -522,6 +522,14 @@ function eyes() {
           ? "closed"
           : tell(e as HTMLElement);
     },
+    /** How many screens of the page lie below this one; undefined where the page itself does not scroll. `go`: first down to its end. */
+    below(go: boolean): number | undefined {
+      const page = document.scrollingElement;
+      if (!page || page.scrollHeight <= innerHeight + 1) return undefined;
+      if (go) page.scrollTo({ top: page.scrollHeight, behavior: "instant" });
+      const left = page.scrollHeight - innerHeight - page.scrollTop;
+      return left < 2 ? 0 : left / innerHeight;
+    },
     /** An emptied field tells its page so, as with a finger on the key. */
     empty: () => void document.execCommand("delete"),
     /** Comes back when nothing has changed for half a second, or after so many milliseconds. */
@@ -845,11 +853,27 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
           did = { ok: true, said: `pressed the key ${text}`, learned: { do: "key", text } };
           break;
         case "scroll": {
-          const up = /up/i.test(text);
+          const way = /up/i.test(text) ? "up" : /end|bottom/i.test(text) ? "end" : "down";
           await mouse("mouseMoved", [600, 450]);
-          await mouse("mouseWheel", [600, 450], { deltaX: 0, deltaY: up ? -1_400 : 1_400 });
-          await rest(300);
-          did = { ok: true, said: `scrolled ${up ? "up" : "down"}`, learned: { do: "scroll", text: up ? "up" : "down" } };
+          let grew = 0;
+          if (way === "end" && (await look("below", true)) !== undefined)
+            // a list that goes on as one scrolls: to its end again and again, until nothing more comes
+            for (; grew < 60 && o.left() > 6_000; grew++) {
+              await settle();
+              if (!(await look("below", false))) break;
+              await look("below", true);
+            }
+          else {
+            await mouse("mouseWheel", [600, 450], { deltaX: 0, deltaY: way === "up" ? -1_400 : 1_400 });
+            await rest(300);
+          }
+          await settle();
+          const more = way === "up" ? undefined : await look("below", false);
+          did = {
+            ok: true,
+            said: `scrolled ${way === "end" ? "to the end" : way}${grew ? `, where more came ${grew} time${grew === 1 ? "" : "s"}` : ""}${more === undefined ? "" : more ? `: the page goes on for ${Math.max(1, Math.round(more))} more screen${more < 1.5 ? "" : "s"}` : ": this is its end"}`,
+            learned: { do: "scroll", text: way },
+          };
           break;
         }
         case "wait":
@@ -880,7 +904,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
         .split("\n")[0]
         .slice(0, 160)}`;
     }
-    await settle();
+    if (s.do !== "scroll") await settle(); // (it has waited already)
     const away = (to: string) => no(`${did?.said ?? what}, but it leads to another website (${hostOf(to)}): not followed`);
     if (cut.length) return away(cut[0]);
     if (broke) return no(broke);

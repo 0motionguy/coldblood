@@ -747,6 +747,7 @@ test("a step is written as JSON or in a few words; a number belongs to the words
     ["choose 7 Price, low to high", { do: "choose", on: 7, text: "Price, low to high" }],
     ["key Enter", { do: "key", text: "Enter" }],
     ["scroll down", { do: "scroll", text: "down" }],
+    ["scroll end", { do: "scroll", text: "end" }],
     ["wait 3 results", { do: "wait", text: "3 results" }],
     ["find 2031", { do: "find", text: "2031" }],
     ["open 12", { do: "open", on: 12 }],
@@ -866,6 +867,8 @@ const PAGES: Record<string, () => string> = {
     () => `<title>Away</title>${words}<script>const kept = window.open.bind(window), to = "${OTHER}/";</script><p><input id="state" aria-label="Amount"><button>Apply</button></p><button onclick="location.href = to + 'script'">By script</button><a href="/ok" onclick="event.preventDefault(); location.href = to + 'link'">By a link's script</a><a href="/sent-on">Sent on</a>
     <form action="${OTHER}/search"><input type="search" name="q" value="x" aria-label="Partner search"><button>Search there</button></form><base target="_blank"><a href="/blank">In a window of its own</a>`,
   "/sent-on": () => `<title>Sent on</title><meta http-equiv="refresh" content="0;url=${OTHER}/refresh"><p>One moment</p>`,
+  "/goes-on": () =>
+    `<title>Goes on</title><div id="l"></div><p>The foot</p><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; addEventListener("scroll", () => innerHeight + scrollY > document.body.scrollHeight - 50 && more()); more();</script>`,
   "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
   "/heavy": () => `<title>Heavy</title>${words}<button>Go on</button><img src="/slow.png" width="9" height="9">`,
   "/blank": () => "<title>Blank</title><p>The page behind the link</p>",
@@ -1360,19 +1363,41 @@ test(
       await js(
         "document.body.insertAdjacentHTML('beforeend', '<button id=under>Preview</button>'); under.onclick = () => document.body.append('PRESSED UNDER'); under.onmouseover = () => (under.textContent = 'Order now')",
       );
-      assert.match(await by("press", "Preview"), /is button "Order now" now and no longer button "Preview": look again/, "one that changes under the finger");
+      assert.match(
+        await by("press", "Preview"),
+        /is button "Order now" now and no longer button "Preview": look again/,
+        "one that changes under the finger",
+      );
       assert.ok(!(await view()).includes("UNDER"));
     });
   },
 );
 
-test("a page is taken in hand as soon as its words are there: no picture is waited for, but a program that writes them is", opts, async () => {
-  await inHands("/blank", async () => {}); // (the browser is running)
-  const t = performance.now();
-  await inHands("/heavy", async ({ view }) => assert.match(await view(), /\[\d+ button "Go on"\]/));
-  assert.ok(performance.now() - t < 6_000, `${Math.round(performance.now() - t)} ms`);
-  await inHands("/late", async ({ view }) => assert.match(await view(), /Words of a late program/));
-});
+test(
+  "a list that goes on as one scrolls: to its true end in one step, and a single scroll says how much is still below",
+  opts,
+  async () => {
+    await inHands("/goes-on", async ({ by, view }) => {
+      assert.match(await by("scroll", undefined, "down"), /^scrolled down: (?:the page goes on for \d+ more screens?|this is its end)$/);
+      assert.match(await by("scroll", undefined, "up"), /^scrolled up$/);
+      assert.match(await by("scroll", undefined, "end"), /^scrolled to the end, where more came [4-7] times: this is its end$/);
+      for (const n of [1, 4, 7]) assert.match(await view(), new RegExp(`Part ${n}\\b`));
+    });
+    await inHands("/blank", async ({ by }) => assert.equal(await by("scroll", undefined, "end"), "scrolled to the end"));
+  },
+);
+
+test(
+  "a page is taken in hand as soon as its words are there: no picture is waited for, but a program that writes them is",
+  opts,
+  async () => {
+    await inHands("/blank", async () => {}); // (the browser is running)
+    const t = performance.now();
+    await inHands("/heavy", async ({ view }) => assert.match(await view(), /\[\d+ button "Go on"\]/));
+    assert.ok(performance.now() - t < 6_000, `${Math.round(performance.now() - t)} ms`);
+    await inHands("/late", async ({ view }) => assert.match(await view(), /Words of a late program/));
+  },
+);
 
 test(
   "letters of every kind go into a field as they are, and it can be emptied; back goes also to a place on the same page",
@@ -1644,16 +1669,28 @@ test(
   },
 );
 
-test("a check that stands before a page is waited for in the browser, ten seconds at the most; a plain 429 is not asked again", opts, async () => {
-  const page = await read(`${SITE}/guarded`, { private: true });
-  assert.deepEqual([page.via, page.status, page.title, page.markdown.includes("What the shop sells")], ["browser", 200, "Town news", true]);
-  const open = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "open_page", arguments: { url: `${SITE}/guarded` } } } as const,
-    said = (await answer(open, { here: { private: true, browser: true } })) as any;
-  assert.match(said.result.content[0].text, /^page="[0-9a-f]{8}": Town news, /, "for an agent as well");
-  const t = performance.now();
-  await assert.rejects(read(`${SITE}/stays`, { private: true }), /turned this reader away \(HTTP 429\)/);
-  assert.ok(performance.now() - t > 9_000 && performance.now() - t < 20_000, `${Math.round(performance.now() - t)} ms`);
-  asked = [];
-  await assert.rejects(read(`${SITE}/busy`, { private: true }), /turned this reader away \(HTTP 429\)/);
-  assert.deepEqual(asked, ["GET 127.0.0.1/busy"]);
-});
+test(
+  "a check that stands before a page is waited for in the browser, ten seconds at the most; a plain 429 is not asked again",
+  opts,
+  async () => {
+    const page = await read(`${SITE}/guarded`, { private: true });
+    assert.deepEqual(
+      [page.via, page.status, page.title, page.markdown.includes("What the shop sells")],
+      ["browser", 200, "Town news", true],
+    );
+    const open = {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "open_page", arguments: { url: `${SITE}/guarded` } },
+      } as const,
+      said = (await answer(open, { here: { private: true, browser: true } })) as any;
+    assert.match(said.result.content[0].text, /^page="[0-9a-f]{8}": Town news, /, "for an agent as well");
+    const t = performance.now();
+    await assert.rejects(read(`${SITE}/stays`, { private: true }), /turned this reader away \(HTTP 429\)/);
+    assert.ok(performance.now() - t > 9_000 && performance.now() - t < 20_000, `${Math.round(performance.now() - t)} ms`);
+    asked = [];
+    await assert.rejects(read(`${SITE}/busy`, { private: true }), /turned this reader away \(HTTP 429\)/);
+    assert.deepEqual(asked, ["GET 127.0.0.1/busy"]);
+  },
+);
