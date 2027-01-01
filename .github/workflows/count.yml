@@ -1,6 +1,6 @@
 name: count
 # What a change does to the answers: the main branch and this one, built and run on the same machine, one after the other.
-# Pages: the 511 test pages of WCXB. PDFs: 256 pages of olmOCR-bench that are counted and never looked at. Press "Run workflow", or push to a branch named count-something.
+# Only the page reader is under test.
 on:
   workflow_dispatch:
   push: { branches: ["count-**"] }
@@ -17,11 +17,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: main, path: before }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 697f5d77294015fbe3a3f9d2896b8c9fa62ebc79, path: base }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "22" }
       - name: Both, built
         run: |
           npm ci --ignore-scripts && npm run build
+          (cd base && npm ci --ignore-scripts && npm run build)
+          git -C before rev-parse HEAD
+          git -C base rev-parse HEAD
           (cd before && npm ci --ignore-scripts && npm run build && rm -rf bench && cp -r ../bench bench)
       - name: The benchmark
         run: git init -q wcxb && git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark $WCXB && git -C wcxb checkout -q FETCH_HEAD
@@ -36,36 +41,81 @@ jobs:
       - name: The count
         run: |
           { for x in before after; do echo "### $x"; node bench/race/count.mjs wcxb $x-1; done
-            node bench/race/changed.mjs before after wcxb
+            node bench/race/changed.mjs before after wcxb | grep -v '^- '
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: All fields and visible lengths, aggregate only
+        run: |
+          node --input-type=module <<'EOF'
+          import { isDeepStrictEqual as equal } from 'node:util';
+          import { pagesOf } from './bench/wcxb-count.mjs';
+          import './before/dist/index.js';
+          import './base/dist/index.js';
+          import './dist/index.js';
+          import {readCounted as released} from './before/dist/page.js';
+          import {readCounted as expanded} from './base/dist/page.js';
+          import {readCounted as trial} from './dist/page.js';
 
-  pdfs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: main, path: before }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "22" }
-      - run: |
-          npm ci --ignore-scripts && npm run build
-          (cd before && npm ci --ignore-scripts && npm run build)
-          python3 -m venv py && py/bin/pip install -q huggingface_hub pypdfium2==5.16.1 pypdf==7.4.2 pdfminer.six==20260107 && py/bin/python bench/race/pdf_set.py olm
-      - name: Both, in turns
+          const all=pagesOf('wcxb').map(p=>({url:p.url,html:p.html()}));
+          if(all.length!==511) throw Error('Unexpected corpus size');
+          for(const opts of [{},{sharp:true},{foot:true}]){
+            for(const counted of [true,false]){
+              let different=0,prior=0,markdown=0,changedKeys=new Set();
+              for(const {html,url} of all){
+                const a=expanded(html,url,opts,counted),b=trial(html,url,opts,counted),c=released(html,url,opts,counted);
+                if(!equal(a,b))different++;
+                if(!equal(c,b)){
+                  prior++;
+                  if(b.page.markdown!==c.page.markdown)markdown++;
+                  if(b.letters!==c.letters)changedKeys.add('letters');
+                  for(const k of Object.keys(b.page)) if(!equal(b.page[k],c.page[k]))changedKeys.add(k);
+                }
+              }
+              console.log('FIELDS',all.length,opts,counted?'counted':'plain','vs expanded',different,'vs main',prior,'of which Markdown',markdown,'keys',[...changedKeys]);
+              if(different||markdown||[...changedKeys].some(k=>k!=='links'))process.exitCode=1;
+            }
+          }
+          EOF
+      - name: Full development split, ordinary and counted reads in turns
         run: |
-          D=olm/bench_data
-          for round in 1 2 3; do
-            (cd before && node bench/pdf.mjs ../$D) && rm -rf $D/before && mv $D/coldblood $D/before
-            node bench/pdf.mjs $D && rm -rf $D/after && mv $D/coldblood $D/after
-          done
-          for r in pypdfium2 pypdf pdfminer; do PYTHONWARNINGS=ignore py/bin/python bench/race/pdfs.py $r $D; done
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with: { python-version: "3.12" } # (the counter does not start with 3.14)
-      - name: The benchmark's own counter
-        run: |
-          python -m venv counter && counter/bin/pip install -q numpy "olmocr[bench] @ git+https://github.com/allenai/olmocr@f7cfe4c"
-          mkdir out; for r in before after; do
-            counter/bin/python -W ignore -m olmocr.bench.benchmark --dir olm/bench_data --candidate $r --skip_baseline --bootstrap_samples 200 > out/count-$r.txt 2>&1 || tail -5 out/count-$r.txt
-          done
-          node bench/race/pdf-count.mjs olm/bench_data out | tee -a "$GITHUB_STEP_SUMMARY"
+          node --expose-gc --no-liftoff --input-type=module <<'EOF'
+          import {readdirSync,readFileSync} from 'node:fs';
+          import {gunzipSync} from 'node:zlib';
+          import {isDeepStrictEqual as equal} from 'node:util';
+          import './base/dist/index.js';
+          import './dist/index.js';
+          import {readCounted as before} from './base/dist/page.js';
+          import {readCounted as after} from './dist/page.js';
+          const set=readdirSync('wcxb/dev/html').filter(f=>f.endsWith('.html.gz')).sort().map(f=>{
+            const url=JSON.parse(readFileSync('wcxb/dev/ground-truth/'+f.replace('.html.gz','.json'))).url||'https://example.org/';
+            return [gunzipSync(readFileSync('wcxb/dev/html/'+f)),url];
+          });
+          if(set.length!==1497)throw Error('Unexpected number of pages');
+          const med=a=>a.toSorted((x,y)=>x-y)[Math.floor(a.length/2)];
+          for(const counted of [false,true]){
+            let diff=0,bytes=0;
+            for(const [h,u] of set){
+              const a=before(h,u,{},counted),b=after(h,u,{},counted);
+              if(!equal(a,b))diff++;
+              bytes+=Buffer.byteLength(a.page.markdown);
+            }
+            if(diff)process.exitCode=1;
+            console.log('DEV',set.length,counted,diff,bytes);
+            const data=[[],[]];
+            for(let i=0;i<9;i++){
+              for(const which of i%2?[1,0]:[0,1]){
+                const read=[before,after][which];
+                global.gc();
+                let n=0;
+                const start=process.cpuUsage(),t=performance.now();
+                for(const [h,u] of set)n+=read(h,u,{},counted).page.markdown.length;
+                const took=performance.now()-t,usage=process.cpuUsage(start);
+                data[which].push([took,(usage.user+usage.system)/1000,n]);
+              }
+            }
+            for(let k=0;k<2;k++){
+              const [a,b]=data.map(s=>s.map(r=>r[k]));
+              const ratio=a.map((v,i)=>b[i]/v);
+              console.log('TIMED',counted?'counted':'uncounted',k?'cpu':'wall',med(a).toFixed(2),med(b).toFixed(2),'paired',((med(ratio)-1)*100).toFixed(2)+'%',ratio.filter(v=>v<1).length+'/9');
+            }
+          }
+          EOF
