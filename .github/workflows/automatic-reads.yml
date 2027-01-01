@@ -1,0 +1,28 @@
+name: automatic browser reads
+on:
+  push:
+    branches: [try-browser-crawl-078a]
+    paths: ["bench/automatic-reads.mjs", ".github/workflows/automatic-reads.yml"]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        places: [10, 25, 50]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Compare two builds against the same local fixtures
+        run: |
+          git worktree add -q --detach ../before f523bf0d22ab64613c7b49e770b3148ce9dafdef
+          (cd ../before && npm ci --ignore-scripts && npm run build)
+          node bench/automatic-reads.mjs ../before before ${{ matrix.places }}
+          node bench/automatic-reads.mjs . after ${{ matrix.places }}
