@@ -54,6 +54,8 @@ const shape = (properties: Record<string, object>) => ({
 /** An agent with many tools sees only their names and these words until it looks one up. */
 const FOR =
   "Coldblood reads the public web from this computer, free and without a key. Use it to get a web page, an online PDF or an Office file as clean Markdown (read_page), to read a whole website or its documentation (crawl_site), to find out what a site is built with: framework, hosting, analytics, payments, mail and DNS (inspect_site), how it gets its data: the API addresses its programs ask, WebSockets, libraries, routes (drill_site), and who stands behind it: e-mail, phone, address, people (find_contacts). It needs an address: it does not search the web.";
+const USES =
+  " What a page shows only after a click, a filter or a search: open it with open_page, then press, type, choose and scroll in it with use_page.";
 
 /** What the tools are and take. What they do stands in work.ts, under the same names. */
 const toolsOf = (here: Here): Tool[] => [
@@ -165,7 +167,8 @@ function openDoor(here: Here) {
     input: { type: "object", properties: fields, required: needs ?? ["url"], additionalProperties: false },
     ...(output && { output }),
   }));
-  const spec = enc.encode(JSON.stringify({ name: NAME, title: "Coldblood", version: VERSION, words: FOR, tools }));
+  const words = tools.some((t) => t.name === "use_page") ? FOR + USES : FOR,
+    spec = enc.encode(JSON.stringify({ name: NAME, title: "Coldblood", version: VERSION, words, tools }));
   let e: McpEngine,
     door = 0n,
     room = 0,
