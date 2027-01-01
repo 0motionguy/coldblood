@@ -50,9 +50,9 @@
     <dl class="facts"><div><dt>pages read</dt><dd data-crawl="pages">400</dd></div><div><dt>links found</dt><dd data-crawl="links">9,894</dd></div><div><dt>seconds</dt><dd data-crawl="took">3.5</dd></div></dl>
     <button type="button" class="cmd" data-copy="npx coldblood crawl https://docs.python.org/3/ --include /3/ --max 400 --out pages/"><code><i>$</i> coldblood crawl docs.python.org/3/</code><span class="said">Copy</span></button>
     <div class="beside">
-      <h3>A copy of the same site on one PC, each crawler as it comes:</h3>
-      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.2 s</dd></div><div><dt>firecrawl-blood</dt><dd>3.8 s</dd></div><div><dt>Scrapy</dt><dd>54 s</dd></div><div><dt>Crawl4AI</dt><dd>72 s</dd></div></dl>
-      <p>Each brought home 535 to 540 of the 544 pages. spider, in Rust, takes 2.0 s and keeps HTML.</p>
+      <h3>The same site in a box at GitHub, each crawler as it comes:</h3>
+      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.6 s</dd></div><div><dt>Firecrawl</dt><dd>3.9 s</dd></div><div><dt>Scrapy</dt><dd>33 s</dd></div><div><dt>Crawl4AI</dt><dd>78 s</dd></div></dl>
+      <p>Scrapy brings HTML, and so do Crawlee, in 60 s, and Spider, in 2.1 s. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All eleven, on GitHub</a></p>
     </div>
   </div>
 </section>
@@ -163,7 +163,7 @@
         <a class="all" href="https://github.com/0motionguy/coldblood/tree/main/bench"><svg data-icon="github"></svg><b>More on GitHub</b> <span>every race, with its command</span></a>
         <ul>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>35 ms</b> <span>a PDF page, 80 of 100</span> <small>IBM 1.3 s, 49</small> <small>MinerU 3.3 s, 85</small></a></li>
-          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.2 s</b> <span>a website of 544 pages</span> <small>Scrapy 54 s</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home"><b>2.6 s</b> <span>a website of 575 pages</span> <small>Scrapy 33 s</small> <small>Spider 2.1 s</small></a></li>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with"><b>789</b> <span>technologies on 60 websites</span> <small>httpx 433</small></a></li>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>API endpoints on 15 websites</span> <small>LinkFinder 312</small></a></li>
         </ul>

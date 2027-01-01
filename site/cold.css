@@ -250,7 +250,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .races .all b { grid-row: 1; text-transform: uppercase; }
 .races .all span { grid-column: 2; }
 .how { font-size: var(--text-small); max-width: 118ch; color: var(--color-thaw); }
-.how a { text-decoration: underline; text-underline-offset: 0.3em; }
+:is(.how, .beside) a { text-decoration: underline; text-underline-offset: 0.3em; }
 .how b { font-weight: 400; white-space: nowrap; }
 
 /* steady hands: a lane is a vein, the blade is the hand of the clock (hands.js), and at the end of each lane stands what came of all ten tasks */
