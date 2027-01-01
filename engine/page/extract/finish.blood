@@ -42,20 +42,8 @@ pub const ROUGH: u32 = 8
 
 /// `page`: UTF-8. `url`: its address in full.
 pub fn finished_page(page: [u8], max_nodes: u64, url: str, how: u32) -> std.bytes.Bytes {
-    let size = if how & SIZED != 0 { size_of(page) } else { 0 }
-    match opened(page, OPEN_MAILS | NO_SEAL | SAID | PAIRS) {
-        .Some(text) => answered(text.view_range(0, text.len()), max_nodes, url, how, size)
-        .None => answered(page, max_nodes, url, how, size)
-    }
-}
-
-/// How many letters JavaScript counts in the page once its mail addresses and headlines are put right, without a byte order mark.
-priv fn size_of(page: [u8]) -> u64 {
-    let mark: u64 = if has_at(page, 0, b"\xEF\xBB\xBF") { 1 } else { 0 }
-    match opened(page, OPEN_MAILS | NO_SEAL | SAID) {
-        .Some(text) => units(text.view_range(0, text.len())) - mark
-        .None => units(page) - mark
-    }
+    let p = prepared(page, OPEN_MAILS | NO_SEAL | SAID | PAIRS, how & SIZED != 0)
+    answered(page_bytes(p, page), max_nodes, url, how, p.size)
 }
 
 priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> std.bytes.Bytes {
@@ -759,21 +747,30 @@ priv fn plain_length(d: [u8]) -> u64 {
 /// The same, counted up to `most`.
 priv fn plain_units(d: [u8], most: u64) -> u64 {
     // Pictures first, then what is left of the links around them.
-    let bare = std.bytes.Bytes.with_capacity(d.len())
+    let bare = std.bytes.Bytes.new()
+    let from: u64 = 0
     let i: u64 = 0
-    while i < d.len() {
-        let end = if d[i] == '!' { past_picture(d, i, false) } else { i }
-        if end > i { i = end; continue }
-        bare.push_byte(d[i])
-        i += 1
+    loop {
+        i = std.bytes.find(d, i, d.len(), b"![")
+        if i == d.len() { break }
+        let end = past_picture(d, i, false)
+        if end == i { i += 2; continue }
+        bare.push_bytes(d[from..i])
+        from = end
+        i = end
     }
-    let s: [u8] = bare.view_range(0, bare.len())
+    if from == 0 { return words_units(d, most) }
+    bare.push_bytes(d[from..])
+    words_units(bare.view_range(0, bare.len()), most)
+}
+
+priv fn words_units(s: [u8], most: u64) -> u64 {
     let n: u64 = 0
     let gap = false
     // Where the words of the running link end, and where the text goes on behind it.
     let words = s.len()
     let behind: u64 = 0
-    i = 0
+    let i: u64 = 0
     while i < s.len() {
         if i == words { i = behind; words = s.len(); continue }
         if s[i] == '[' && words == s.len() && (i == 0 || s[i - 1] != '\\') {
