@@ -8,7 +8,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
   the CSS selectors (`css`), the numbers of names (`base`) and the base of the Markdown writer (about half of `extract`). Cut down to what reading a page once needs, and changed for speed; the tree (`dom`) keeps their shape and is written anew.
   What decides which part of a page is its content, reads names, prices and questions, puts a page right before it is read and writes the finished answer is ours.
 - [Defuddle](https://github.com/kepano/defuddle), MIT, © 2025 Steph Ango: the word lists and weights we started from in `main_content.blood`.
-- [Blood](https://github.com/anomalyco/blood) 0.0.25, its standard library, MIT, © 2026 Anomaly.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 - The named characters of the [HTML standard](https://github.com/whatwg/html), BSD 3-Clause, © WHATWG.
 
 **`wasm/paper.wasm.br`**, PDF to Markdown, written in Blood

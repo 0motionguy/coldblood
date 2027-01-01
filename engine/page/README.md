@@ -18,7 +18,7 @@ once is left out, and the tree is written anew. [NOTICES.md](../../NOTICES.md) s
 docker build -f engine/page/Dockerfile -o wasm engine      # from the root of this repository
 ```
 
-With Blood 0.0.25 on your computer, `blood check` and `blood test` work in this folder.
+With Blood 0.0.30 on your computer, `blood check` and `blood test` work in this folder.
 
 Whoever changes something here has a hard judge at hand: the 2,008 pages of [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark). Read them with the version before
 and the version after; what changes in an answer has to be meant.
