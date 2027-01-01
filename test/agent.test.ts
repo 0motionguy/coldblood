@@ -456,7 +456,9 @@ test("findings come as data as well, in the shape the tool has announced", async
     (await use("drill_site", { url: `${at}/station` })).text,
     /^http:\/\/127\.0\.0\.1:\d+\/station  HTTP 200, [^]*Next\.js[^]*\n  loading     first byte /,
   );
-  assert.deepEqual((await use("find_contacts", { url: `${at}/station` })).data.emails, [
+  const contacts = await use("find_contacts", { url: `${at}/station` });
+  assert.equal(contacts.wrong, false, contacts.text);
+  assert.deepEqual(contacts.data.emails, [
     { value: "ice@station.example", page: `${at}/station` },
   ]);
 });

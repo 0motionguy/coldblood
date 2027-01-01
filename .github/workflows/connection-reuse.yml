@@ -1,0 +1,25 @@
+name: connection reuse
+on:
+  push: { branches: [try-warm-http-078a] }
+permissions: { contents: read }
+jobs:
+  http:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "${{ matrix.node }}" }
+      - shell: bash
+        run: |
+          git worktree add --detach ../before 6ab983fca1f4be50e6ddd5e4c93564364ac03af0
+          cp test/reuse.test.ts ../before/test/reuse.test.ts
+          if node --test ../before/test/reuse.test.ts; then exit 1; fi
+          npm ci --ignore-scripts && npm run typecheck
+          node --test test/reuse.test.ts
+          node --test --test-name-pattern="findings come as data" test/agent.test.ts
