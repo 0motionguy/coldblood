@@ -10,7 +10,7 @@ const SHOWN = [
   ["coldblood-sharp", "Coldblood", "", "blood", "--sharp"],
   ["bleedability", "bleedability", "", "blood"],
   ["defuddle", "Obsidian", "Defuddle", "obsidian"],
-  ["trafilatura", "trafilatura", "used for FineWeb", "python"],
+  ["trafilatura", "trafilatura", "for FineWeb", "python"],
   ["readability", "Firefox", "Readability", "firefox"],
   ["firecrawl-blood", "Firecrawl", "firecrawl-blood", "firecrawl"],
   ["jina", "Jina AI", "Reader, a cloud", "jina"],

@@ -98,8 +98,9 @@ const files = () => {
     if (!lanes) return html;
     const [ours, ...others] = lanes,
       most = Math.max(...lanes.map((l) => l.right)),
+      named = (l) => (l.icon === "ibm" ? `<span class="unseen">${words(l.name)}</span>` : words(l.name)), // (that logo is the name)
       row = (l, i) =>
-        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${words(l.name)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
       quick = others.filter((l) => l.seconds < ours.seconds).length,
       better = others.filter((l) => l.right > ours.right).length;
     return html
@@ -119,8 +120,8 @@ const files = () => {
             .filter((l) => l.second && ["beautifulsoup", "langchain", "microsoft", "ibm", "firefox"].includes(l.icon === "python" && /Soup/.test(l.name) ? "beautifulsoup" : l.icon))
             .sort((a, b) => b.second - a.second),
           line = (l, said, n) =>
-            `<div${n === second ? ' class="us"' : ""}><dt><svg data-icon="${l.icon}"></svg>${words(l.name)}${l.tool ? ` <small>${words(l.tool)}</small>` : ""}</dt><dd>${said}</dd><svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h${((1000 * n) / second).toFixed(1)}v1H0z"/></svg></div>`;
-        return `id="beside">${[line({ ...ours, tool: "" }, `${Math.round(second)} <small>a second</small>`, second), ...beside.map((l) => line(l, `${Math.round(second / l.second)}× <small>slower</small>`, l.second))].join("")}</dl>`;
+            `<div${n === second ? ' class="us"' : ""}><dt><svg data-icon="${l.icon}"></svg>${named(l)}${l.tool ? ` <small>${words(l.tool)}</small>` : ""}</dt><dd>${said}</dd><svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h${((1000 * n) / second).toFixed(1)}v1H0z"/></svg></div>`;
+        return `id="beside">${[line({ ...ours, tool: "" }, `${Math.round(second)} <small>a second</small>`, second), ...beside.map((l) => line(l, `${Math.round(second / l.second)} <small>times slower</small>`, l.second))].join("")}</dl>`;
       })
       // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
       .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)

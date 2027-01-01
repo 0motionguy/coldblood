@@ -1226,10 +1226,11 @@ function trace(page, once = false) {
   picture.tray.mark(page);
   const those = (right) => runners.filter((_, p) => rows[p].right[page] === right).map((r) => r.name),
     few = by[page] * 2 > rows.length ? those(0) : those(1),
-    list = few.join(", ").replace(/, ([^,]*)$/, " and $1");
+    list = few.length > 3 ? "" : few.join(", ").replace(/, ([^,]*)$/, " and $1"),
+    place = pages[page].length > 60 ? `${pages[page].slice(0, 58)}…` : pages[page];
   which.replaceChildren(
     made("b", { textContent: `${by[page]} of ${rows.length}` }),
-    ` read ${pages[page]}${!list ? "" : by[page] * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`,
+    ` read ${place}${!list ? "" : by[page] * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`,
   ); // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
   which.style.transform = `translateX(${Math.max(0, Math.min(which.parentElement.offsetWidth - which.offsetWidth, end - 6)).toFixed(0)}px)`;
   thread.setAttribute(

@@ -1,6 +1,6 @@
 # Measurements
 
-Everything here was run on one PC (Ryzen 9 5950X, Windows 11, Node 22.19) on 31 December 2026 and 1 January 2027, and everything can be repeated.
+The races of the readers run in the open, on GitHub's own machines, and anybody can start them again: [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) and [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml). Everything else here was run on one PC (Ryzen 9 5950X, Windows 11, Node 22.19) on 31 December 2026 and 1 January 2027, and can be repeated as well.
 
 ## Speed
 
