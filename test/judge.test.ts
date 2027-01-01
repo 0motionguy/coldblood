@@ -71,6 +71,29 @@ test("content stays, clutter goes, hours and a telephone stay wherever they stan
   assert.ok(contentOf(wide, "Größe", facts).startsWith("# Größe\n\nÜberall liegt Schnee"), "letters of other scripts come back whole");
 });
 
+test("a bare URL at the start of the page or title does not stop the judge", () => {
+  const url = "https://example.org/some/path",
+    { rows } = traitsOf(`${url} Example bread\n\n${LONG}`, `${url} bread`, facts);
+  assert.equal(rows[2], 2, "only the words after the URL count");
+  assert.equal(rows[21], 0.5, "the title shares only the word bread");
+  for (const [text, title] of [
+    [`${url}\n\n${WHOLE}`, ""],
+    [WHOLE, "http://example.org/"],
+  ]) {
+    const out = contentOf(text, title, facts);
+    assert.ok(out.includes("gets a brick") && !out.includes("Share on Facebook"));
+  }
+});
+
+test("the teaching rows own just their bytes after the judge handles another page", () => {
+  const { rows } = traitsOf(PAGE, "How bread is made", facts);
+  assert.equal(rows.buffer.byteLength, rows.byteLength);
+  const saved = rows.slice();
+  assert.deepEqual(traitsOf(PAGE, "How bread is made", facts, 0).rows, saved);
+  contentOf(WHOLE, "", facts);
+  assert.deepEqual(rows, saved);
+});
+
 test("seventy numbers a block, where it stands, and whether it holds a fact", () => {
   const { rows, blocks } = traitsOf(PAGE, "How bread is made", facts),
     row = (i: number) => [...rows.slice(i * 73, i * 73 + 73)],

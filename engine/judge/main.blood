@@ -17,15 +17,14 @@ const FACTS: u64 = 10
 pub fn judge_traits(text: [u8], title: [u8], facts: [f32], mut out: [f32]) -> u32 {
     let page = measure(text, title)
     let row: [f32; 70] = [0.0; 70]
-    for i in 0..page.blocks.len() {
+    let fits = out.len() / (TRAITS + 3)
+    for i in 0..std.num.min(page.blocks.len(), fits) {
         traits(page, facts, i, mut row)
         let at = i * (TRAITS + 3)
-        if at + TRAITS + 3 <= out.len() {
-            for k in 0..TRAITS { out[at + k] = row[k] }
-            out[at + TRAITS] = page.blocks[i].from.to_f32()
-            out[at + TRAITS + 1] = page.blocks[i].to.to_f32()
-            out[at + TRAITS + 2] = if page.blocks[i].fact { 1.0 } else { 0.0 }
-        }
+        for k in 0..TRAITS { out[at + k] = row[k] }
+        out[at + TRAITS] = page.blocks[i].from.to_f32()
+        out[at + TRAITS + 1] = page.blocks[i].to.to_f32()
+        out[at + TRAITS + 2] = if page.blocks[i].fact { 1.0 } else { 0.0 }
     }
     page.blocks.len().to_u32()
 }
@@ -48,15 +47,26 @@ priv fn keep(text: [u8], title: [u8], facts: [f32], mut out: [u8]) -> u64 {
     }
     close_holes(page, mut stays)
     keep_heads(page, mut stays)
-    let answer = std.bytes.Bytes.with_capacity(text.len())
+    // Size first so a short buffer stays untouched. A closing fence can add an extra newline.
+    let size: u64 = 0
     for i in 0..page.blocks.len() {
-        let b = page.blocks[i]
         if !stays[i] { continue }
-        if answer.len() > 0 { answer.push_str("\n\n") }
-        answer.push_bytes(text[b.from..b.to])
+        if size > 0 { size += 2 }
+        size += page.blocks[i].to - page.blocks[i].from
     }
-    if answer.len() <= out.len() { let _ = out.copy_bytes(answer) }
-    answer.len()
+    if size > out.len() { return size }
+    let at: u64 = 0
+    for i in 0..page.blocks.len() {
+        if !stays[i] { continue }
+        if at > 0 {
+            out[at] = '\n'
+            out[at + 1] = '\n'
+            at += 2
+        }
+        let b: view Block = page.blocks[i]
+        at += std.slice.copy_bytes(mut out[at..], text[b.from..b.to])
+    }
+    at
 }
 
 /// Small blocks in a row are a menu, a list of prices or of hours. One that would go from their middle comes back when most of those around it stay: a list with
@@ -124,7 +134,9 @@ priv fn best_bar(page: Page, said: Vec<f32>) -> f32 {
                 all += page.blocks[i].words
             }
         }
-        reach = 2.0 * hit / (if all + good > 1.0 { all + good } else { 1.0 })
+        let next = 2.0 * hit / (if all + good > 1.0 { all + good } else { 1.0 })
+        if next == reach { break }
+        reach = next
     }
     let bar = reach / 2.0
     if bar >= top { top * 0.999 } else { bar }
@@ -497,7 +509,7 @@ priv fn count(d: [u8], mut b: Block, mut low: Low) {
             line_said = true
             if !in_word {
                 if c == 'h' && (stands(d, i, end, b"http://") || stands(d, i, end, b"https://")) {
-                    while i < end && !blank(d[i]) && d[i] != ')' && i != link_end { i += 1 }
+                    while i < end && !blank(d[i]) && d[i] != ')' && (link_end == 0 || i != link_end) { i += 1 }
                     continue
                 }
                 words += 1

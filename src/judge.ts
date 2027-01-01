@@ -64,18 +64,19 @@ export function factsOf(page: Pick<Page, "url" | "meta" | "data">, letters: numb
   );
 }
 
-function ask(
+function ask<T>(
   what: "judge_traits" | "judge_keep",
   markdown: string,
   title: string,
   facts: Float32Array,
   floats: number,
-): { n: number; bytes: ArrayBuffer } {
+  read: (n: number, bytes: Uint8Array) => T,
+): T {
   try {
     const e = (live ??= start<JudgeEngine>("judge", 256 * 1024 * 1024, WORK)),
       text = enc.encode(markdown),
       head = enc.encode(title.slice(0, 500)),
-      room = floats ? floats * 4 : text.length + 16,
+      room = what === "judge_traits" ? floats * 4 : text.length + 16,
       all = room + facts.length * 4 + text.length + head.length + 16;
     e.work_left.value = WORK;
     const at = e.blood_alloc(all, 16) >>> 0;
@@ -88,11 +89,12 @@ function ask(
     new Float32Array(b, f, facts.length).set(facts);
     new Uint8Array(b, t, text.length).set(text);
     new Uint8Array(b, h, head.length).set(head);
-    const n = e[what](t, text.length, h, head.length, f, facts.length, out, floats || room) >>> 0,
-      bytes = e.memory.buffer.slice(out, out + room);
+    const n = e[what](t, text.length, h, head.length, f, facts.length, out, floats || room) >>> 0;
+    // The call may grow memory. Read the answer from the new buffer before freeing it.
+    const answer = read(n, new Uint8Array(e.memory.buffer, out, room));
     e.blood_free(at, all);
     if (e.memory.buffer.byteLength > KEEP_BYTES) live = undefined;
-    return { n, bytes };
+    return answer;
   } catch (cause) {
     live = undefined;
     throw cause;
@@ -100,11 +102,12 @@ function ask(
 }
 /** For teaching: 70 numbers for each block, where it begins and ends in the text's bytes, and whether it holds a fact. */
 export function traitsOf(markdown: string, title: string, facts: Float32Array, guess = 200): { rows: Float32Array; blocks: number } {
-  const { n, bytes } = ask("judge_traits", markdown, title, facts, guess * 73);
-  return n > guess ? traitsOf(markdown, title, facts, n) : { rows: new Float32Array(bytes, 0, n * 73), blocks: n };
+  const result = ask("judge_traits", markdown, title, facts, guess * 73, (n, bytes) =>
+    n > guess ? n : { rows: new Float32Array(bytes.buffer, bytes.byteOffset, n * 73).slice(), blocks: n },
+  );
+  return typeof result === "number" ? traitsOf(markdown, title, facts, result) : result;
 }
 /** The blocks that are content, as Markdown. */
 export function contentOf(markdown: string, title: string, facts: Float32Array): string {
-  const { n, bytes } = ask("judge_keep", markdown, title, facts, 0);
-  return n > bytes.byteLength ? markdown : dec.decode(new Uint8Array(bytes, 0, n));
+  return ask("judge_keep", markdown, title, facts, 0, (n, bytes) => (n > bytes.byteLength ? markdown : dec.decode(bytes.subarray(0, n))));
 }
