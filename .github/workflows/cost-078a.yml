@@ -39,8 +39,9 @@ jobs:
             cp "$mode.br" wasm/page.wasm.br
             here="$PWD/dist"
             if [[ $mode == merged ]]; then here="$PWD/dist-merged"; fi
-            mkdir -p "samples-$mode"
-            docker run --rm --network race --cpuset-cpus 1-3 --memory 6g --shm-size 1g --pids-limit 3000 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=3g,mode=1777,exec -v "$race:/race:ro" -v "$PWD/samples-$mode:/profiles" -v "$here:/coldblood/dist:ro" -v "$PWD/wasm:/coldblood/wasm:ro" -v "$PWD/package.json:/coldblood/package.json:ro" "$image" node /race/sample.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge > current.json
+            grep -- '--cpu-prof' "$race/sample.mjs"
+            docker run --rm --network race --cpuset-cpus 1-3 --memory 6g --shm-size 1g --pids-limit 3000 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=3g,mode=1777,exec -v "$race:/race:ro" --tmpfs /profiles:size=256m,mode=1777 -v "$PWD/bench/cost.mjs:/metrics.mjs:ro" -v "$here:/coldblood/dist:ro" -v "$PWD/wasm:/coldblood/wasm:ro" -v "$PWD/package.json:/coldblood/package.json:ro" "$image" sh -ec 'node /race/sample.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge > /tmp/current.json
+              node /metrics.mjs /profiles "$1" >&2
+              cat /tmp/current.json' sh "$mode" > current.json
             node -e 'const r=require("./current.json"); console.log("FILES",process.argv[1],r.code,r.took_ms,r.processor_s,r.memory_mb,r.files,r.right,r.obeys_robots); if(r.code||!r.obeys_robots||!r.files)throw Error(r.said);' "$mode"
-            node bench/cost.mjs "samples-$mode" "$mode"
           done
