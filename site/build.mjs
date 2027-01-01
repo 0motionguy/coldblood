@@ -100,7 +100,7 @@ const files = () => {
       most = Math.max(...lanes.map((l) => l.right)),
       named = (l) => (l.icon === "ibm" ? `<span class="unseen">${words(l.name)}</span>` : words(l.name)), // (that logo is the name)
       row = (l, i) =>
-        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+        `<li${i ? (l.tool.length > 16 ? ' class="long"' : "") : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
       better = others.filter((l) => l.right > ours.right);
     if (better.length) throw new Error(`the words on the page do not know that ${better[0].name} loses less`);
     return html
