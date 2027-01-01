@@ -36,12 +36,12 @@ pub fn door_take(door: u64, mut buffer: [u8], bytes: u32) -> u32 {
     handed(door, move d, mut buffer)
 }
 
-/// What a tool had to say: a text, and behind a zero byte the same as JSON when there is some. `wrong`: it went wrong, and the text says why.
+/// What a tool had to say: a text of so many bytes, and behind it the same as JSON when there is some. `wrong`: it went wrong, and the text says why.
 @export("door_give")
-pub fn door_give(door: u64, mut buffer: [u8], bytes: u32, no: u64, wrong: u32) -> u32 {
+pub fn door_give(door: u64, mut buffer: [u8], bytes: u32, text: u32, no: u64, wrong: u32) -> u32 {
     let d = std.hot.box_take<Door>(door)
     d.said.clear()
-    d.give(buffer[..bytes], no, wrong != 0)
+    d.give(buffer[..text], buffer[text..bytes], no, wrong != 0)
     handed(door, move d, mut buffer)
 }
 
@@ -97,6 +97,8 @@ fn opened(spec: std.json.Value) -> Door fails { mcp.Error } {
     config.instructions = .Some(text_of(spec, "words"))
     // (the tools change with a new version of the program and never while it runs)
     config.cache = mcp.CachePolicy { ttl: .Some(std.time.millis(3_600_000)), scope: .Public }
+    // (the core turns the 65th call at the same moment away)
+    config.max_in_flight = 10_000
     let catalog = mcp.Catalog.new(tools: move tools)?
     let session = mcp.Session.new(move config, move catalog)?
     Door { session, tools: known, running: [], next: 1, said: std.bytes.Bytes.new() }
@@ -203,16 +205,15 @@ fn Door.place_of(d: Door, no: u64) -> Option<u64> {
     .None
 }
 
-fn Door.give(mut d: Door, answer: [u8], no: u64, wrong: bool) {
+fn Door.give(mut d: Door, text: [u8], data: [u8], no: u64, wrong: bool) {
     let .Some(i) = d.place_of(no) else { return }
     let id = d.running[i].id
-    let parts = (std.bytes.to_str(answer) ?? "").split("\u{0}")
-    let text = parts[0].clone()
+    let words = std.bytes.to_str(text) ?? ""
     if wrong {
-        let _ = d.session.reply_tool(id, mcp.Tool.Result.error(text))
+        let _ = d.session.reply_tool(id, mcp.Tool.Result.error(words))
     } else {
-        let result = mcp.Tool.Result.text(with_notes(text, d.running[i].notes))
-        if parts.len() > 1 { result.structured = (try mcp.JsonValue.parse(parts[1])).ok() }
+        let result = mcp.Tool.Result.text(with_notes(words, d.running[i].notes))
+        if data.len() > 0 { result.structured = (try mcp.JsonValue.parse(std.bytes.to_str(data) ?? "")).ok() }
         let _ = d.session.reply_tool(id, move result)
     }
     d.running.retain { r => r.no != no }
@@ -239,4 +240,71 @@ fn Door.drain(mut d: Door, own: Option<str>) {
         else { d.said.push_bytes(m.bytes) }
         d.said.push_byte('\n')
     }
+}
+
+/// A server with one tool, for the tests.
+priv fn tried() -> Door fails { mcp.Error } {
+    let spec = "{\"name\":\"cold\",\"title\":\"Cold\",\"version\":\"1\",\"words\":\"for reading\",\"tools\":[{\"name\":\"read\",\"title\":\"Read\",\"description\":\"reads\",\"input\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"most\":{\"type\":\"integer\",\"default\":10,\"minimum\":1,\"maximum\":200}},\"required\":[\"url\"],\"additionalProperties\":false}}]}"
+    opened(std.json.Value.parse(spec) ?? .Null)?
+}
+
+priv fn hears(mut d: Door, line: str) -> str {
+    d.said.clear()
+    d.take(line)
+    std.bytes.to_str(d.said) ?? ""
+}
+
+priv fn gets(mut d: Door, text: str, data: str, no: u64, wrong: bool) -> str {
+    d.said.clear()
+    d.give(text, data, no, wrong)
+    std.bytes.to_str(d.said) ?? ""
+}
+
+priv fn call(id: str, args: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":$args}}" }
+
+test "each standard is greeted in its own name, and somebody who never greets is answered" {
+    for version in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] {
+        let d = tried()?
+        let said = hears(mut d, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$version\"}}")
+        assert said.starts_with("<") && said.contains("\"protocolVersion\":\"$version\"")
+    }
+    let d = tried()?
+    assert hears(mut d, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}") == "<{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":7}\n"
+    assert hears(mut d, "nonsense").contains("-32700")
+    assert hears(mut d, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == ""
+}
+
+test "a question of July 2026 that lacks its version is told so, by its own number" {
+    let d = tried()?
+    let said = hears(mut d, "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/clientCapabilities\":{}}}}")
+    assert said.contains("\"id\":\"a\"") && said.contains("-32602") && said.contains("protocolVersion")
+}
+
+test "a tool starts with what was meant, its answer carries the note and the data, and a zero in its text ends nothing" {
+    let d = tried()?
+    assert hears(mut d, call("1", "{\"url\":\"a\",\"most\":\"300\"}")) == "!{\"no\":1,\"tool\":\"read\",\"with\":{\"url\":\"a\",\"most\":200}}\n"
+    let said = gets(mut d, "# Head\n\none\u{0}two", "{\"x\":1}", 1, false)
+    assert said.contains("# Head\\nNote: `most` goes up to 200.\\n\\none\\u0000two")
+    assert said.contains("\"structuredContent\":{\"x\":1}")
+    assert gets(mut d, "once more", "", 1, false) == ""
+}
+
+test "what cannot be meant starts nothing, and what went wrong is told as wrong" {
+    let d = tried()?
+    let said = hears(mut d, call("1", "{\"url\":5}"))
+    assert said.starts_with("<") && said.contains("`url` has to be a text") && said.contains("\"isError\":true")
+    let _ = hears(mut d, call("2", "{\"url\":\"a\"}"))
+    assert gets(mut d, "no connection", "", 1, true).contains("\"isError\":true")
+}
+
+test "a call that was called off is stopped and gets no answer" {
+    let d = tried()?
+    let _ = hears(mut d, call("\"x\"", "{\"url\":\"a\"}"))
+    assert hears(mut d, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"x\"}}") == "-1\n"
+    assert gets(mut d, "late", "", 1, false) == ""
+}
+
+test "two hundred calls at once are all started" {
+    let d = tried()?
+    for i in 1u64..201 { assert hears(mut d, call("$i", "{\"url\":\"a\"}")).starts_with("!{\"no\":$i,") }
 }

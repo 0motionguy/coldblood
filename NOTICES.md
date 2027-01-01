@@ -45,7 +45,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/mcp.wasm.br`**, what agents say and are answered, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.28, MIT, © 2026 Anomaly: its core for the Model Context Protocol (`pkg/mcp` with `pkg/jsonrpc`), unchanged, and its standard library. The way in and what is made of a tool's arguments (`engine/mcp`) are ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, MIT, © 2026 Anomaly: its core for the Model Context Protocol (`pkg/mcp` with `pkg/jsonrpc`), unchanged, and its standard library. The way in and what is made of a tool's arguments (`engine/mcp`) are ours.
 
 **`bench/`**, the measurements (not in the npm package)
 
