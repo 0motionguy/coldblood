@@ -1,0 +1,48 @@
+name: page memory and output
+on:
+  push: { branches: [try-pages-pack-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Build the release module
+        run: |
+          docker build --progress=plain -o wasm -f engine/page/Dockerfile engine
+          wc -c wasm/page.wasm.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: page-trial, path: wasm/page.wasm.br, retention-days: 3 }
+      - name: Same data and host
+        run: |
+          git worktree add --detach before 76206a124945349373915f5abb41a6e3d047ef96
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Raw Wasm and whole pages
+        run: |
+          git show 50cf9641c8d57bc2ad60a5a62b95b6d004a2f591:bench/reader-bytes.mjs | sed 's/"base","text","links","direct","dense"/"base","fresh"/' > bench/reader-bytes.mjs
+          git show 50cf9641c8d57bc2ad60a5a62b95b6d004a2f591:bench/page-pairs.mjs > bench/page-pairs.mjs
+          cp before/wasm/page.wasm.br base.br
+          cp wasm/page.wasm.br fresh.br
+          node --no-liftoff --expose-gc bench/reader-bytes.mjs
+          node --expose-gc --no-liftoff bench/page-pairs.mjs
+      - name: Count equality on the holdout without inspecting individual pages
+        run: |
+          sed -e 's@wcxb/dev/@wcxb/test/@g' -e '/^for(const o of /,$d' bench/page-pairs.mjs > bench/holdout-equal.mjs
+          cat >> bench/holdout-equal.mjs <<'EOF'
+          if(dev.length!==511)throw Error("Expected 511 pages");
+          for(const o of [{},{sharp:true},{foot:true}])same(dev,"holdout",o);
+          same(dev,"unscored",{},false);
+          EOF
+          node --no-liftoff bench/holdout-equal.mjs
+      - run: node --test test/coldblood.test.ts test/limits.test.ts
