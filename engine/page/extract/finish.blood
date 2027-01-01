@@ -652,13 +652,12 @@ priv fn row_end(d: [u8], at: u64, fences: [Fence], mut next: u64) -> u64 {
 }
 
 /// What the last touch has to do: whether it has a headline of its own, blanks at the end of a line or too many empty ones, maybe a link to nowhere, maybe letters that draw nothing.
-priv fn touch_for(d: [u8], fences: [Fence]) -> u32 {
+priv fn touch_for(d: [u8]) -> u32 {
     let n = d.len()
     let need: u32 = if n > 1 && d[0] == '#' && blank_at(d, 1) > 0 { HEADED } else { 0 }
     let at: u64 = 0
-    let next: u64 = 0
     loop {
-        let e = row_end(d, at, fences, mut next)
+        let e = std.bytes.find_byte(d, at, n, '\n')
         if e == n { break }
         if e > 0 && (d[e - 1] == ' ' || d[e - 1] == '\t') { need |= UNTIDY }
         if e + 2 < n {
@@ -676,11 +675,11 @@ priv fn touch_for(d: [u8], fences: [Fence]) -> u32 {
 /// line, nothing around it. Nearly all of it is so already, and then nothing is copied.
 priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = move md
-    let need = touch_for(out.view_range(0, out.len()), fences)
+    let need = touch_for(out.view_range(0, out.len()))
     let name = headline_of(h1)
     if !name.is_empty() && need & HEADED == 0 {
         out = with_headline(out.view_range(0, out.len()), name, mut fences)
-        need |= touch_for(name, [])
+        need |= touch_for(name)
     }
     if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own, mut fences) }
     if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len()), fences) }
@@ -951,6 +950,22 @@ priv fn last_touch(md: str, h1: str) -> str {
     d.push_str(md)
     let fences: Vec<Fence> = []
     at_last(d, h1, "https://a.org/b?c#d", mut fences).into_str_lossy()
+}
+
+test "moving a headline and shortening an earlier link leave the sample intact" {
+    let example = "````md\n## T\nx  \n\n\n```\n[l](https://a.org/#)\n````"
+    for first in ["## T\n\n", ""] {
+        let d = std.bytes.Bytes.new()
+        d.push_str(first)
+        d.push_str("[before](https://a.org/#)  \n\n")
+        let start = d.len() + 6
+        d.push_str(example)
+        let fences: Vec<Fence> = []
+        fences.push(Fence { start, end: d.len() })
+        d.push_str("\n\n[after](https://a.org/#)  \n")
+        let md = at_last(d, "T", "https://a.org/", mut fences).into_str_lossy()
+        assert md == "# T\n\nbefore\n\n${example}\n\nafter"
+    }
 }
 
 test "the last touch on the Markdown" {
