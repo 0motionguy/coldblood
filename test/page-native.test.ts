@@ -2,7 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/engines.ts";
 import { pageTold } from "../src/engine.ts";
-import { plain, type Page } from "../src/page.ts";
+import { plain, readPage, type Page } from "../src/page.ts";
+
+test("restoring a missing headline skips hidden headings and hidden ancestors", () => {
+  const article = `<main><article><p>${"Example coverage of international standards. ".repeat(16)}</p></article></main>`;
+  for (const head of ["<h1 hidden>Obsolete title</h1>", '<div style="display:none"><h1>Obsolete title</h1></div>']) {
+    assert.equal(readPage(head + article).markdown, readPage(article).markdown);
+    assert.match(readPage(head + "<h1>Current title</h1>" + article).markdown, /^# Current title/);
+  }
+});
+
+test("links keep their visible text or a name supplied for an icon or picture", () => {
+  const html = `<main>
+    <a href="/one" aria-label="Other">Get<br>started</a>
+    <a href="/two" aria-label="  Read   the guide "><svg></svg></a>
+    <a href="/three" title="Other"><img alt=""><img alt="Download PDF"></a>
+    <a href="/four" title="Top of page"></a>
+    <a href="/five" aria-label="icon-next" title="Next"></a>
+    <a href="/six"><img alt="Other">Real text</a>
+    <a href="/seven" aria-label="${"雪".repeat(199)}📘"></a>
+    <a href="/eight" aria-label="https://example.org/"></a>
+  </main>`;
+  const labels = readPage(html, "https://example.org/").links.map((link) => link.text);
+  assert.deepEqual(labels, ["Get started", "Read the guide", "Download PDF", "Top of page", "Next", "Real text", "雪".repeat(199), ""]);
+});
 
 test("the judge measures repaired text before XHTML expansion without repeating the repairs", () => {
   const labels = Array.from({ length: 32 }, (_, i) => "Standard " + i + " \u{1f4d6}"),

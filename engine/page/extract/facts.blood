@@ -265,6 +265,10 @@ priv fn can_press(k: [ClassFlag], doc: dom.Document, n: base.NodeId) -> bool {
     let a = doc.nodes[n.ix].name
     if a == base.atom.LINK { return false }
     if doc.nodes[n.ix].first.is_none() && !(a == base.atom.BUTTON || a == base.atom.INPUT || doc.has_attr(n, base.atom.ARIA_LABEL)) { return false }
+    outside_hidden_box(k, doc, n)
+}
+
+priv fn outside_hidden_box(k: [ClassFlag], doc: dom.Document, n: base.NodeId) -> bool {
     let at = n
     for _ in 0..60 {
         if at.is_none() { return true }

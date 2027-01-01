@@ -230,7 +230,10 @@ priv fn read_answer(mut doc: dom.Document, own: str, rough: bool) -> Answer {
             if canonical.is_none() && has_token(attr_lower(doc, n, base.atom.REL, mut kept), "canonical") && !attr_or(doc, n, base.atom.HREF).is_empty() { canonical = n }
         } else if a == base.atom.HTML { lang = base.own(attr_or(doc, n, base.atom.LANG)) }
         else if a == base.atom.TITLE { if !titled { titled = true; title = collapse(doc.text_content(n)) } }
-        else if a == base.atom.H1 { if !headed { headed = true; h1 = short_text(doc, n, 800) } }
+        else if a == base.atom.H1 && !headed && outside_hidden_box(f.flags, doc, n) {
+            h1 = short_text(doc, n, 800)
+            headed = !h1.is_empty()
+        }
         at = if inside { doc.next_in(n, doc.root) } else { doc.next_skipping(n, doc.root) }
     }
     let told: u32 = if links.odd > 0 { TOLD_ODD_LINKS } else { 0 }
@@ -317,7 +320,7 @@ priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, par
     l.places.push((from.to_u32(), to.to_u32()))
     l.slots[at] = l.places.len().to_u32()
     if done { l.of[n.ix] = l.slots[at] }
-    gather_text(doc, n, 800, mut l.text)
+    gather_text(doc, n, 800, mut l.text, true)
     l.json.push_str("\",\"text\":")
     let end = first_units(l.text.bytes.view_range(0, l.text.bytes.len()), 200)
     std.json.push_str_bytes(mut l.json, l.text.bytes.view_range(0, end))
