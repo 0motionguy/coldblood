@@ -26,7 +26,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/site.wasm.br`**, what a website is built with and who stands behind it, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly. The source in `engine/site` and the list of signs (`src/signs.ts`) are ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/site` and the list of signs (`src/signs.ts`) are ours.
 
 **`wasm/places.wasm.br`**, where words stand in a program, written in Blood
 
