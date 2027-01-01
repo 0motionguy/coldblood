@@ -11,7 +11,7 @@ const MAX_NODES: u64 = 400_000
 @export("page_read")
 pub fn page_read(mut page: [u8], bytes: u32, url: [u8], how: u32) -> u32 {
     let answer = extract.finished_page(page[..bytes], MAX_NODES, std.bytes.to_str(url) ?? "", how)
-    give(answer.view_range(0, answer.len()), mut page)
+    answer.give(mut page)
 }
 
 /// The page as text, with those of the repairs that are `asked` for (extract.opened); 0 when it stays as it is.
