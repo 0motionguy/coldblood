@@ -1763,7 +1763,7 @@ const EXAMPLES = [
     name: "A crypto standard, PDF",
     file: "fips203.pdf",
     says: "NIST FIPS 203, PDF",
-    more: "olmOCR-bench, 236 unseen pages with text: 79.9 of 100. bloodparse, whose reader is in it, 73.0.",
+    more: "olmOCR-bench, 236 unseen pages with text: 80.0 of 100. bloodparse, whose reader is in it, 73.0.",
     raw: (t) => t.indexOf("stream"),
     out: (t) => t.search(/^Table 2\. .*\n\|/m),
   },

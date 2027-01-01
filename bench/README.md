@@ -18,48 +18,48 @@ One core, best and middle of seven runs, without the time it takes to fetch the 
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79.3 ms | 86.1 ms |
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82.3 ms | 95.6 ms |
 
-Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53107144016)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
+Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53119746542)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
 
 | Reader | Pages a second | Right of 511 |
 |---|---:|---:|
-| bloodstream, `minimal: true` | 3,690 | 363 |
-| firecrawl-blood (Firecrawl) | 819 | 383 |
-| **Coldblood** | 756 | 418 |
-| **Coldblood, `--sharp`** | 578 | 425 |
-| bleedability | 106 | 422 |
-| Beautiful Soup, `get_text()` | 72 | 247 |
-| LangChain, `Html2TextTransformer` | 50 | 253 |
-| html2text | 44 | 251 |
-| trafilatura, `favor_recall=True` | 38 | 401 |
-| MarkItDown (Microsoft) | 18 | 251 |
-| Docling (IBM) | 8.7 | 306 |
-| Crawl4AI, `fit_markdown` | 8.2 | 346 |
-| Unstructured | 6.0 | 325 |
-| Defuddle (Obsidian) | 4.8 | 409 |
-| Readability (Mozilla, Firefox's reader) with Turndown | 4.7 | 387 |
-| pandoc, without raw HTML | 3.8 | 324 |
+| bloodstream, `minimal: true` | 4,551 | 363 |
+| firecrawl-blood (Firecrawl) | 969 | 383 |
+| **Coldblood** | 967 | 418 |
+| **Coldblood, `--sharp`** | 711 | 425 |
+| bleedability | 141 | 422 |
+| Beautiful Soup, `get_text()` | 91 | 247 |
+| LangChain, `Html2TextTransformer` | 63 | 253 |
+| html2text | 52 | 251 |
+| trafilatura, `favor_recall=True` | 52 | 401 |
+| MarkItDown (Microsoft) | 22 | 251 |
+| Docling (IBM) | 11 | 306 |
+| Crawl4AI, `fit_markdown` | 11 | 346 |
+| Unstructured | 7.3 | 325 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 6.1 | 387 |
+| Defuddle (Obsidian) | 6.0 | 409 |
+| pandoc, without raw HTML | 3.5 | 324 |
 
 The page of this project reads the same twelve on the cores of your own machine and tells you the number.
 
 ## Bringing a whole website home
 
-**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53110951751) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
+**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53120021315) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
 
 | Crawler | Version | Hands over | As it comes | Requests at once then | At most 16 at once | Pages | Right of 518 | Processor time | Memory |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.6 s | 168 MB |
-| **Coldblood** | 0.2.0 | Markdown | 2.6 s | 16 | 2.6 s | 575 | 515 | 4.2 s | 311 MB |
-| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 0.9 s | 43 MB |
-| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 4.7 s | 10 | 3.7 s | 576 | 515 | 8.5 s | 147 MB |
-| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 24 s | 8 | 24 s | 575 | 515 | 18.1 s | 186 MB |
-| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 34 s | 1 | 3.3 s | 574 | 514 | 7.4 s | 190 MB |
-| wget, recursive | 1.25 | HTML | 41 s | 1 |  | 575 | 515 | 9.4 s | 13 MB |
-| Scrapy with html2text | 2.20.0 | Markdown | 42 s | 8 | 44 s | 575 | 515 | 34.7 s | 179 MB |
-| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 59 s | 10 | 59 s | 575 | 515 | 21.1 s | 1,127 MB |
-| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 66 s | 5 | 51 s | 575 | 515 | 48.4 s | 495 MB |
-| Crawl4AI, with its browser | 0.9.7 | Markdown | 216 s | 212 | 184 s | 574 | 514 | 453.0 s | 831 MB |
+| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.4 s | 169 MB |
+| **Coldblood** | 0.2.1 | Markdown | 2.4 s | 16 | 2.4 s | 575 | 515 | 3.4 s | 270 MB |
+| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 0.8 s | 35 MB |
+| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 4.6 s | 10 | 3.4 s | 576 | 515 | 7.8 s | 143 MB |
+| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 22 s | 8 | 23 s | 575 | 515 | 14.1 s | 183 MB |
+| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 34 s | 1 | 3.1 s | 574 | 514 | 6.6 s | 191 MB |
+| Scrapy with html2text | 2.20.0 | Markdown | 37 s | 8 | 38 s | 575 | 515 | 27.8 s | 197 MB |
+| wget, recursive | 1.25 | HTML | 40 s | 1 |  | 575 | 515 | 8.3 s | 13 MB |
+| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 59 s | 10 | 58 s | 575 | 515 | 19.5 s | 1,125 MB |
+| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 60 s | 5 | 46 s | 575 | 515 | 41.2 s | 496 MB |
+| Crawl4AI, with its browser | 0.9.7 | Markdown | 184 s | 358 | 159 s | 574 | 514 | 343.6 s | 835 MB |
 
-AMD EPYC 9V45 96-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to.
+AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 
@@ -85,26 +85,26 @@ The page plays the middle take back. At home the line decides: the same crawl ha
 
 [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (Allen Institute for AI) puts questions to what a reader makes of a PDF page: does this sentence stand there, does this one come before that one, which cell is to the left of 17.3, and does the page's head stay out. Its counter is its own (`olmocr.bench.benchmark`, at commit f7cfe4c), and so is the mean of the parts.
 
-**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53107147533) of 1 January 2027, in per cent of 1,059 questions answered right:
+**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53119749625) of 1 January 2027, in per cent of 1,059 questions answered right:
 
 | Reader | Version | 236 pages with text | All 256 | Heads and feet | Small text | Columns | Tables | A page with text takes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 2.7 s |
-| **Coldblood** | 0.2.0 | 79.9 | 77.8 | 72.1 | 83.3 | 81.7 | 82.4 | 31 ms |
-| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 484 ms |
-| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 70 ms |
-| pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 5 ms |
-| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 319 ms |
-| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 2.7 s |
-| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 6 ms |
-| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 19 ms |
-| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 48 ms |
-| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 209 ms |
-| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 87 ms |
+| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 3.2 s |
+| **Coldblood** | 0.2.1 | 80.0 | 77.9 | 72.1 | 83.3 | 82.1 | 82.4 | 40 ms |
+| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 497 ms |
+| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 115 ms |
+| pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 6 ms |
+| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 330 ms |
+| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 1.6 s |
+| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 9 ms |
+| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 24 ms |
+| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 61 ms |
+| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 208 ms |
+| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 63 ms |
 
-None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, 79.1, 79.5, and now 79.9. 20 of them are pictures without a letter.
+None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, 79.1, 79.5, 79.9, and now 80.0. 20 of them are pictures without a letter.
 
-MinerU reads better, with neural networks that look at every page, and takes 88 times as long here. Coldblood looks only at pages that are pictures, 2.3 s each. Two of the 236 with text are scans with a line stamped on them and are looked at as well, 1 and 3 s; the other 234 take 17 ms each, and 31 ms is the mean of all. Where a program is started anew for each page, its time holds that start. The answers are the same in every run; the times are not, for GitHub hands out machines of several kinds: the same reader has taken twice as long in another run.
+MinerU reads better, with neural networks that look at every page, and takes 80 times as long here. Coldblood looks only at pages that are pictures, 3.1 s each. Two of the 236 with text are scans with a line stamped on them and are looked at as well, 1 and 4 s; the other 234 take 20 ms each, and 40 ms is the mean of all. Where a program is started anew for each page, its time holds that start. The answers are the same in every run; the times are not, for GitHub hands out machines of several kinds: the same reader has taken twice as long in another run.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home
 
@@ -166,27 +166,27 @@ node bench/doors.mjs count kept/ katana=katana/ draw=40
 
 [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) is a public benchmark of 2,008 web pages with their content marked by hand: articles, documentation, forums, products, listings. These are its 511 test pages and its own formula: the words a reader found against the words that belong to the content (F1).
 
-**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53107144016) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
+**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53119746542) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
 
 | Reader | Version | F1 | Precision | Words kept | Right of 511 | All 511 in | Of the twelve pages a second |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.2.0 | 0.888 | 0.846 | 0.974 | 425 | 0.86 s | 578 |
-| bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 3.3 s | 106 |
-| **Coldblood** | 0.2.0 | 0.881 | 0.833 | 0.979 | 418 | 0.69 s | 756 |
-| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 9.7 s | 38 |
-| Defuddle (Obsidian) | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 66 s | 4.8 |
-| firecrawl-blood (Firecrawl) | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.68 s | 819 |
-| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 68 s | 4.7 |
-| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.15 s | 3,690 |
-| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 42 s | 8.2 |
-| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 70 s | 3.8 |
-| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 94 s | 6.0 |
-| Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 39 s | 8.7 |
-| MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 24 s | 18 |
-| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 8.7 s | 50 |
-| html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 9.5 s | 44 |
-| Jina Reader, a cloud |  | 0.715 | 0.607 | 0.973 | 254 | 214 s |  |
-| Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 6.1 s | 72 |
+| **Coldblood, `--sharp`** | 0.2.1 | 0.888 | 0.846 | 0.974 | 425 | 0.70 s | 711 |
+| bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 2.5 s | 141 |
+| **Coldblood** | 0.2.1 | 0.881 | 0.833 | 0.979 | 418 | 0.57 s | 967 |
+| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 7.5 s | 52 |
+| Defuddle (Obsidian) | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 53 s | 6.0 |
+| firecrawl-blood (Firecrawl) | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.62 s | 969 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 56 s | 6.1 |
+| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.12 s | 4,551 |
+| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 34 s | 11 |
+| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 72 s | 3.5 |
+| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 77 s | 7.3 |
+| Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 31 s | 11 |
+| MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 16 s | 22 |
+| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 6.6 s | 63 |
+| html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 8.0 s | 52 |
+| Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 4.8 s | 91 |
+| Jina Reader, a cloud |  | 0.712 | 0.604 | 0.971 | 253 | 189 s |  |
 
 The seconds are for the reading alone, out of memory. The last column is one core over the twelve pages of the speed test, the best time of each. A cloud's time holds the way there and back. The last ones in the table turn the whole page into text and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count.
 
