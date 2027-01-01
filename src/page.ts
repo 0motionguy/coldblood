@@ -1,6 +1,7 @@
 // HTML in, clean Markdown out. All of that is the work of the sealed engine (engine/page). What stands here is what only its host can do: an address that is written in an unusual way goes
 // through the platform's own URL parser, and of a page that was made to break the engine at least the bare words come back.
 import { LARGE_WORK, LEFT, OPEN, opened, pageTold, TooMuchWork, WORK } from "./engine.ts";
+import { discover } from "./attachments.ts";
 import { footLines } from "./foot.ts";
 import { contentOf, factsOf } from "./judge.ts";
 import { shown } from "./look.ts";
@@ -12,6 +13,9 @@ export type Page = {
   /** The content as Markdown. */
   markdown: string;
   links: Link[];
+  /** Discovered files only. Each actual read has a result of its own. */
+  attachments?: Link[];
+  attachmentNote?: string;
   /** What the page says about itself: description, og:image, canonical, language and so on. */
   meta: Record<string, string>;
   /** The page's own data blocks (JSON-LD). */
@@ -35,6 +39,8 @@ export const plain = (md: string): string =>
     .trim();
 
 export type PageOptions = {
+  /** List linked files, embedded documents and pictures in the content. */
+  attachments?: boolean;
   /** Also the lines of the page's head and foot with hours, a phone, a mail or an address that stand nowhere else, at the end of the Markdown. Costs about as much again as the page itself. */
   foot?: boolean;
   /** Less clutter: a small model, taught on pages marked by hand, goes over the content once more. For articles, guides and threads: of a long list it takes entries for clutter. Telephones, mail addresses, hours and prices stay. */
@@ -50,7 +56,7 @@ export function readCounted(html: string | Uint8Array, own: string, o: PageOptio
   let page: Page,
     letters = -1,
     size = 0;
-  const how = { counted, sized: !!o.sharp };
+  const how = { counted, sized: !!o.sharp, attachments: !!o.attachments };
   try {
     ({ page, letters, size } = finished(html, url, how, large ? LARGE_WORK : WORK));
   } catch (e) {
@@ -62,6 +68,7 @@ export function readCounted(html: string | Uint8Array, own: string, o: PageOptio
     }
   }
   const before = page.markdown;
+  if (o.attachments) discover(page);
   page.url = own;
   if (o.sharp && page.kind !== "words" && page.kind !== "whole")
     try {
@@ -92,7 +99,7 @@ const words = (html: string | Uint8Array, url: string): Page => {
 function finished(
   html: string | Uint8Array,
   url: string,
-  how: { counted: boolean; sized: boolean },
+  how: { counted: boolean; sized: boolean; attachments: boolean },
   work: bigint,
 ): { page: Page; letters: number; size: number } {
   let { page, left, hidden, letters, size, base } = pageTold<Page>(html, url, { ...how, work });

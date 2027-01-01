@@ -1,5 +1,6 @@
 // What the tools of an agent do. mcp.ts talks to the agent and brings this in with the first question that needs it, so that a server nobody asks anything stays small.
 import { webAddress } from "./address.ts";
+import { withAttachments } from "./attachments.ts";
 import { autopsy } from "./autopsy.ts";
 import { closeChrome, render, type Heard } from "./chrome.ts";
 import { contacts } from "./contacts.ts";
@@ -17,7 +18,7 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${a.embed} ${url}`,
+      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${url}`,
       before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
     let page: Saved;
     if (before) page = before;
@@ -27,12 +28,13 @@ export const WORK: Record<string, Work> = {
         sharp: a.sharp,
         foot: a.foot,
         look: a.look,
+        attachments: a.attachments,
         embed: a.embed,
         pdf: pdfAside,
         lookMs: here.soonMs,
         onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pictures are read, letter by letter`),
       });
-      page = { head: headOf(r), markdown: r.markdown };
+      page = { head: headOf(r), markdown: withAttachments(r) };
     }
     const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
     if (!before && here.goesOn) {
@@ -118,7 +120,7 @@ function drop(word: string): void {
   runs.delete(word);
 }
 function begun(a: Args, o: Around, here: Here): Run {
-  const flags = `${a.links === false ? " links=false" : ""}${a.sharp ? " sharp=true" : ""}${a.foot ? " foot=true" : ""}`;
+  const flags = `${a.links === false ? " links=false" : ""}${a.sharp ? " sharp=true" : ""}${a.foot ? " foot=true" : ""}${a.attachments ? " attachments=true" : ""}`;
   const run: Run = {
     texts: [],
     unread: 0,
@@ -136,6 +138,7 @@ function begun(a: Args, o: Around, here: Here): Run {
     max: a.max_pages,
     depth: a.depth,
     robots: a.robots,
+    attachments: a.attachments,
     sharp: a.sharp,
     foot: a.foot,
     include: a.include,
@@ -143,7 +146,8 @@ function begun(a: Args, o: Around, here: Here): Run {
     signal: run.stop.signal,
     onPage: (p) => {
       const head = `---\n${headOf(p)}\n\n`,
-        body = a.links === false ? unlinked(p.markdown) : p.markdown,
+        all = withAttachments(p),
+        body = a.links === false ? unlinked(all) : all,
         room = here.goesOn ? Math.max(1, here.letters - head.length - 256) : Infinity,
         text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page", flags);
       run.texts.push(text);

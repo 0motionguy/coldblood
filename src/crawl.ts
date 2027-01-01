@@ -176,9 +176,9 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     known = new Set<string>(),
     texts = new Set<string>(),
     speed = pace(Math.max(1, o.atOnce ?? 16));
-  const wanted = (u: URL) =>
+  const wanted = (u: URL, attachment: boolean) =>
     bare(u.hostname) === site &&
-    !FILES.test(u.pathname) &&
+    (!FILES.test(u.pathname) || (attachment && /\.(?:jpe?g|png|gif|webp)$/i.test(u.pathname))) &&
     (!o.include?.length || o.include.some((x) => u.pathname.includes(x))) &&
     !o.exclude?.some((x) => u.pathname.includes(x));
   const line: { url: string; depth: number }[] = [];
@@ -188,10 +188,10 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     asked = 0,
     paused = 0,
     mapped = Promise.resolve();
-  const add = (url: string, depth: number, always = false) => {
+  const add = (url: string, depth: number, always = false, attachment = false) => {
     if (seen.size > 20_000) return;
     const u = URL.parse(url);
-    if (!u || !/^https?:$/.test(u.protocol) || (!always && !wanted(u))) return;
+    if (!u || !/^https?:$/.test(u.protocol) || (!always && !wanted(u, attachment))) return;
     const href = u.href,
       path = robots ? u.pathname + u.search : "",
       c = cleaned(u);
@@ -226,6 +226,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         page = await read(url, {
           browser: o.browser,
           embed: false,
+          attachments: o.attachments,
           timeoutMs: o.timeoutMs,
           private: o.private,
           foot: o.foot,
@@ -296,6 +297,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         if (known.size < 20_000) known.add(key);
         add(to, depth + 1);
       }
+      if (page.attachments) for (const file of page.attachments) add(file.url, depth + 1, false, true);
     }
   };
 

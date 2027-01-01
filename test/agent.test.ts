@@ -194,7 +194,7 @@ test("read_page and crawl_site use the library's article, contact and link optio
     names = (await ask("tools/list")).result.tools;
   for (const name of ["read_page", "crawl_site"]) {
     const fields = names.find((tool: { name: string }) => tool.name === name).inputSchema.properties;
-    assert.deepEqual([fields.links.default, fields.foot.default, fields.sharp.default], [true, false, false]);
+    assert.deepEqual([fields.links.default, fields.foot.default, fields.sharp.default, fields.attachments.default], [true, false, false, false]);
   }
   for (const options of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
     const page = await read(url, { private: true, browser: "never", ...options });
@@ -215,7 +215,7 @@ test("read_page and crawl_site use the library's article, contact and link optio
 
 test("a piped read and a crawl agree with the library and the agent, including every page option", async () => {
   const url = at + "/options",
-    options: Required<PageOptions> = { sharp: true, foot: true },
+    options: Required<PageOptions> = { sharp: true, foot: true, attachments: true },
     args = { url, ...options },
     flags = Object.keys(options).map((key) => "--" + key),
     cli = async (...argv: string[]) => {
@@ -238,7 +238,7 @@ test("a piped read and a crawl agree with the library and the agent, including e
   }
   assert.equal(await cli(url, "--no-links"), unlinked(page.markdown).trimEnd());
   const part = await use("crawl_site", { ...args, depth: 0, links: false, max_chars_per_page: 200 });
-  assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true/);
+  assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true attachments=true/);
 });
 
 test("crawl_site and the CLI crawl directly unless robots rules are requested", async () => {
@@ -280,10 +280,11 @@ test("a continuation reuses only the matching reading and the cache evicts old p
   assert.equal(asked.length, 1);
   await use("read_page", { ...small, from: 125, foot: true });
   await use("read_page", { ...small, from: 125, sharp: true });
-  assert.equal(asked.length, 3);
+  await use("read_page", { ...small, from: 125, attachments: true });
+  assert.equal(asked.length, 4);
   for (let i = 1; i <= 4; i++) await use("read_page", { ...small, url: at + "/core/" + i });
   await use("read_page", { ...small, from: 125 });
-  assert.equal(asked.length, 8);
+  assert.equal(asked.length, 9);
 });
 
 test("a single long page fits the crawl reply and read_page continues at the indicated offset", async () => {

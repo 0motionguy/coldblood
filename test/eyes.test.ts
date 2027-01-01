@@ -1,13 +1,16 @@
 // What is written on a picture: pages of a PDF without a letter in them, and picture files. The words here are drawn out of plain bars, so nobody else's picture is needed.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
-import { isPicture, Problem, read, readPdf, readPicture } from "../src/index.ts";
+import { crawl, isPicture, Problem, read, readPage, readPdf, readPicture } from "../src/index.ts";
+import { answer } from "../src/mcp.ts";
 import { WORK } from "../src/work.ts";
 
 type Bar = [number, number, number, number];
@@ -205,6 +208,14 @@ const asked: string[] = [];
 const box = mkdtempSync(join(tmpdir(), "coldblood-eyes-"));
 before(async () => {
   const files: Record<string, [string, Buffer]> = {
+    "/article": ["text/html", Buffer.from(`<base href="/files/"><header><img src="/logo.png"></header>
+      <main><p>The field report and a photograph of the printed results.</p>
+      <object data="report.pdf#page=1" type="application/pdf"></object><iframe src="report.pdf"></iframe>
+      <iframe src="/signup"></iframe><img alt="Tracker" width="1" src="/pixel.png"><img src="/decor.png" alt="">
+      <figure><img alt="Sheet" src="../sheet.png"></figure><a href="/sheet.png">Full size</a>
+      <embed src="https://other.example/elsewhere.pdf"></main>`)],
+    "/files/report.pdf": ["application/pdf", pdf("text")],
+    "/robots.txt": ["text/plain", Buffer.from("User-agent: *\nDisallow: /sheet.png\n")],
     "/both.pdf": ["application/pdf", pdf("text", "shapes")],
     "/sheet.png": ["image/png", png()],
     "/broken.png": ["image/png", png().subarray(0, 300)],
@@ -214,6 +225,7 @@ before(async () => {
   site = http
     .createServer((req, res) => {
       asked.push(req.url!);
+      if (!files[req.url!]) return void res.writeHead(404).end();
       const [type, body] = files[req.url!];
       res.writeHead(200, { "content-type": type }).end(body);
     })
@@ -226,6 +238,66 @@ after(() => {
   rmSync(box, { recursive: true });
 });
 const open = { private: true, browser: "never" } as const;
+
+test("a crawl can read an embedded PDF and the print on a content image once each", async () => {
+  const url = at + "/article",
+    start = asked.length,
+    plain = await crawl(url, open);
+  assert.equal(plain.pages[0].attachments, undefined);
+  assert.deepEqual(asked.slice(start), ["/article"]);
+  const options = { ...open, attachments: true },
+    found = await crawl(url, { ...options, depth: 0 });
+  assert.deepEqual(asked.slice(start + 1), ["/article"]);
+  assert.deepEqual(found.pages[0].attachments?.map((f) => f.url).sort(),
+    [at + "/files/report.pdf", at + "/sheet.png", "https://other.example/elsewhere.pdf"].sort());
+  assert.equal(found.pages[0].markdown, plain.pages[0].markdown);
+  const r = await crawl(url, options);
+  assert.deepEqual(asked.slice(start + 2).sort(), ["/article", "/files/report.pdf", "/sheet.png"]);
+  assert.equal(r.pages.find((p) => p.kind === "pdf")?.markdown, "Every word of this page is set in a font.");
+  assert.equal(words(r.pages.find((p) => p.kind === "picture")?.markdown ?? ""), ALL);
+  const limited = await crawl(url, { ...options, robots: true, exclude: ["report"] });
+  assert.deepEqual(limited.pages.map((p) => p.url), [url]);
+  assert.deepEqual(limited.skipped.map((p) => p.url), [at + "/sheet.png"]);
+  assert.deepEqual(asked.slice(start + 5).sort(), ["/article", "/robots.txt"]);
+});
+
+test("attachment discovery stays separate from reading in the CLI and both agent tools", async () => {
+  const url = at + "/article", start = asked.length;
+  const { stdout } = await promisify(execFile)(process.execPath,
+    ["src/cli.ts", "crawl", url, "--attachments", "--private", "--no-browser", "--max", "1", "--json"], { timeout: 30_000 });
+  const data = JSON.parse(stdout);
+  assert.equal(data.pages.length, 1);
+  assert.equal(data.pages[0].attachments.length, 3);
+  assert.equal(data.left, 2);
+  for (const name of ["read_page", "crawl_site"]) {
+    const args = { url, attachments: true, ...(name === "crawl_site" && { max_pages: 1 }) };
+    const reply = await answer({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      { here: { browser: false, private: true } }) as any;
+    const said = reply.result.content[0].text;
+    assert.match(said, /Attachments found/);
+    assert.ok(said.includes(at + "/files/report.pdf"), said);
+    assert.doesNotMatch(said, /Every word of this page is set/);
+  }
+  assert.deepEqual(asked.slice(start), ["/article", "/article", "/article"]);
+});
+
+test("the page reader chooses one source per image, including lazy and responsive pictures", () => {
+  const page = readPage(`<article>
+    <img src="/real.png" data-src="data:," alt="First">
+    <img data-original="/lazy.jpg" alt="Second">
+    <img srcset="/small.jpg 200w, /big.jpg 800w" alt="Third">
+    <picture><source srcset="/one.png 1x, /two.png 2x"><img alt="Fourth"></picture>
+    <div hidden><img src="/invisible.jpg"></div></article>`, at, { attachments: true });
+  assert.deepEqual(page.attachments?.map((f) => f.url), ["/real.png", "/lazy.jpg", "/big.jpg", "/two.png"].map((p) => at + p));
+  assert.ok(!("embedded" in page));
+});
+
+test("the attachment list is bounded even on long galleries", () => {
+  const html = "<main>" + Array.from({ length: 80 }, (_, i) => `<img alt="Print" data-src="/${i}.png" src="data:,">`).join("") + "</main>";
+  const page = readPage(html, at, { attachments: true });
+  assert.equal(page.attachments?.length, 64);
+  assert.match(page.attachmentNote ?? "", /first 64/);
+});
 
 test("a PDF of which one page is a picture comes whole and says what was read off it; so does a picture, and one that cannot be read says why", async () => {
   const both = await read(`${at}/both.pdf`, open);

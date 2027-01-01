@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { addFiles } from "./attachments.ts";
 import { findChrome, render } from "./chrome.ts";
 import { pdfAside, pictureAside, places, type Looking } from "./crew.ts";
 import { isPicture } from "./eyes.ts";
@@ -25,6 +26,8 @@ export type ReadOptions = {
   headers?: Record<string, string>;
   /** Hand over the page's HTML as well. */
   html?: boolean;
+  /** List documents and content images. A crawl also follows them within its limits. */
+  attachments?: boolean;
   /** Also what stands only in the page's head and foot: hours, phone, mail, address. */
   foot?: boolean;
   /** Less clutter: goes over the content once more with a small model taught on pages marked by hand. */
@@ -157,11 +160,14 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (!s?.letters || s.wall) throw issue;
         if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
-      } else if (!s || s.wall || shown.letters > s.letters) {
+      } else if (!s || s.wall || shown.letters > s.letters || (!s.letters && shown.page.attachments?.length && !s.page.attachments?.length)) {
         if (post && !o.html) checkText(post, shown.page, r.html);
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
-      } else tried = "the browser showed no more of it";
+      } else {
+        if (shown.page.attachments?.length && r.url === s.page.url) addFiles(s.page, shown.page);
+        tried = "the browser showed no more of it";
+      }
     }
   }
   if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
