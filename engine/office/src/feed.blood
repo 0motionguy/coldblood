@@ -39,14 +39,36 @@ priv fn feed_author(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { O
     }
 }
 
+/// XHTML is markup already. Keep the inner tags so their links and line breaks survive.
+priv fn atom_body(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    let summary = x.is(s, "summary")
+    let form = x.text_of(s, "type")
+    let html = form == "html" || form == "xhtml" || form == "text/html"
+    let key: u8 = if summary { if html { 's' } else { 'b' } } else if html { 'h' } else { 'p' }
+    if html { feed_field(mut out, if summary { 'S' } else { 'H' }, x.text_of(s, "base")) }
+    if form != "xhtml" { feed_value(s, mut x, mut out, key)?; return }
+    let start = x.at
+    x.skip(s)
+    if x.at == start { return }
+    if x.broken || x.from <= start || !x.is(s, if summary { "summary" } else { "content" }) {
+        fail .Unreadable("incomplete XHTML in the feed")
+    }
+    let end = x.from
+    while end > start && s[end] != '<' { end -= 1 }
+    feed_field(mut out, key, s[start..end])
+}
+
 priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool) fails { OfficeError } {
-    feed_field(mut out, 'i', b"")
+    feed_field(mut out, 'i', x.text_of(s, "base"))
     while true {
         match x.next(s) {
             .Start => {
                 if x.is(s, "link") && atom {
                     let rel = x.text_of(s, "rel")
-                    if rel == "alternate" || rel.is_empty() { feed_field(mut out, 'l', x.text_of(s, "href")) }
+                    if rel == "alternate" || rel.is_empty() {
+                        feed_field(mut out, 'L', x.text_of(s, "base"))
+                        feed_field(mut out, 'l', x.text_of(s, "href"))
+                    }
                     x.skip(s)
                 } else if x.is(s, "link") && x.attribute(s, "href").is_none() {
                     feed_value(s, mut x, mut out, 'l')?
@@ -55,13 +77,14 @@ priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool
                 else if x.is(s, "author") || x.is(s, "creator") { feed_value(s, mut x, mut out, 'a')? }
                 else if x.is(s, "published") || x.is(s, "pubDate") || x.is(s, "date") { feed_value(s, mut x, mut out, 'd')? }
                 else if x.is(s, "updated") { feed_value(s, mut x, mut out, 'u')? }
-                else if x.is(s, "id") || x.is(s, "guid") { feed_value(s, mut x, mut out, 'g')? }
+                else if !atom && x.is(s, "guid") {
+                    let link = x.text_of(s, "isPermaLink")
+                    if link.is_empty() || link == "true" { feed_value(s, mut x, mut out, 'g')? } else { x.skip(s) }
+                }
                 else if x.is(s, "encoded") { feed_value(s, mut x, mut out, 'h')? }
                 else if x.is(s, "description") { feed_value(s, mut x, mut out, 's')? }
                 else if atom && (x.is(s, "content") || x.is(s, "summary")) && x.text_of(s, "url").is_empty() {
-                    let html = x.text_of(s, "type") == "html"
-                    let key: u8 = if x.is(s, "summary") { if html { 's' } else { 'b' } } else if html { 'h' } else { 'p' }
-                    feed_value(s, mut x, mut out, key)?
+                    atom_body(s, mut x, mut out)?
                 } else { x.skip(s) }
             }
             .End => {
@@ -80,6 +103,7 @@ fn read_feed(s: [u8], mut out: std.bytes.Bytes) fails { OfficeError } {
     let atom = x.is(s, "feed")
     if !atom && (!x.is(s, "rss") || !x.next_element(s) || !x.is(s, "channel")) { fail .Unreadable("no RSS channel was found") }
     out.push_byte('+')
+    feed_field(mut out, 'B', x.text_of(s, "base"))
     let count: u64 = 0
     while true {
         match x.next(s) {
