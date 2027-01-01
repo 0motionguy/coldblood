@@ -19,7 +19,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/pdf.wasm.br`**, the second reader of PDFs, written in Blood
 
-- [pdfsheaf](https://github.com/Hilani/pdfsheaf) at commit `78be2f0`, BSD 3-Clause, © 2026 Ahmad Hilani and the pdfsheaf contributors: its engine, with one repair of ours (`engine/pdf/fonts.mjs`), and what it is built from (`engine-THIRD_PARTY.md`, `bpypdf-LICENSE.txt`).
+- [pdfsheaf](https://github.com/Hilani/pdfsheaf) at commit `78be2f0`, BSD 3-Clause, © 2026 Ahmad Hilani and the pdfsheaf contributors: its engine, as far as it reads, with one repair of ours (`engine/pdf/fonts.mjs`), and what it is built from (`engine-THIRD_PARTY.md`, `bpypdf-LICENSE.txt`).
   Ours is what makes tables, headings and paragraphs out of the places of the words, and what puts the prices of a list beside its items (`engine/pdf/paper`).
 - [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 - `engine/harden-wasm.mjs`, which puts the limits on work and memory into every file, is pdfsheaf's. Two things in it are ours, they make the limits cost less: a counter in a local, short copies in place. Its first lines say so.

@@ -10,6 +10,8 @@ ENV PATH=/opt/blood:/usr/local/bin:/usr/bin:/bin
 # pdfsheaf (Hilani/pdfsheaf, BSD 3-Clause) at one commit: its engine, without its tests and the library they need
 RUN mkdir /up /pdf && curl -fsSL https://github.com/Hilani/pdfsheaf/archive/78be2f0821a94e44540a1360ab309648bed55a3c.tar.gz | tar -xz -C /up --strip-components=1 \
  && cp -r /up/engine/core /up/engine/cabi /pdf/ && rm /pdf/core/*_tests.blood && sed -i '/test_deps/d' /pdf/core/package.blood
+# pdfsheaf also writes PDFs, fills in forms and draws on pages. Of its ways in only a reader's stay, and with the others goes all that only they lead to
+RUN sed -i -E '/^@export/{/"bpdf_(begin|feed|open|pages|text|words|waiting|read|forget)"/!d}' /pdf/cabi/abi.blood && [ "$(grep -c '^@export' /pdf/cabi/abi.blood)" = 9 ]
 # Ours: a repair for older PDFs
 COPY pdf/fonts.mjs /
 RUN node /fonts.mjs /pdf/core
