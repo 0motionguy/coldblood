@@ -152,7 +152,7 @@ try {
       "phone",
       await p.evaluate(
         () =>
-          `${document.documentElement.scrollWidth} wide, ${[...document.querySelectorAll("main > section")].map((s) => `${s.id} ${(s.offsetHeight / innerHeight).toFixed(2)}`).join(", ")}`,
+          `${document.documentElement.scrollWidth} wide, beside the window: ${[...document.querySelectorAll("main #hands *, main #speed *, main #race *, main #cold *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 && !e.closest(".tabs, .cores, .unseen, svg") && getComputedStyle(e).position !== "absolute").map((e) => `${e.tagName}.${e.className}`).slice(0, 6).join(" ") || "nothing"}, ${[...document.querySelectorAll("main > section")].map((s) => `${s.id} ${(s.offsetHeight / innerHeight).toFixed(2)}`).join(", ")}`,
       ),
       p.said.join(" | ") || "nothing said",
     );
