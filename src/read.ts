@@ -114,6 +114,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes: [], ...(o.html && { html: r.html }) };
       tried = "the browser showed no more of it";
     } catch (e) {
+      if (o.signal?.aborted) throw e;
       if (!s) throw why ?? e;
       tried = `the browser could not show them: ${(e as Error).message}`;
     }

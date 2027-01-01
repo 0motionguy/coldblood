@@ -240,6 +240,7 @@ export async function render(
   o: {
     timeoutMs?: number;
     private?: boolean;
+    signal?: AbortSignal;
     talk?: Heard[];
     opened?: Partial<Opened>;
     /** Open it a second time and measure that as well. */ twice?: boolean;
@@ -250,6 +251,10 @@ export async function render(
 ): Promise<{ url: string; status: number; html: string }> {
   const timeout = o.timeoutMs ?? 20_000,
     deadline = performance.now() + timeout;
+  const check = () => {
+    if (o.signal?.aborted) throw new Problem("unreadable", "the browser read was called off");
+  };
+  check();
   if (!o.private) await mustBePublic(u);
   // Loading Chrome from disk can take over ten seconds. The second start can use the disk cache.
   const start = () => (o.opened ? launch(20_000, 10_000) : launch(15_000, 5_000));
@@ -271,12 +276,22 @@ export async function render(
     if (performance.now() > deadline) throw new Problem("unreadable", "the browser ended");
   }
   // everything it asks for goes through a gate that knows no address inside a private network; without "<-loopback>" it would go to this computer by itself
+  check();
   const { browserContextId } = await b.send(
     "Target.createBrowserContext",
     o.private ? {} : { proxyServer: (await (gate ??= openGate())).at, proxyBypassList: "<-loopback>" },
   );
-  let attached: string | undefined;
+  let attached: string | undefined,
+    wake: (() => void) | undefined,
+    closing: Promise<unknown> | undefined;
+  const dispose = () => (closing ??= b.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {}));
+  const cancel = () => {
+    wake?.();
+    void dispose(); // only this visit, even when many pages share the browser
+  };
+  o.signal?.addEventListener("abort", cancel, { once: true });
   try {
+    check();
     await b.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId }); // a page is looked at, and puts no file onto this computer
     const { targetId } = await b.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true }),
@@ -286,12 +301,12 @@ export async function render(
     let status = 0,
       ready = false,
       loaded = 0,
-      wake: (() => void) | undefined,
       changes = 0,
       requests = 0,
       bytes = 0,
       second = false; // loaded: when
-    const pending = new Set<string>(),
+    const dataMs = 3_000,
+      pending = new Set<string>(),
       answers: Promise<void>[] = [],
       told = (id: string) => o.talk?.find((x) => x.id === id);
     const listen = (kind: Heard["kind"], id: string, url: string, method = "GET", with_: Record<string, string> = {}) => {
@@ -315,10 +330,12 @@ export async function render(
       if (method === "Network.requestWillBeSent" && !/^(?:data|blob):/.test(p.request.url)) requests++;
       if (method === "Network.requestServedFromCache" || (method === "Network.responseReceived" && p.response.fromDiskCache)) requests--; // (nobody was asked)
       if (
-        (method === "Network.loadingFinished" || method === "Network.loadingFailed" ||
-          (method === "Network.responseReceived" && p.response.mimeType === "text/event-stream")) &&
-        pending.delete(p.requestId)
-      ) changes++;
+        method === "Network.loadingFinished" ||
+        method === "Network.loadingFailed" ||
+        (method === "Network.responseReceived" && p.response.mimeType === "text/event-stream")
+      ) {
+        if (pending.delete(p.requestId)) changes++;
+      }
       if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
       else if (method === "Page.loadEventFired") {
         loaded = performance.now();
@@ -328,7 +345,12 @@ export async function render(
         pending.clear();
         changes++;
       } else if (method === "Network.requestWillBeSent" && (p.type === "XHR" || p.type === "Fetch")) {
-        if (!o.act && p.frameId === targetId && (!DEAF.test(URL.parse(p.request.url)?.hostname ?? "") || DEAF.test(URL.parse(p.documentURL)?.hostname ?? ""))) {
+        if (
+          !o.act &&
+          p.frameId === targetId &&
+          (!loaded || performance.now() - loaded < dataMs) &&
+          (!DEAF.test(URL.parse(p.request.url)?.hostname ?? "") || DEAF.test(URL.parse(p.documentURL)?.hostname ?? ""))
+        ) {
           pending.add(p.requestId);
           changes++;
         }
@@ -375,25 +397,29 @@ export async function render(
     const settled = async (until: number) => {
       const expression = "[document.body?document.body.innerText.length:0,document.scripts.length]";
       for (let before = -1, last = -1, calm = 0; performance.now() < until; ) {
+        check();
         if (!loaded) {
-          await within(new Promise<void>((done) => (wake = done)), until);
+          await within(new Promise<void>((done) => (wake = done)), Math.min(until, performance.now() + 250));
           wake = undefined;
+          check();
           if (performance.now() >= until) return;
         }
         const reading = changes,
           result = await within(ask("Runtime.evaluate", { expression, returnByValue: true }, 0), until),
           [now, scripts] = result?.result?.value ?? [0, 0],
           since = performance.now() - loaded;
-        calm = loaded && now === before && now > 0 && (since >= 3_000 || reading === last) ? calm + 1 : 0;
-        if (calm >= 2 && (since >= 3_000 || (!pending.size && changes === reading && (!scripts || since >= 750)))) return;
+        const busy = changes !== reading || (pending.size > 0 && since < dataMs);
+        calm = loaded && now === before && now > 0 && reading === last ? calm + 1 : 0;
+        if (calm >= 2 && !busy && (!scripts || since >= 750)) return;
         if (loaded && now === 0 && since > 5_000) return;
         before = now;
         last = reading;
         await new Promise((r) => setTimeout(r, Math.min(250, until - performance.now())));
       }
     };
-    if (o.act) while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
+    if (o.act) while (!ready && !o.signal?.aborted && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
     else await settled(ends);
+    check();
     // a check of the visitor that stands before the page goes away by itself or not at all
     for (const most = Math.min(ends, performance.now() + 10_000); performance.now() < most; ) {
       const [title, text] = ((
@@ -410,6 +436,7 @@ export async function render(
       await new Promise((r) => setTimeout(r, 500));
       await settled(most);
     }
+    check();
     await o.act?.(tab);
     const seen = await within(
       ask(
@@ -458,10 +485,15 @@ export async function render(
       const { firstMs, largestMs, loadedMs, requests: again, bytes: more } = await measured();
       o.opened.again = { firstMs, largestMs, loadedMs, requests: again, bytes: more };
     }
+    check();
     return { url, status: firstStatus, html: `<!doctype html>${html}` };
+  } catch (e) {
+    check();
+    throw e;
   } finally {
+    o.signal?.removeEventListener("abort", cancel);
     if (attached) b.heard.delete(attached);
-    await b.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    await dispose();
   }
 }
 /** The answer, or undefined when it is not there by `ends`. */

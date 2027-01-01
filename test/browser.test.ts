@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { read } from "../src/read.ts";
 import { closeChrome, findChrome, render } from "../src/chrome.ts";
 
 const box = mkdtempSync(join(tmpdir(), "stand-in-"));
@@ -120,6 +121,32 @@ test("the first visit keeps its status and waits for data even when the text sta
     assert.equal(visits, 2);
     assert.equal(first.status, 200);
     assert.match(first.html, /<main>News arrived<\/main>/);
+  } finally {
+    await closeChrome();
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("calling off one browser read leaves the other page open", { skip: !findChrome() && "no browser here", timeout: 45_000 }, async () => {
+  const stop = new AbortController();
+  const own = http.createServer((req, res) => {
+    if (req.url === "/data") {
+      stop.abort();
+      return;
+    }
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/waiting") res.end('<main>Waiting</main><script>fetch("/data")</script>');
+    else res.end("<main>Still here</main>");
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`,
+      [other] = await Promise.all([
+        render(new URL(base), { private: true }),
+        assert.rejects(read(base + "/waiting", { browser: "always", private: true, signal: stop.signal }), /called off/),
+      ]);
+    assert.match(other.html, /Still here/);
   } finally {
     await closeChrome();
     own.closeAllConnections();
