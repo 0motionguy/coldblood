@@ -1,0 +1,25 @@
+name: Measure optional source answers from a packed install
+on:
+  push:
+    branches: [try-source-package-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: |
+          npm ci --ignore-scripts
+          npm run build
+          mkdir clean
+          npm pack --ignore-scripts --pack-destination clean --json > packed.json
+          node -e "const p=require('./packed.json')[0]; console.log('Package bytes',p.size); if(!p.files.find(f=>f.path==='docs/sources/README.md')) throw Error('missing docs')"
+          cp bench/check-source-package.mjs clean/
+          cd clean
+          npm install --ignore-scripts --offline --no-audit --no-fund ./coldblood-*.tgz
+          node check-source-package.mjs
+          wc -c node_modules/coldblood/dist/source*.js node_modules/coldblood/dist/data-command.js
