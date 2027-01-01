@@ -21,11 +21,12 @@ const SHOWN = [
 ];
 const [ours, ...others] = SHOWN.map(([id, name, tool, icon]) => {
   const { hands_over, as_it_comes: a, at_16 } = of.get(id);
-  return { id, name, tool, icon, text: hands_over !== "HTML", seconds: a.seconds, at16: at_16?.seconds, log: a.log };
+  return { id, name, tool, icon, text: hands_over !== "HTML", seconds: a.seconds, at16: at_16?.seconds, keeps: a.obeys_robots, log: a.log };
 });
 others.sort((a, b) => b.text - a.text || a.seconds - b.seconds); // (those that bring clean text first)
 const all = [ours, ...others],
-  pages = ours.log.map(([, path]) => path), // (the pages links lead to, in the order in which they came to us)
+  open = new Set(all.filter((l) => l.keeps).flatMap((l) => l.log.map(([, path]) => path))), // (the one that robots.txt closes is no part of the race)
+  pages = ours.log.map(([, path]) => path).filter((path) => open.has(path)), // (the pages links lead to, in the order in which they came to us)
   known = new Map(pages.map((p, i) => [p, i])),
   months = "January February March April May June July August September October November December".split(" "),
   [y, m, d] = race.at.split("-").map(Number);
@@ -37,7 +38,7 @@ writeFileSync(
     machine: race.machine,
     crawlers: new Set(all.map((l) => l.name)).size,
     pages: pages.map((p) => p.replace(/^\/3\//, "").replace(/\.html$|\/$/, "") || "the front page"),
-    lanes: all.map(({ log: _, ...lane }) => lane),
+    lanes: all.map(({ log: _, keeps: __, ...lane }) => lane),
     came: all.map(({ log }) => log.filter(([, p]) => known.has(p)).map(([ms, p]) => [known.get(p), ms])),
   }),
 );
