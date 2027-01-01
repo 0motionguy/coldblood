@@ -795,6 +795,7 @@ test("a crawl: follows links and robots.txt, reads each page once, leaves other 
 });
 
 test("one worker can alternate ordinary pages, contacts and the sharper reading", async () => {
+  await new Promise<void>((done) => setImmediate(done)); // let the previous crawl's worker events through
   const readers = crew(1),
     errors: Error[] = [];
   let starts = 0;

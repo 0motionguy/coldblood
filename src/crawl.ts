@@ -139,7 +139,6 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     site = bare(first.hostname);
   clearTimeout(early);
   if (robots.closed) return (hands.close(), { ...out, stopped: "its robots.txt could not be served, and that means: not now" });
-  if (warm) hands.ready();
   const wait = Math.max(o.delayMs ?? 0, Math.min(delayOf(robots, NAME), 30) * 1000),
     seen = new Set<string>(),
     known = new Set<string>(),
@@ -167,6 +166,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
   add(first.href, 0, true);
   if (!line.length) return (hands.close(), { ...out, stopped: "robots.txt does not allow this page" });
   if (o.signal?.aborted) return (hands.close(), off(), out);
+  if (warm) hands.ready();
   o.signal?.addEventListener("abort", off, { once: true });
   const maps = new AbortController();
 
@@ -207,7 +207,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
         paused = Math.max(paused, Date.now() + Math.min(p.waitMs ?? 15_000, 60_000)); // one pause for all of them, as long as the site wants, and one more try
       }
     }
-    if (!page || out.pages.length >= max) return;
+    if (!page || out.stopped || out.pages.length >= max) return;
     const to = clean(page.url),
       host = bare(new URL(page.url).hostname);
     if (to !== clean(url)) {
