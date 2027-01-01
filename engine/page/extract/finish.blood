@@ -805,7 +805,11 @@ priv fn plain_units(d: [u8], most: u64) -> u64 {
     words_units(bare.view_range(0, bare.len()), most)
 }
 
+// Each of the seven Markdown marks that count as a gap has a different low nibble.
+priv const WORD_GAPS: [u8; 16] = ['`', 255, 255, '#', 255, 255, 255, 255, 255, 255, '*', 255, '|', '-', '>', '_']
+
 priv fn words_units(s: [u8], most: u64) -> u64 {
+    let marks = std.simd.u8x16.from_array(WORD_GAPS)
     let n: u64 = 0
     let gap = false
     // Where the words of the running link end, and where the text goes on behind it.
@@ -820,6 +824,20 @@ priv fn words_units(s: [u8], most: u64) -> u64 {
             if behind > 0 { words = end; i += 1; continue }
         }
         let c = s[i]
+        // Stay inside the label of a link. Leave its opening bracket, Unicode and the exact cutoff to the loop below.
+        if n > 0 && most > n + 16 && i + 16 <= words && c < 128 && c != '[' {
+            let v = std.simd.u8x16.load(s, i)
+            let stop = v.bitmask() | (v == std.simd.u8x16.splat('[')).bitmask() | 0x10000
+            let k = stop.trailing_zeros()
+            let blanks = (std.simd.u8x16.in_range(v, 9, 13) | (v == std.simd.u8x16.splat(' ')) | (v == std.simd.u8x16.swizzle(marks, v & 15))).bitmask()
+            let ink = ~blanks & ((1u32 << k) - 1)
+            // Count one space at the first letter after a run of gaps, including a run across two blocks.
+            let after = (blanks << 1) | (if gap { 1u32 } else { 0u32 })
+            n += (ink.popcount() + (ink & after).popcount()).to_u64()
+            gap = (after & (1u32 << k)) != 0
+            i += k.to_u64()
+            continue
+        }
         let blank = blank_at(s, i)
         if blank > 0 { gap = true; i += blank; continue }
         if c == '#' || c == '*' || c == '_' || c == '`' || c == '>' || c == '|' || c == '-' { gap = true; i += 1; continue }
@@ -856,4 +874,17 @@ test "the last touch on the Markdown" {
 test "how much a Markdown text says" {
     assert plain_units("# Hello  *world*", 99) == 11 && plain_units("![a](b) [c d](e) - f", 99) == 5 && plain_units("[![a](b)](c)", 99) == 0 && plain_units("\\[a](b)", 99) == 7
     assert plain_length("x".repeat(60)) >= 50 && plain_length("[${"x".repeat(60)}](y)") >= 50 && plain_length("[a](${"x".repeat(60)})") == 1
+}
+
+test "visible letters across the ends of blocks, links and gaps" {
+    for i in 0..33u64 {
+        for middle in ["--", " \t\r\n", "*_`>#|-", "\u{a0}", "\u{3000}", "界", "😀", "[x y](url)", "\\[x](url)", "![x](url)", "[x](u\\)rl)"] {
+            let short = "A${middle}B"
+            let long = "${"x".repeat(i)}${short}${"y".repeat(40)}"
+            assert plain_units(long, 200) == i + plain_units(short, 200) + 40
+        }
+        let label = "a${" ".repeat(i)}b${"c".repeat(33)}"
+        assert plain_units("x[${label}](url)y", 200) == (if i == 0 { 37 } else { 38 })
+        assert plain_units("${"x".repeat(i + 1)}   😀${label}", i + 2) == i + 4
+    }
 }
