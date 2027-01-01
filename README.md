@@ -4,7 +4,11 @@
 
 Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker. It needs Node.js 22.11 or newer.
 
-<!-- speed -->**764 web pages a second on one core**: more than ten times as many as Beautiful Soup, 41 times as many as Microsoft's MarkItDown, 146 times as many as Firefox's Readability, [in the same run](https://github.com/0motionguy/coldblood/actions/runs/53130514715). It is written in Blood.<!-- /speed -->
+<!-- speed -->
+
+**764 web pages a second on one core**: more than ten times as many as Beautiful Soup, 41 times as many as Microsoft's MarkItDown, 146 times as many as Firefox's Readability, [in the same run](https://github.com/0motionguy/coldblood/actions/runs/53130514715). It is written in Blood.
+
+<!-- /speed -->
 
 ```sh
 npx coldblood https://www.cisa.gov/known-exploited-vulnerabilities-catalog
