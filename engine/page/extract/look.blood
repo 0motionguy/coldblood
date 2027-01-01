@@ -7,12 +7,16 @@ const LOOKS_WALL: u32 = 1
 /// Its scripts have to run before there is anything to read.
 const LOOKS_EMPTY: u32 = 2
 
+/// "Making sure you're not a bot", whatever stands for the apostrophe (`no_bot`).
+priv const NO_BOT: str = "making sure you"
 /// What a wall says. ("captcha" stands in the line under many a form as well: see `captchas`.)
-priv const WALL_SAYS: [str; 18] = [
+priv const WALL_SAYS: [str; 22] = [
     "confirm you are human", "prove your humanity", "is checking your connection", "blocked by network security", "just a moment...", "attention required", "verify you are human", "cf-chl", "checking your browser",
     "enable javascript and cookies to continue", "access denied", "request unsuccessful", "robot challenge screen", "checking the site connection security", "pardon our interruption", "you were a bot", "a person or a robot",
-    "access to this page has been denied",
+    "access to this page has been denied", "vercel security checkpoint", "verifying your browser", "request is being verified", NO_BOT,
 ]
+/// And those of them that a browser passes by running the page: what one came for stands behind it, and nobody has to do anything.
+priv const PASSES: [str; 8] = ["just a moment...", "checking your browser", "is checking your connection", "checking the site connection security", "vercel security checkpoint", "verifying your browser", "request is being verified", NO_BOT]
 /// What one says that has next to nothing else to say.
 priv const SHORT_WALL_SAYS: [str; 6] = ["security verification", "complete the verification", "connection needs to be verified", "waf blocked", "site is currently unavailable", "site is temporarily unavailable"]
 priv const PLACES_MEANT: [str; 4] = ["area", "region", "country", "location"]
@@ -31,6 +35,9 @@ pub fn looks(whole: [u8], letters: u64) -> u32 {
     let seen: [u8] = text.view_range(0, text.len())
     (if is_wall(page, seen, letters) { LOOKS_WALL } else { 0 }) | (if wants_scripts(page, seen, letters) { LOOKS_EMPTY } else { 0 })
 }
+
+/// Whether a page with this title and this text is a check that a browser passes by itself.
+pub fn passes(title: [u8], text: [u8]) -> bool { units(text) < 3000 && (says_any(title, PASSES) || says_any(text, PASSES)) }
 
 /// The title of a page, a zero byte, and roughly what a person sees of it: for a page of which nothing better can be made.
 pub fn shown(page: [u8]) -> std.bytes.Bytes {
@@ -83,7 +90,20 @@ priv fn says_any(d: [u8], words: [str]) -> bool {
     for i in 0..d.len() {
         let c = lower(d[i])
         if c >= 128 || !begins[c.to_u64()] { continue }
-        for w in words { if w.byte(0) == c && low_at(d, i, w) { return true } }
+        for w in words { if w.byte(0) == c && low_at(d, i, w) && (w != NO_BOT || no_bot(d, i + w.len())) { return true } }
+    }
+    false
+}
+/// Whether "re not a bot" follows, behind one to seven letters.
+priv fn no_bot(d: [u8], from: u64) -> bool {
+    let at = from
+    let n: u64 = 0
+    while at < d.len() && d[at] != '\n' && d[at] != '\r' {
+        n += if d[at] >= 0xF0 { 2 } else { 1 }
+        if n > 7 { return false }
+        at += 1
+        while at < d.len() && d[at] & 0xC0 == 0x80 { at += 1 }
+        if low_at(d, at, b"re not a bot") { return true }
     }
     false
 }
@@ -428,6 +448,14 @@ test "a wall says so in its title or to the eye, and a form that a captcha guard
         ("<p>$words This video isn't available in your country</p>", false), ("<meta http-equiv='refresh' content='0;/.well-known/sgcaptcha/'>", true), ("<p>$words</p>", false), ("", false),
     ] { assert (looks(page, 100) & LOOKS_WALL != 0) == wall }
     assert looks("<title>x</title><p>captcha</p>", 5000) == 0 && looks("<title>captcha</title>", 5000) == LOOKS_WALL
+}
+
+test "a check that a browser passes by itself is a wall until then; an article that only speaks of one is none" {
+    for (title, text) in [("Vercel Security Checkpoint", "We're verifying your browser"), ("Making sure you&#39;re not a bot!", "Loading..."), ("Making sure you\u{2019}re not a bot!", ""), ("Just a moment...", ""), ("", "Your request is being verified. One moment please.")] {
+        assert passes(title, text) && looks("<title>$title</title><p>$text</p>", 100) & LOOKS_WALL != 0
+    }
+    let long = std.text.repeat("is what it says. ", 300)
+    for (title, text) in [("Access denied", "You have no permission to see this page"), ("Sign in", "Solve the captcha to go on"), ("How checks work", "Just a moment... $long"), ("Making sure you have all that you need", "and that the others\u{2019}re not a bother"), ("", "")] { assert !passes(title, text) }
 }
 
 test "a page waits for its scripts when it says so, when its one box is empty, or when next to nothing stands in it" {
