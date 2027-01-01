@@ -152,7 +152,7 @@ const files = () => {
       .replaceAll("{{siteday}}", site.at)
       .replaceAll("{{siterun}}", site.run)
       .replaceAll("{{crawlers}}", NUMBER[site.crawlers])
-      .replaceAll("{{spider}}", (ours.seconds - by("spider").seconds).toFixed(1))
+      .replaceAll("{{spider}}", took(by("spider").seconds))
       .replaceAll("{{fire16}}", by("firecrawl-blood").at16.toFixed(1))
       .replaceAll("{{ours16}}", ours.at16.toFixed(1));
   };

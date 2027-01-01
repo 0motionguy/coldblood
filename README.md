@@ -4,6 +4,8 @@
 
 Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker. It needs Node.js 22.11 or newer.
 
+<!-- speed -->**764 web pages a second on one core**: more than ten times as many as Beautiful Soup, 41 times as many as Microsoft's MarkItDown, 146 times as many as Firefox's Readability, [in the same run](https://github.com/0motionguy/coldblood/actions/runs/53130514715). It is written in Blood.<!-- /speed -->
+
 ```sh
 npx coldblood https://www.cisa.gov/known-exploited-vulnerabilities-catalog
 ```
@@ -27,7 +29,7 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 ...
 ```
 
-288 KB of HTML, 25 KB of text, in 4 ms.
+288 KB of HTML, 25 KB of text, in 5 ms.
 
 <!-- glance -->
 ## At a glance
@@ -36,7 +38,7 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
-| 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
+| 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** (`--sharp`) | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
 | and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
 | [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 37 s · Crawl4AI 60 s |
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
@@ -48,7 +50,7 @@ Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl
 
 [Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
 
-- **It is fast.** One core turns 764 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 72, Microsoft's MarkItDown 18 and Firefox's Readability 5. The four quickest of the sixteen readers in the race are all written in Blood.
+- **It is fast.** One core turns 764 web pages of 155 KB into Markdown in a second, 578 with `--sharp`. On the same core and the same pages Beautiful Soup does 72, Microsoft's MarkItDown 18 and Firefox's Readability 5. The four quickest of the sixteen readers in the race are all written in Blood.
 - **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. `npx coldblood proof` prints the empty list.
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
@@ -60,10 +62,10 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 
 | Page | In | Out | |
 |---|---:|---:|---:|
-| CISA, exploited vulnerabilities | 288 KB | 25 KB | 4 ms |
-| arXiv, a day of AI papers | 1,177 KB | 861 KB | 26 ms |
-| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
-| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
+| CISA, exploited vulnerabilities | 288 KB | 25 KB | 5 ms |
+| arXiv, a day of AI papers | 1,177 KB | 861 KB | 19 ms |
+| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 64 ms |
+| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 61 ms |
 
 **A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
