@@ -1,5 +1,6 @@
 // Everything that moves here stands for something: the blade is one and cuts picture, headline and file alike, the stream runs as fast as this tab really reads,
 // the veins grow as the crawl really went, a rib opens where the blade has passed, and in the race every cell turns at the moment at which its reader was through with that page.
+import { hands as operate } from "./hands.js";
 import { SHOTS, stream } from "./stream.js";
 
 const $ = (s) => document.querySelector(s),
@@ -317,12 +318,18 @@ function measure() {
       gives(h);
       headed("plates", h);
     }
+    SHOTS.hands[8] = narrow ? 0.84 : 0.72;
+    if (!column && ops) {
+      const beat = inside($("#hands .clock"));
+      picture.lift("hands", beat.left + beat.width, beat.top - 10);
+    }
     swift();
     lanes = picture.edges("stream", innerWidth * 0.42)[1] + 28;
     headline = title.top;
     ribs();
     if (traced.page >= 0 && dash.state === "done") trace(traced.page, true);
   }
+  dials();
   scrolled();
 }
 
@@ -493,6 +500,7 @@ function led(now) {
   const where = id();
   if (where === "autopsy") return walk(now);
   if (where === "race") return false; // (there it is our own place)
+  if (where === "hands") return operating(now);
   const to = (left, right) => (picture.follow(picture.under(soft(mouse.x, left, right), mouse.y) - picture.rest), true);
   if (where === "top" || where === "speed") return mouse.x >= 0 && to(innerWidth * 0.04, innerWidth * 0.96);
   if (where === "cut") {
@@ -1322,6 +1330,127 @@ function streaks() {
   }
 }
 
+// ── steady hands: ten tasks told in words, the browsers side by side (hands.js). The blade is the hand of the clock, and afterwards the visitor's ──
+const theatre = $("#hands"),
+  jobs = theatre && (await json("hands.json").catch(() => undefined)),
+  ops =
+    jobs &&
+    operate({
+      data: jobs,
+      root: theatre,
+      inks: Object.fromEntries(["vein", "ice", "thaw", "line", "veil"].map((n) => [n, ink(`--color-${n}`)])),
+      quiet,
+      say,
+    }),
+  dial = { mid: 0, from: 0, to: 1, over: [-0.4, 1.4], rest: [-0.4, 1.4], own: false }; // (at the middle height of the lanes: where the blade stands when the clock is at nothing and at its end; where it ends above and below over the lanes, and at rest; whether a key or a finger holds it)
+/** Where the lanes stand, and how the blade leans over them: each begins where the blade is when the clock begins, so that it crosses all of them at the same second. */
+function dials() {
+  if (!ops) return;
+  const lanesOf = all("#ops .beats").map(inside),
+    [first, last] = [lanesOf[0], lanesOf.at(-1)],
+    box = inside($("#ops"));
+  if (!picture || !broad.matches) {
+    if (picture) headed("hands", $("#h-hands"));
+    return ops.measure();
+  }
+  const head = first.top - 4,
+    foot = last.top + last.height + 4,
+    at = (x) => {
+      const f = picture.fit("hands", x, dial.mid, foot, head),
+        [a, b] = [f(0), f(1000)];
+      return (y) => a + ((b - a) * y) / 1000;
+    };
+  dial.mid = (head + foot) / 2;
+  const middle = at(first.left + first.width / 2),
+    slack = Math.abs(middle(head) - middle(foot)) / 2 + 3;
+  dial.from = first.left + slack;
+  dial.to = first.left + first.width - slack;
+  const [start, end] = [at(dial.from), at(dial.to)];
+  dial.over = [SHOTS.hands[14], SHOTS.hands[12]];
+  ops.measure(
+    (y) => start(y + box.top) - box.left,
+    (y) => end(y + box.top) - box.left,
+  );
+  headed("hands", $("#h-hands"));
+  dial.rest = [SHOTS.hands[14], SHOTS.hands[12]];
+}
+/** In this screen the clock leads the blade until the last one is home; then the hand over the lanes does. */
+function operating(now) {
+  if (!ops) return false;
+  const shift = theatre.getBoundingClientRect().top,
+    reach = (to) => {
+      if (SHOTS.hands[12] === to[1] && SHOTS.hands[14] === to[0]) return;
+      [SHOTS.hands[14], SHOTS.hands[12]] = to;
+      scrolled();
+    },
+    clock = () => {
+      if (!broad.matches) return;
+      reach(dial.over);
+      picture.follow(picture.under(dial.from + ((dial.to - dial.from) * ops.clock) / ops.span, dial.mid + shift) - picture.rest, 45);
+    };
+  if (ops.state === "waits") {
+    if (Math.abs(scrollY - tops[here]) < 3) ops.start(now);
+    return void picture.letGo(4);
+  }
+  if (ops.state === "runs") {
+    ops.run(now);
+    clock();
+    return false;
+  }
+  if (dial.own) return void clock();
+  const r = $("#ops").getBoundingClientRect();
+  if (!broad.matches || mouse.x < r.left || mouse.x > r.right || mouse.y < r.top || mouse.y > r.bottom) {
+    ops.hold();
+    reach(dial.rest);
+    return void picture.letGo(3);
+  }
+  reach(dial.over);
+  picture.follow(
+    picture.under(
+      soft(mouse.x + picture.bladeAt(dial.mid + shift) - picture.bladeAt(mouse.y), dial.from - 24, dial.to + 24),
+      dial.mid + shift,
+    ) - picture.rest,
+  );
+  ops.hold(((picture.bladeAt(dial.mid + shift) - dial.from) / (dial.to - dial.from)) * ops.span, ops.read(mouse.x, mouse.y)[1]);
+  return true;
+}
+if (ops) {
+  freeze(
+    "hands",
+    jobs.tasks.map(
+      (t) =>
+        `${t.site}  ~${String(jobs.hands[0].runs[t.id].answer)
+          .replace(/["{}[\]]/g, " ")
+          .replace(/[^\x20-\x7d]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 64)}~     `,
+    ),
+  );
+  ops.choose(jobs.tasks[0].id);
+  for (const b of ops.tabs) b.addEventListener("click", () => ops.choose(b.value));
+  $("#beat-again").addEventListener("click", () => ops.again());
+  const second = $("#beat-at"),
+    own = (t, lane) => {
+      dial.own = t !== undefined;
+      ops.hold(t, lane);
+      if (quiet()) picture?.once();
+      ops.draw(0);
+    };
+  second.addEventListener("input", () => own((second.value / 100) * ops.span));
+  second.addEventListener("blur", () => own());
+  for (const on of ["pointerdown", "pointermove"])
+    $("#ops").addEventListener(
+      on,
+      (e) => {
+        if (e.pointerType === "touch" && e.target.closest(".beats")) own(...ops.read(e.clientX, e.clientY));
+      },
+      { passive: true },
+    );
+  for (const on of ["pointerup", "pointercancel"])
+    $("#ops").addEventListener(on, (e) => e.pointerType === "touch" && own(), { passive: true });
+}
+
 // ── the agents: blood runs out of the command into all of them, or into the one that is pressed ──
 const wire = $("#wire"),
   every = { says: $("#wire-says").textContent, line: wire.dataset.copy },
@@ -1430,6 +1559,10 @@ function frame(now) {
     sides();
   }
   if (shows($("#speed")) > 0.01) streaks();
+  if (ops && shows(theatre) > 0.01) {
+    if (calm) ops.finish();
+    ops.draw(passed);
+  }
   const seen = shows(race),
     u = picture.tray.uniforms;
   if (seen > 0.01) raced(now);
@@ -1442,6 +1575,16 @@ function frame(now) {
 new ResizeObserver(measure).observe($("main"));
 addEventListener("resize", measure);
 measure();
+// Every screen is painted once where nobody sees it, while the first picture is still being made ready: a browser builds what it needs to paint a kind of box only when it first meets one, and
+// the page would stand still for that on the way into the screen.
+if (picture && !quiet()) {
+  for (const [i, s] of sections.entries())
+    if (i) {
+      s.style.setProperty("--up", `${scrollY - tops[i]}px`);
+      s.classList.add("warm");
+    }
+  setTimeout(() => sections.forEach((s) => s.classList.remove("warm")), 120);
+}
 if (picture) picture.each = frame;
 else streaks();
 
