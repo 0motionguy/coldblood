@@ -43,25 +43,23 @@ The page of this project reads the same twelve on the cores of your own machine 
 
 ## Bringing a whole website home
 
-**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53120021315) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
+**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53134846277) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
 
 | Crawler | Version | Hands over | As it comes | Requests at once then | At most 16 at once | Pages | Right of 518 | Processor time | Memory |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.4 s | 169 MB |
-| **Coldblood** | 0.2.1 | Markdown | 2.4 s | 16 | 2.4 s | 575 | 515 | 3.4 s | 270 MB |
-| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 0.8 s | 35 MB |
-| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 4.6 s | 10 | 3.4 s | 576 | 515 | 7.8 s | 143 MB |
-| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 22 s | 8 | 23 s | 575 | 515 | 14.1 s | 183 MB |
-| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 34 s | 1 | 3.1 s | 574 | 514 | 6.6 s | 191 MB |
-| Scrapy with html2text | 2.20.0 | Markdown | 37 s | 8 | 38 s | 575 | 515 | 27.8 s | 197 MB |
-| wget, recursive | 1.25 | HTML | 40 s | 1 |  | 575 | 515 | 8.3 s | 13 MB |
-| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 59 s | 10 | 58 s | 575 | 515 | 19.5 s | 1,125 MB |
-| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 60 s | 5 | 46 s | 575 | 515 | 41.2 s | 496 MB |
-| Crawl4AI, with its browser | 0.9.7 | Markdown | 184 s | 358 | 159 s | 574 | 514 | 343.6 s | 835 MB |
+| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.5 s | 170 MB |
+| **Coldblood** | 0.3.0 | Markdown | 2.4 s | 16 | 2.3 s | 576 | 515 | 3.5 s | 287 MB |
+| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 0.8 s | 39 MB |
+| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 4.5 s | 10 | 3.6 s | 576 | 515 | 7.7 s | 145 MB |
+| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 22 s | 8 | 23 s | 575 | 515 | 14.9 s | 185 MB |
+| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 34 s | 1 | 3.1 s | 574 | 514 | 6.8 s | 183 MB |
+| Scrapy with html2text | 2.20.0 | Markdown | 38 s | 8 | 38 s | 575 | 515 | 28.2 s | 184 MB |
+| wget, recursive | 1.25 | HTML | 40 s | 1 |  | 575 | 515 | 8.4 s | 13 MB |
+| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 59 s | 10 | 59 s | 575 | 515 | 20.8 s | 1,123 MB |
+| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 61 s | 5 | 48 s | 575 | 515 | 42.6 s | 503 MB |
+| Crawl4AI, with its browser | 0.9.7 | Markdown | 190 s | 347 | 165 s | 574 | 514 | 367.3 s | 866 MB |
 
-AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to.
-
-The recorded run used Coldblood 0.2.1, which followed `robots.txt` by default. The race starts Coldblood with its default robots setting. With the new default a root crawl can use the file for sitemap locations but ignores its rules. The extra page excluded by that file is eligible. The race checks both whether each crawler requested the file and whether it left that page alone. To repeat the earlier behavior outside the race, use `coldblood crawl <url> --robots`.
+AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to. Neither does Coldblood since 0.3.0: this run is its default, and `--robots` follows the file. So it brings one page more, the one that robots.txt closes here; its time holds that page.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 
