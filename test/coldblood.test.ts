@@ -1012,7 +1012,36 @@ test("an endless calendar of copies stops even when every copy adds a fresh addr
     assert.equal(c.pages.length, max - 1);
     assert.equal(c.skipped.length, max);
     assert.equal(requests, 2 * max - 1);
-    assert.match(c.stopped ?? "", /limit of 6 duplicate pages/);
+    assert.match(c.skipped.at(-1)!.why, /limit for following copies/);
+    assert.equal(c.stopped, undefined);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("a queue of ordinary and print editions still yields the requested number of distinct pages", async () => {
+  const max = 20;
+  let copies = false;
+  const own = http.createServer((q, a) => {
+    a.setHeader("content-type", "text/html");
+    if (q.url === "/list") {
+      const links = Array.from({ length: 30 }, (_, i) =>
+        `<a href="/read/${i}">Edition ${i}</a> <a href="/print/${i}">Print</a>`);
+      if (copies) links.unshift(...Array.from({ length: max + 1 }, (_, i) => `<a href="/copy${i}/0">Edition 0</a>`));
+      return void a.end(links.join(" "));
+    }
+    const id = q.url!.split("/").pop();
+    a.end(`<main><p>${("Route " + id + " leaves the pier every evening. ").repeat(12)}</p></main>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    for (copies of [false, true]) {
+      const c = await crawl(`http://127.0.0.1:${(own.address() as AddressInfo).port}/list`, { ...open, atOnce: 1, max });
+      assert.equal(c.stopped, undefined);
+      assert.equal(c.skipped.length >= max, copies);
+      assert.equal(new Set(c.pages.map((p) => p.markdown)).size, max);
+    }
   } finally {
     own.closeAllConnections();
     own.close();
