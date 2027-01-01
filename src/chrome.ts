@@ -107,12 +107,15 @@ class Browser {
     else void this.send("Browser.close").catch(() => {});
     const late = setTimeout(() => this.kill(), 3000);
     let gone: NodeJS.Timeout | undefined;
-    await Promise.race([this.over, new Promise((done) => (gone = setTimeout(done, 5000)))]);
+    const ended = await Promise.race([
+      this.over.then(() => true),
+      new Promise<boolean>((done) => (gone = setTimeout(done, 5000, false))),
+    ]);
     clearTimeout(late);
     clearTimeout(gone);
     this.child.unref();
     for (const line of this.child.stdio) line?.destroy();
-    await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    if (ended) await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }
 
