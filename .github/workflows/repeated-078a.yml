@@ -19,3 +19,4 @@ jobs:
       - name: Compare single calls with an installed MCP process
         run: |
           docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges --read-only --user node --cpuset-cpus 1 --cpus 1 --memory 512m --memory-swap 512m --pids-limit 64 -v "$PWD:/kept:ro" -v "$(realpath ../stock):/stock:ro" node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e node /kept/bench/repeated-078a.mjs
+          docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges --read-only --user node --cpuset-cpus 1 --cpus 1 --memory 512m --memory-swap 512m --pids-limit 64 -v "$PWD:/kept:ro" -v "$(realpath ../stock):/stock:ro" node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e node /kept/bench/repeated-078a.mjs large

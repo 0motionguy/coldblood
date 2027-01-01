@@ -5,13 +5,15 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 
-const count = 32, visits = [];
+const count = 32, visits = [], large = process.argv[2] === "large";
+const extra = large ? Array.from({length:480},(_,k)=>'<p>Observation '+k+'. A flock of starlings gathered in the alder trees near the river. We counted their nests just after sunrise and marked the location.</p>').join('') : "";
+console.log("SIZE",extra.length);
 const server = createServer((req, res) => {
   if (req.url === "/robots.txt") return res.end("User-agent: *\nDisallow: /closed\n");
   visits.push(req.url);
   const i = Number(req.url.slice(1));
   const links = !i ? Array.from({length:count-1}, (_,n)=>'<a href="/'+(n+1)+'">Entry '+(n+1)+'</a>').join(" ") + '<a href="/closed">no</a>' : "";
-  const text = '<html><title>Field notes '+i+'</title><main><h1>Field notes '+i+'</h1><p>Specimen '+i+' from our saved collection. '+ 'This is a short description of a bird, its colours and its feeding behaviour. '.repeat(6)+'</p>'+links+'</main></html>';
+  const text = '<html><title>Field notes '+i+'</title><main><h1>Field notes '+i+'</h1><p>Specimen '+i+' from our saved collection. '+ 'This is a short description of a bird, its colours and its feeding behaviour. '.repeat(6)+'</p>'+extra+links+'</main></html>';
   res.writeHead(200, {"content-type":"text/html; charset=utf-8"}).end(text);
 });
 server.listen(0,"127.0.0.1");
@@ -52,7 +54,7 @@ const reference=new Map();
 const request=async(c,op)=>{
   const page=op==="read";
   visits.length=0;
-  const got=await c.ask("tools/call",{name:page?"read_page":"crawl_site",arguments:page?{url}:{url,max_pages:count,depth:1}});
+  const got=await c.ask("tools/call",{name:page?"read_page":"crawl_site",arguments:page?{url}:{url,max_pages:count,depth:1,max_chars_per_page:900}});
   const text=got.content[0].text;
   assert.equal(visits.length,page?1:count);
   assert.equal(new Set(visits).size,visits.length);

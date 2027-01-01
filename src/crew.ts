@@ -218,6 +218,7 @@ export function releaseReader(): void {
 export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))) {
   let pages = 0;
   clearTimeout(resting);
+  resting = undefined;
   crews++;
   return {
     async see(html: string | Uint8Array, url: string, status: number, o: PageOptions): Promise<Seen> {

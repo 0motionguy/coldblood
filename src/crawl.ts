@@ -309,7 +309,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     });
   } finally {
     maps.abort();
-    hands.close(o.keepReaderMs);
+    hands.close(o.signal?.aborted ? 0 : o.keepReaderMs);
     o.signal?.removeEventListener("abort", off); // what is over cannot be called off any more
   }
   if (!out.stopped && out.count >= max && asked < line.length) out.left = line.length - asked;
