@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "The readers Coldblood is measured against, each at the version the measurement names",
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "bleedability": "https://github.com/v2nt/bleedability/releases/download/v0.1.0/bleedability-v0.1.0-npm.tgz",
+    "bloodstream": "0.3.0",
+    "defuddle": "0.19.13",
+    "jsdom": "29.1.1",
+    "linkedom": "0.18.15",
+    "turndown": "7.2.5",
+    "turndown-plugin-gfm": "1.0.2"
+  }
+}
