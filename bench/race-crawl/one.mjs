@@ -71,7 +71,7 @@ if (judge) {
     if (f.endsWith(".jsonl")) {
       for await (const line of createInterface({ input: createReadStream(f) })) {
         const page = JSON.parse(line);
-        look(page.markdown ?? page.html);
+        look(page.markdown ?? page.html ?? ""); // (a list of files has neither)
       }
     } else if (!/\.(?:png|css|js|txt|svg)$/.test(f) || name === "katana") look(readFileSync(f, "utf8"));
   right = [of - open.size, of];

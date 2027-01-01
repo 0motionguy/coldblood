@@ -1,4 +1,4 @@
-// Colly as its documentation shows it: OnHTML("a[href]") follows the links, OnResponse keeps the page. It hands over HTML.
+// Colly as its documentation shows it: OnHTML("a[href]") follows the links, each without its "#...", OnResponse keeps the page. It hands over HTML.
 // By itself it asks for one page after the other; with a number of requests at once it runs Async with a LimitRule, as its example for that does.
 package main
 
@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gocolly/colly/v2"
@@ -32,7 +33,8 @@ func main() {
 	if at > 0 {
 		c.Limit(&colly.LimitRule{DomainGlob: "*", Parallelism: at})
 	}
-	c.OnHTML("a[href]", func(e *colly.HTMLElement) { e.Request.Visit(e.Attr("href")) })
+	// (a place on a page is another address to Colly: without this it asks for the same page up to 180 times)
+	c.OnHTML("a[href]", func(e *colly.HTMLElement) { e.Request.Visit(strings.SplitN(e.Attr("href"), "#", 2)[0]) })
 	c.OnResponse(func(r *colly.Response) {
 		turn.Lock()
 		defer turn.Unlock()
