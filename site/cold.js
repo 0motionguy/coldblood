@@ -1441,7 +1441,7 @@ function trace(page, once = false) {
     at = rows.map((r, p) => cellAt(p, r.rest[page])),
     end = at.at(-1)[0];
   traced.page = page;
-  picture.tray.mark(page);
+  picture.tray.mark(traced.hand || broad.matches ? page : -9); // (on a phone only what a finger asks for)
   const [name, rest] = says(page, rows, race.runners.map((r) => r.name));
   caption(name, rest);
   which.style.transform = `translateX(${Math.max(0, Math.min(which.parentElement.offsetWidth - which.offsetWidth, end - 6)).toFixed(0)}px)`;
