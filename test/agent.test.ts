@@ -308,7 +308,10 @@ test("a clipped crawl continues the same edition and detects a change after evic
   assert.equal(asked.length, 2);
   const part = await use("read_page", { url, from, revision, max_chars: 100 });
   assert.ok(part.text.includes(`revision="${revision}"`));
-  for (let i = 1; i <= 4; i++) await use("read_page", { url: at + "/core/" + i, max_chars: 100 });
+  for (let i = 1; i <= 4; i++) await use("crawl_site", { url: at + "/core/" + i, max_pages: 1, max_chars_per_page: 100 });
+  // A crawl must not evict an ordinary continuation that has no revision to check.
+  const still = await use("read_page", { url, from });
+  assert.match(still.text, /End of edition 1/);
   const changed = await use("read_page", { url, from, revision });
   assert.ok(changed.wrong && /changed/.test(changed.text), changed.text);
   assert.doesNotMatch(changed.text, /End of edition/);

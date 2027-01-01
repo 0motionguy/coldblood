@@ -20,7 +20,8 @@ export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
       key = pageKey(here, a, url, a.revision),
-      before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
+      cache = a.revision ? clips : pages,
+      before = here.goesOn && a.from > 0 ? cache.get(key) : undefined;
     let page: Saved;
     if (before) page = before;
     else {
@@ -37,10 +38,10 @@ export const WORK: Record<string, Work> = {
       });
       page = { head: headOf(r), markdown: withAttachments(r) };
     }
-    const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
     if (a.revision && a.revision !== revision(page, a.links))
       throw new Error("the page or its options changed: read_page again from the beginning without revision");
-    if (!before && here.goesOn) remember(key, page, text.length > a.from + a.max_chars);
+    const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
+    if (!before && here.goesOn) remember(cache, key, page, text.length > a.from + a.max_chars);
     const flags = a.revision ? ` revision="${a.revision}"` : "";
     return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again", flags)}`;
   },
@@ -55,7 +56,9 @@ export const WORK: Record<string, Work> = {
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
 type Saved = { head: string; markdown: string; plain?: string; digest?: string; timer?: ReturnType<typeof setTimeout> };
 const pages = new Map<string, Saved>(),
-  MOST_PAGES = 4;
+  clips = new Map<string, Saved>(),
+  MOST_PAGES = 4,
+  CLIP_CHARS = 250_000;
 const pageKey = (here: Here, a: Args, url: string, edition = "") =>
   `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${edition} ${url}`;
 /** A crawl may have more clipped pages than we can keep. Check the text before resuming a fresh reading. */
@@ -63,16 +66,17 @@ function revision(page: Saved, links: boolean): string {
   page.digest ??= createHash("sha256").update(page.head).update("\0").update(page.markdown).digest("hex").slice(0, 16);
   return (links ? "l" : "p") + page.digest;
 }
-function remember(key: string, page: Saved, more: boolean): void {
-  forget(key);
-  if (!more) return;
-  if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
-  page.timer = setTimeout(forget, KEPT_MS, key).unref();
-  pages.set(key, page);
+/** A large crawl must not push ordinary reads out of memory. Keep at most a million extra characters. */
+function remember(cache: Map<string, Saved>, key: string, page: Saved, more: boolean): void {
+  forget(cache, key);
+  if (!more || (cache === clips && page.head.length + page.markdown.length + (page.plain?.length ?? 0) > CLIP_CHARS)) return;
+  if (cache.size >= MOST_PAGES) forget(cache, cache.keys().next().value!);
+  page.timer = setTimeout(forget, KEPT_MS, cache, key).unref();
+  cache.set(key, page);
 }
-function forget(key: string): void {
-  clearTimeout(pages.get(key)?.timer);
-  pages.delete(key);
+function forget(cache: Map<string, Saved>, key: string): void {
+  clearTimeout(cache.get(key)?.timer);
+  cache.delete(key);
 }
 const reach = (o: Around, here: Here) => ({ signal: o.signal, private: here.private, browser: here.browser ? "auto" : "never" }) as const;
 
@@ -165,7 +169,7 @@ function begun(a: Args, o: Around, here: Here): Run {
       if (body.length > most) {
         const edition = revision(page, a.links !== false);
         resume += ` revision="${edition}"`;
-        if (here.goesOn) remember(pageKey(here, a, p.url, edition), page, true);
+        if (here.goesOn) remember(clips, pageKey(here, a, p.url, edition), page, true);
       }
       const text = head + cut(body, 0, most, "read_page", resume);
       run.texts.push(text);
@@ -424,7 +428,7 @@ async function done(h: Held, word: string, steps: string[], o: Around): Promise<
 /** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
   releaseReader();
-  for (const key of pages.keys()) forget(key);
+  for (const cache of [pages, clips]) for (const key of cache.keys()) forget(cache, key);
   for (const word of [...runs.keys()]) drop(word);
   for (const h of held.values()) h.close();
   await closeChrome(true);
