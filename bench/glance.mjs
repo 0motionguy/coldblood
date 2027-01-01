@@ -51,7 +51,7 @@ Blood reads the pages, the PDFs, the scans and the Office files, finds the techn
 <!-- /glance -->`;
 const block = /<!-- glance -->[^]*?<!-- \/glance -->/,
   times = (name) => words[Math.floor(second / reader(name).second)] ?? String(Math.floor(second / reader(name).second)),
-  line = `<!-- speed -->**${Math.round(second)} web pages a second on one core**: more than ${times("Beautiful Soup")} times as many as Beautiful Soup, ${times("Microsoft")} times as many as Microsoft's MarkItDown, ${times("Firefox")} times as many as Firefox's Readability, [in the same run](${race.run}). It is written in Blood.<!-- /speed -->`,
+  line = `<!-- speed -->\n\n**${Math.round(second)} web pages a second on one core**: more than ${times("Beautiful Soup")} times as many as Beautiful Soup, ${times("Microsoft")} times as many as Microsoft's MarkItDown, ${times("Firefox")} times as many as Firefox's Readability, [in the same run](${race.run}). It is written in Blood.\n\n<!-- /speed -->`, // (the marks on lines of their own, else the stars stay stars)
   first = /<!-- speed -->[^]*?<!-- \/speed -->/;
 for (const place of [block, first]) if (!place.test(readme)) throw new Error("README.md has no place for it: <!-- glance --><!-- /glance --> and <!-- speed --><!-- /speed -->");
 writeFileSync(at("README.md"), readme.replace(block, () => said).replace(first, () => line));
