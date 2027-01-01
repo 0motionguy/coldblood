@@ -160,7 +160,8 @@ export function hands({ data, root, inks, quiet, say }) {
 
   function draw(passed) {
     if (!boxes.length || !runs.length) return;
-    const t = held ?? race.clock,
+    // (the blade comes a moment behind the clock, and no lane runs ahead of it)
+    const t = held ?? (race.state === "runs" ? Math.max(0, Math.min(race.clock, race.blade)) : race.clock),
       over = race.state === "done";
     if (over && !fresh && race.home.every((x) => x >= 1)) return;
     fresh = false;
@@ -241,10 +242,14 @@ export function hands({ data, root, inks, quiet, say }) {
     get clock() {
       return held ?? race.clock;
     },
+    /** Where the blade is, as a second of the race. */
+    set blade(t) {
+      race.blade = t;
+    },
     /** Everybody to the start, and off. */
     start(now) {
       if (quiet()) return;
-      Object.assign(race, { state: "runs", from: now + 380, clock: 0, home: [] });
+      Object.assign(race, { state: "runs", from: now + 380, clock: 0, blade: Infinity, home: [] });
       held = undefined;
       answer(0);
     },

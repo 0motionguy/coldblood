@@ -1383,6 +1383,7 @@ function operating(now) {
       [SHOTS.hands[14], SHOTS.hands[12]] = to;
       scrolled();
     },
+    second = () => ((picture.bladeAt(dial.mid + shift) - dial.from) / (dial.to - dial.from)) * ops.span,
     clock = () => {
       if (!broad.matches) return;
       reach(dial.over);
@@ -1395,6 +1396,7 @@ function operating(now) {
   if (ops.state === "runs") {
     ops.run(now);
     clock();
+    if (broad.matches) ops.blade = second();
     return false;
   }
   if (dial.own) return void clock();
@@ -1411,7 +1413,7 @@ function operating(now) {
       dial.mid + shift,
     ) - picture.rest,
   );
-  ops.hold(((picture.bladeAt(dial.mid + shift) - dial.from) / (dial.to - dial.from)) * ops.span, ops.read(mouse.x, mouse.y)[1]);
+  ops.hold(second(), ops.read(mouse.x, mouse.y)[1]);
   return true;
 }
 if (ops) {
