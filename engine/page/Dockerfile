@@ -1,7 +1,7 @@
 # Builds wasm/page.wasm.br from source, in a box of its own, from the root of this repository:
 #   docker build -f engine/page/Dockerfile -o wasm engine
 FROM node:22-bookworm-slim AS build
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl clang-16 lld-16 libc6-dev >/dev/null \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl clang-16 lld-16 libc6-dev binaryen=108-1 >/dev/null \
  && ln -s /usr/bin/clang-16 /usr/local/bin/clang && ln -s /usr/bin/wasm-ld-16 /usr/local/bin/wasm-ld
 # Blood 0.0.30 (anomalyco/blood, MIT)
 RUN curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz -o /tmp/blood.tgz \
@@ -11,7 +11,8 @@ COPY page/ /page/
 COPY harden-wasm.mjs /
 WORKDIR /page
 RUN blood check && blood test && blood build pagetext --target wasm32-unknown-unknown --emit cdylib --opt 2 -o /plain.wasm \
- && node /harden-wasm.mjs /plain.wasm /page.wasm \
+ && wasm-opt -O4 --enable-simd --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-mutable-globals /plain.wasm -o /optimized.wasm \
+ && node /harden-wasm.mjs /optimized.wasm /page.wasm \
  && node -e 'const f = require("fs"); f.writeFileSync("/page.wasm.br", require("zlib").brotliCompressSync(f.readFileSync("/page.wasm")))'
 FROM scratch
 COPY --from=build /page.wasm.br /
