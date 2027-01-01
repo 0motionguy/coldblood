@@ -1,0 +1,29 @@
+name: repeated docs
+on:
+  push: { branches: [try-warm-docs-078a] }
+permissions: { contents: read }
+jobs:
+  longer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Build and verify inputs
+        run: |
+          npm ci --ignore-scripts && npm run build
+          for file in site.mjs letters.mjs; do
+            git show 50cf9641c8d57bc2ad60a5a62b95b6d004a2f591:bench/race-crawl/$file > "$file"
+          done
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Compare repeated crawls inside an isolated network
+        run: |
+          image=node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+          dir=$(ls docs)
+          docker run --name docs -d --network none --cpuset-cpus 0 --init --user node --read-only --security-opt no-new-privileges -v "$PWD:/cold:ro" "$image" node /cold/site.mjs "/cold/docs/$dir" 50
+          trap 'docker logs docs && docker stop docs' EXIT
+          docker run --rm --network container:docs --cpuset-cpus 1-3 --cpus 3 --memory 1500m --init --user node --read-only --security-opt no-new-privileges -v "$PWD:/cold:ro" "$image" node /cold/bench/long-warm.mjs
