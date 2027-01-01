@@ -8,7 +8,7 @@
   "bugs": "https://github.com/0motionguy/coldblood/issues",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22.1" },
+  "engines": { "node": ">=22.11" },
   "bin": { "coldblood": "dist/cli.js" },
   "mcpName": "io.github.0motionguy/coldblood",
   "exports": {
