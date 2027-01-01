@@ -85,26 +85,26 @@ The page plays the middle take back. At home the line decides: the same crawl ha
 
 [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (Allen Institute for AI) puts questions to what a reader makes of a PDF page: does this sentence stand there, does this one come before that one, which cell is to the left of 17.3, and does the page's head stay out. Its counter is its own (`olmocr.bench.benchmark`, at commit f7cfe4c), and so is the mean of the parts.
 
-**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53107147533) of 1 January 2027, in per cent of 1,059 questions answered right:
+**The race runs in the open.** The workflow [race of the PDF readers](https://github.com/0motionguy/coldblood/actions/workflows/race-pdf.yml) lets every reader read the same 256 pages, each on a machine of its own of GitHub's: four cores, no graphics card. Then the benchmark's own counter counts all of them. [The run](https://github.com/0motionguy/coldblood/actions/runs/53119749625) of 1 January 2027, in per cent of 1,059 questions answered right:
 
 | Reader | Version | 236 pages with text | All 256 | Heads and feet | Small text | Columns | Tables | A page with text takes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 2.7 s |
-| **Coldblood** | 0.2.0 | 79.9 | 77.8 | 72.1 | 83.3 | 81.7 | 82.4 | 31 ms |
-| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 484 ms |
-| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 70 ms |
-| pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 5 ms |
-| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 319 ms |
-| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 2.7 s |
-| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 6 ms |
-| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 19 ms |
-| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 48 ms |
-| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 209 ms |
-| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 87 ms |
+| MinerU (OpenDataLab) | 4.5.8 | 85.4 | 84.9 | 95.1 | 83.3 | 81.7 | 81.6 | 3.2 s |
+| **Coldblood** | 0.2.1 | 80.0 | 77.9 | 72.1 | 83.3 | 82.1 | 82.4 | 40 ms |
+| Marker (Datalab) | 2.2.1 | 78.5 | 76.4 | 92.3 | 66.7 | 81.1 | 73.8 | 497 ms |
+| bloodparse | 0.2.0 | 73.0 | 66.3 | 50.2 | 83.3 | 79.7 | 78.7 | 115 ms |
+| pdfblood | 0.7.1 | 63.6 | 53.9 | 26.3 | 68.3 | 86.0 | 73.8 | 6 ms |
+| PyMuPDF4LLM | 2.3 | 57.1 | 49.7 | 29.6 | 48.3 | 77.4 | 72.9 | 330 ms |
+| Docling (IBM) | 2.159.2 | 48.8 | 46.2 | 96.4 | 11.7 | 47.5 | 39.8 | 1.6 s |
+| pypdfium2 | 5.16.1 | 45.7 | 37.0 | 34.4 | 71.7 | 76.7 | 0 | 9 ms |
+| pypdf | 7.4.2 | 43.7 | 35.1 | 35.6 | 71.7 | 67.4 | 0 | 24 ms |
+| pdfminer.six | 20260107 | 38.6 | 31.4 | 29.1 | 60.0 | 65.1 | 0 | 61 ms |
+| MarkItDown (Microsoft) | 0.1.10 | 34.2 | 29.6 | 32.4 | 36.7 | 50.5 | 17.3 | 208 ms |
+| pdfplumber | 0.11.11 | 15.4 | 14.3 | 35.2 | 11.7 | 14.6 | 0 | 63 ms |
 
-None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, 79.1, 79.5, and now 79.9. 20 of them are pictures without a letter.
+None of these 256 pages has been opened by anybody of this project ([the list](race/unseen-pdfs.txt)); of the four parts of the benchmark that are not mostly scans the other 491 are the ones our rules were made on. They were only counted, after each larger change: 54.0, 58.4, 60.1, 60.1, 73.9, 75.9, 76.1, 79.1, 79.5, 79.9, and now 80.0. 20 of them are pictures without a letter.
 
-MinerU reads better, with neural networks that look at every page, and takes 88 times as long here. Coldblood looks only at pages that are pictures, 2.3 s each. Two of the 236 with text are scans with a line stamped on them and are looked at as well, 1 and 3 s; the other 234 take 17 ms each, and 31 ms is the mean of all. Where a program is started anew for each page, its time holds that start. The answers are the same in every run; the times are not, for GitHub hands out machines of several kinds: the same reader has taken twice as long in another run.
+MinerU reads better, with neural networks that look at every page, and takes 80 times as long here. Coldblood looks only at pages that are pictures, 3.1 s each. Two of the 236 with text are scans with a line stamped on them and are looked at as well, 1 and 4 s; the other 234 take 20 ms each, and 40 ms is the mean of all. Where a program is started anew for each page, its time holds that start. The answers are the same in every run; the times are not, for GitHub hands out machines of several kinds: the same reader has taken twice as long in another run.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home
 

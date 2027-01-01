@@ -83,24 +83,24 @@ With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura 
 
 The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53107144016) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
-**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its 1,403 pages that nobody here has looked at, 20 of them scans, from its parts on heads and feet, small print, columns and tables (formulas and old scans are left out), in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53107147533) is in the open as well:
+**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its 1,403 pages that nobody here has looked at, 20 of them scans, from its parts on heads and feet, small print, columns and tables (formulas and old scans are left out), in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53119749625) is in the open as well:
 
 | Reader | 236 pages with text | All 256, scans too | A page with text takes |
 |---|---:|---:|---:|
-| MinerU (OpenDataLab) | 85.4 | 84.9 | 2.7 s |
-| **Coldblood** | 79.9 | 77.8 | 31 ms |
-| Marker (Datalab) | 78.5 | 76.4 | 484 ms |
-| bloodparse | 73.0 | 66.3 | 70 ms |
-| pdfblood | 63.6 | 53.9 | 5 ms |
-| PyMuPDF4LLM | 57.1 | 49.7 | 319 ms |
-| Docling (IBM) | 48.8 | 46.2 | 2.7 s |
-| pypdfium2 | 45.7 | 37.0 | 6 ms |
-| pypdf | 43.7 | 35.1 | 19 ms |
-| pdfminer.six | 38.6 | 31.4 | 48 ms |
-| MarkItDown (Microsoft) | 34.2 | 29.6 | 209 ms |
-| pdfplumber | 15.4 | 14.3 | 87 ms |
+| MinerU (OpenDataLab) | 85.4 | 84.9 | 3.2 s |
+| **Coldblood** | 80.0 | 77.9 | 40 ms |
+| Marker (Datalab) | 78.5 | 76.4 | 497 ms |
+| bloodparse | 73.0 | 66.3 | 115 ms |
+| pdfblood | 63.6 | 53.9 | 6 ms |
+| PyMuPDF4LLM | 57.1 | 49.7 | 330 ms |
+| Docling (IBM) | 48.8 | 46.2 | 1.6 s |
+| pypdfium2 | 45.7 | 37.0 | 9 ms |
+| pypdf | 43.7 | 35.1 | 24 ms |
+| pdfminer.six | 38.6 | 31.4 | 61 ms |
+| MarkItDown (Microsoft) | 34.2 | 29.6 | 208 ms |
+| pdfplumber | 15.4 | 14.3 | 63 ms |
 
-MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that are pictures, two of these 236 among them: scans with a line stamped on them. The others take it 17 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
+MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that are pictures, two of these 236 among them: scans with a line stamped on them. The others take it 20 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
 
 **What a website is built with:** the front pages of sixty websites drawn by lot, the same recorded answer for every program. How many products each names, over all sixty:
 
