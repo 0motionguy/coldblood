@@ -67,6 +67,7 @@ To repeat it: press "Run workflow" in a fork of your own, or at home on Linux wi
 npm run build && docker build -t race bench/race-crawl                                     # every crawler in one image, each at the version of the table
 bash bench/race-crawl/race.sh <folder of the documentation> 3 rows.jsonl                   # python-3.15.0-docs-html.zip from python.org, unpacked
 node bench/race-crawl/count.mjs rows.jsonl <folder of the documentation> race-crawl.json
+node bench/race-crawl/page.mjs <address of the run> race-crawl.json && node bench/race-crawl/svg.mjs   # what the page plays back, and the moving picture in README.md
 ```
 
 [`one.mjs`](race-crawl/one.mjs) says how each is called, and the files `with_*` beside it are the few lines that a crawler without a command of its own needs. Coldblood alone, on any computer: `node bench/crawl.mjs <folder of the documentation>`.
@@ -130,7 +131,7 @@ Sixty websites drawn by lot out of the hosts of WCXB's development pages. Each f
 | webanalyze 0.4.6, with the open list of webappanalyzer | 278 | 238 of 370 |
 | WhatWeb 0.6.4, `--aggression 1` | 119 | 100 of 394 |
 
-With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: forty were drawn by lot and looked up by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
+All four together name 874, and [the page](https://coldblood.dev/#race) plays that back, website after website: Coldblood has 90 of a hundred of them, httpx 50, webanalyze 32, WhatWeb 14. With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: forty were drawn by lot and looked up by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
 
 ```sh
 npm run build && node bench/stack.mjs record pages/ hosts.txt    # your own hosts, one a line
@@ -138,7 +139,7 @@ node bench/stack.mjs serve pages/ 80                             # in the box: e
 httpx -l urls.txt -td -json -duc > httpx.json                    # urls.txt: http://<host>/
 webanalyze -hosts urls.txt -apps technologies.json -crawl 0 -output json > webanalyze.json
 whatweb --input-file=urls.txt --log-json=whatweb.json --aggression 1
-node bench/stack.mjs count pages/ httpx=httpx.json webanalyze=webanalyze.json whatweb=whatweb.json
+node bench/stack.mjs count pages/ httpx=httpx.json webanalyze=webanalyze.json whatweb=whatweb.json page=site/sample/race-stack.json
 ```
 
 ## Which addresses a website asks for its data

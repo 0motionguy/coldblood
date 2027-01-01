@@ -604,7 +604,7 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
         // (and the cells of the race are drawn once where nobody sees them: a graphics card finishes a program only when it first draws with it, and the whole page would stand still for that on the way into the race)
         tray.uniforms.uSeen.value = 0;
         tray.put(
-          Array.from({ length: race.lanes }, () => ({ left: 0, top: 0, width: 128, height: 4 })),
+          [{ left: 0, top: 0, width: 128, height: 4 }],
           W,
           H,
         );
