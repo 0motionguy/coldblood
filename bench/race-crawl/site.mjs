@@ -1,6 +1,6 @@
-// The website of the race: the documentation of Python as python.org gives it away, served from memory, every answer after the same time.
+// The website of the race: the documentation of Python as python.org gives it away, served from memory.
 // It alone keeps the time, for every crawler in the same way: each question with the milliseconds since the first one.
-//   node site.mjs <folder of the documentation> <ms an answer takes>      the website on port 80, its book on port 81: /begin, /log, /sentences
+//   node site.mjs <folder of the documentation> <ms or path to a JSON list of ms>      the site on port 80, its book on port 81: /begin, /log, /sentences
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -49,6 +49,14 @@ const sentences = [...said].flatMap(([p, all]) => {
   return own ? [[p, own]] : [];
 });
 const pages = [...files.keys()].filter((p) => p.endsWith(".html"));
+// Each page always draws the same delay, in sorted order, even if a different crawler asks first. A null drops the connection.
+const delays = Number.isFinite(Number(wait)) ? [Number(wait)] : JSON.parse(readFileSync(wait, "utf8"));
+if (!Array.isArray(delays) || !delays.length || delays[0] === null || delays.some((n) => n !== null && (!Number.isFinite(n) || n < 0 || n > 60_000)))
+  throw new Error("give at least one delay in ms (0 to 60000), with null only after the first");
+let next = 0;
+for (const path of pages.sort()) {
+  if (path !== "/3/index.html" && path !== CLOSED) files.get(path).delay = delays[next++ % delays.length];
+}
 for (const [p, f] of [...files]) if (p.endsWith("/index.html")) files.set(p.slice(0, -10), f);
 
 let log = [],
@@ -57,12 +65,22 @@ let log = [],
   most = 0;
 const site = http.createServer((q, r) => {
   const t = performance.now(),
-    path = decodeURIComponent(q.url.split(/[?#]/)[0]);
+    path = decodeURIComponent(q.url.split(/[?#]/)[0]),
+    f = path === "/robots.txt" ? { raw: Buffer.from(ROBOTS), type: "text/plain" } : files.get(path),
+    delay = f?.delay === undefined ? delays[0] : f.delay;
   from ||= t;
   most = Math.max(most, ++now);
+  const record = (status) => {
+    now--;
+    const ms = (x) => Math.round((x - from) * 10) / 10;
+    log.push([ms(performance.now()), path, /html/.test(f?.type ?? "") ? f.raw.length : 0, status, ms(t), q.method]);
+  };
+  if (delay === null) {
+    record(0);
+    return r.destroy();
+  }
   setTimeout(() => {
-    const f = path === "/robots.txt" ? { raw: Buffer.from(ROBOTS), type: "text/plain" } : files.get(path),
-      moved = path === "/3",
+    const moved = path === "/3",
       packed = f?.small && q.method === "GET" && /gzip/.test(q.headers["accept-encoding"] ?? ""),
       body = packed ? f.small : (f?.raw ?? Buffer.from("<title>Not found</title>"));
     r.writeHead(moved ? 301 : f ? 200 : 404, {
@@ -71,13 +89,9 @@ const site = http.createServer((q, r) => {
       ...(packed && { "content-encoding": "gzip" }),
       ...(moved && { location: "/3/" }),
     });
-    r.on("finish", () => {
-      now--;
-      const ms = (x) => Math.round((x - from) * 10) / 10;
-      log.push([ms(performance.now()), path, /html/.test(f?.type ?? "") ? f.raw.length : 0, r.statusCode, ms(t), q.method]);
-    });
+    r.on("finish", () => record(r.statusCode));
     r.end(q.method === "HEAD" ? undefined : body);
-  }, Number(wait));
+  }, delay);
 });
 site.keepAliveTimeout = 30_000;
 site.maxRequestsPerSocket = 0;
@@ -89,7 +103,7 @@ http
       from = now = most = 0;
     }
     r.setHeader("content-type", "application/json");
-    r.end(JSON.stringify(q.url === "/sentences" ? sentences : { log, most, closed: CLOSED }));
+    r.end(JSON.stringify(q.url === "/sentences" ? sentences : { log, most, closed: CLOSED, answer_ms: delays.length === 1 ? delays[0] : delays }));
   })
   .listen(81, "0.0.0.0");
-console.log(`${pages.length} pages, ${sentences.length} of them with a sentence of their own, every answer after ${wait} ms`);
+console.log(`${pages.length} pages, ${sentences.length} of them with a sentence of their own, ${delays.length === 1 ? delays[0] + " ms" : wait}`);
