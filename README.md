@@ -65,40 +65,40 @@ The public benchmark [WCXB](https://github.com/Murrough-Foley/web-content-extrac
 | Reader | F1 | Pages with 0.8 or more | All 511 in |
 |---|---:|---:|---:|
 | **Coldblood, `--sharp`** | 0.888 | 425 | 0.86 s |
-| bleedability | 0.886 | 422 | 3.2 s |
-| **Coldblood** | 0.881 | 418 | 0.64 s |
-| trafilatura | 0.867 | 401 | 9.3 s |
-| Defuddle (Obsidian) | 0.863 | 409 | 62 s |
-| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.67 s |
-| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 63 s |
+| bleedability | 0.886 | 422 | 3.3 s |
+| **Coldblood** | 0.881 | 418 | 0.69 s |
+| trafilatura | 0.867 | 401 | 9.7 s |
+| Defuddle (Obsidian) | 0.863 | 409 | 66 s |
+| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.68 s |
+| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 68 s |
 | bloodstream | 0.817 | 363 | 0.15 s |
-| Crawl4AI | 0.795 | 346 | 43 s |
-| Docling (IBM) | 0.756 | 306 | 40 s |
-| MarkItDown (Microsoft) | 0.721 | 251 | 23 s |
-| LangChain | 0.720 | 253 | 8.5 s |
-| Jina Reader, a cloud | 0.716 | 254 | 184 s |
-| Beautiful Soup | 0.714 | 247 | 5.9 s |
+| Crawl4AI | 0.795 | 346 | 42 s |
+| Docling (IBM) | 0.756 | 306 | 39 s |
+| MarkItDown (Microsoft) | 0.721 | 251 | 24 s |
+| LangChain | 0.720 | 253 | 8.7 s |
+| Jina Reader, a cloud | 0.715 | 254 | 214 s |
+| Beautiful Soup | 0.714 | 247 | 6.1 s |
 
 With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura and Defuddle in more than 99 of a hundred draws and of all below them in every one. With bleedability it is level (60 to 40); Coldblood as it comes is a little behind that one (24 to 76). As plain text, without Markdown, rs-trafilatura reaches 0.891.
 
-The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53093035201) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
+The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53107144016) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
-**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its pages that nobody here has looked at, 20 of them scans, in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53099273991) is in the open as well:
+**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its pages that nobody here has looked at, 20 of them scans, in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53107147533) is in the open as well:
 
 | Reader | 236 pages with text | All 256, scans too | A page with text takes |
 |---|---:|---:|---:|
-| MinerU (OpenDataLab) | 85.4 | 84.9 | 3.3 s |
-| **Coldblood** | 79.5 | 77.5 | 35 ms |
-| Marker (Datalab) | 78.5 | 76.4 | 2.0 s |
+| MinerU (OpenDataLab) | 85.4 | 84.9 | 2.7 s |
+| **Coldblood** | 79.9 | 77.8 | 31 ms |
+| Marker (Datalab) | 78.5 | 76.4 | 484 ms |
 | bloodparse | 73.0 | 66.3 | 70 ms |
-| pdfblood | 63.6 | 53.9 | 6 ms |
-| PyMuPDF4LLM | 57.1 | 49.7 | 228 ms |
-| Docling (IBM) | 48.8 | 46.2 | 1.3 s |
-| pypdfium2 | 45.7 | 37.0 | 4 ms |
-| pypdf | 43.7 | 35.1 | 20 ms |
-| pdfminer.six | 38.6 | 31.4 | 67 ms |
-| MarkItDown (Microsoft) | 34.2 | 29.6 | 153 ms |
-| pdfplumber | 15.4 | 14.3 | 91 ms |
+| pdfblood | 63.6 | 53.9 | 5 ms |
+| PyMuPDF4LLM | 57.1 | 49.7 | 319 ms |
+| Docling (IBM) | 48.8 | 46.2 | 2.7 s |
+| pypdfium2 | 45.7 | 37.0 | 6 ms |
+| pypdf | 43.7 | 35.1 | 19 ms |
+| pdfminer.six | 38.6 | 31.4 | 48 ms |
+| MarkItDown (Microsoft) | 34.2 | 29.6 | 209 ms |
+| pdfplumber | 15.4 | 14.3 | 87 ms |
 
 MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that are pictures, two of these 236 among them: scans with a line stamped on them. The others take it 17 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
 
@@ -224,6 +224,8 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 ## Manners
 
 It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
+
+It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
 
 It counts nothing and sends nothing home; [PRIVACY.md](PRIVACY.md) says what leaves your computer, to whom, and why.
 
