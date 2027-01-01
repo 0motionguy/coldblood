@@ -1,0 +1,26 @@
+name: Build the feed reader
+on:
+  push:
+    branches: [try-feed-media-078a]
+permissions: { contents: read }
+jobs:
+  office:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Verify the new case distinguishes the previous engine
+        run: |
+          if node --test --test-name-pattern="Atom video description" test/feed.test.ts > /tmp/before.log 2>&1; then exit 1; fi
+          grep -e "AssertionError" /tmp/before.log
+      - run: docker build --progress=plain -o built -f engine/office/Dockerfile engine
+      - run: wc -c wasm/office.wasm.br built/office.wasm.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "office.wasm.br", path: "built/office.wasm.br", retention-days: 2 }
+      - run: |
+          cp built/office.wasm.br wasm/
+          node --test test/feed.test.ts test/office.test.ts
+          sha256sum wasm/office.wasm.br
