@@ -171,6 +171,15 @@ test(
   },
 );
 
+test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async () => {
+  const s = server("stays");
+  await s.ask("/a");
+  const t = performance.now();
+  s.p.stdin.end();
+  assert.equal(await s.ended, 0, s.said());
+  assert.ok(performance.now() - t < 9_000, `${Math.round(performance.now() - t)} ms`);
+});
+
 test(
   "ended by a signal: the browser and its profile go first",
   { timeout: 30_000, skip: process.platform === "win32" && "Windows has no such signals" },
