@@ -1,0 +1,22 @@
+name: page
+# The page of coldblood.dev, built as it goes up: `site/build.mjs` over the built library. What it gives hangs at the foot of the run, so the page that is looked at is the page that is sent.
+on:
+  workflow_dispatch:
+  push: { branches: ["page-**"] }
+permissions: { contents: read }
+concurrency: { group: "page-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts && npm run build && node site/build.mjs
+        env: { SITE: https://coldblood.dev }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: page, path: site/out, retention-days: 30 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dist, path: dist, retention-days: 30 }
