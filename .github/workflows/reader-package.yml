@@ -1,0 +1,79 @@
+name: Installed reader smoke test
+on:
+  push:
+    branches: [try-reader-package-078a]
+permissions: { contents: read }
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Install the candidate and published version in separate folders
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm pack --ignore-scripts --silent
+          mkdir -p "$RUNNER_TEMP"/{release,preview}
+          npm install --prefix "$RUNNER_TEMP/preview" --ignore-scripts --no-audit --no-fund ./coldblood-0.3.0.tgz
+          npm install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund coldblood@0.3.0
+      - name: CLI, library, agent, only synthetic and loopback content
+        run: |
+          cp test/post-site.ts "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          for app in release preview; do
+            (cd "$app"
+             node_modules/.bin/coldblood --version
+             node --import ../post-site.ts node_modules/.bin/coldblood https://www.reddit.com/r/ice/comments/b4y/first_frost/ --embed --json > answer.json
+             node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const r=JSON.parse(readFileSync('answer.json','utf8'));
+          assert.equal(r.via,'embed');
+          assert.equal(r.title,'First frost');
+          assert.match(r.notes[0],/without the post body or comments/);
+          console.log('PREVIEW',r.via,r.title,r.notes[0]);
+          JS
+            )
+          done
+          cd preview
+          node --input-type=module <<'JS'
+          import {closeConnections,crawl} from 'coldblood';
+          import {createServer} from 'node:http';
+          import {once} from 'node:events';
+          import {spawn} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const run=async(args,input='')=>{
+            const p=spawn('node_modules/.bin/coldblood',[...args,'--private','--no-browser'],{timeout:30000});
+            let text='',note='';
+            p.stdout.setEncoding('utf8').on('data',x=>text+=x);
+            p.stderr.setEncoding('utf8').on('data',x=>note+=x);
+            p.stdin.end(input);
+            assert.equal((await once(p,'close'))[0],0,note);
+            return JSON.parse(text);
+          };
+          const server=createServer((req,res)=>{
+            if(req.url==='/feed') return res.writeHead(200,{'content-type':'application/rss+xml'}).end('<rss version="2.0"><channel><title>Community</title><item><title>Field notes</title><pubDate>2026-12-01</pubDate><link>/discussion</link><description>First snowfall</description></item></channel></rss>');
+            if(req.url==='/discussion') return res.writeHead(200,{'content-type':'text/html'}).end('<main>Snow on the ridge. The measurement is in our table.<object data="/report.csv"></object></main>');
+            if(req.url==='/report.csv') return res.writeHead(200,{'content-type':'text/csv'}).end('Station,Depth\nRidge,48\n');
+            res.writeHead(404).end();
+          }).listen(0,'127.0.0.1');
+          await once(server,'listening');
+          try {
+            const url='http://127.0.0.1:'+server.address().port+'/feed';
+            const r=await crawl(url,{private:true,browser:'never',attachments:true});
+            const cli=await run(['crawl',url,'--json','--attachments']);
+            assert.equal(r.pages.length,3);
+            assert.deepEqual(cli.pages.map(p=>p.markdown),r.pages.map(p=>p.markdown));
+            const call=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'crawl_site',arguments:{url,attachments:true}}})+'\n';
+            const reply=await run(['mcp'],call);
+            const text=reply.result.content[0].text;
+            assert.ok(r.pages.every(p=>text.includes(p.markdown)),text);
+            assert.match(text,/Attachments found/);
+            assert.match(text,/Ridge.*48/);
+            console.log('INSTALLED',r.pages.length,'matching CLI, library and MCP results');
+          } finally {server.close();closeConnections();}
+          JS
