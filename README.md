@@ -152,7 +152,7 @@ coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does
 coldblood proof                               # what the sealed part could reach: nothing
 ```
 
-A crawl starts at the URL you give it. It follows links and, when you start at the site root, checks `/sitemap.xml` and `/sitemap_index.xml`. To use the site’s `robots.txt` rules, crawl delay and extra sitemap locations, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
+A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and can pick up extra sitemap locations from `robots.txt` while those files load. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
 
 ### Deeper: `drill`
 
@@ -250,7 +250,7 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 
 ## Manners
 
-Coldblood identifies itself. A crawl skips `robots.txt` by default. Use `--robots` to follow it. If a site asks for fewer requests, the crawler waits up to a minute, retries once and stops if the site asks again. It passes no login and solves no captcha.
+Coldblood identifies itself. A crawl ignores `robots.txt` rules and delays by default. Use `--robots` to follow them. If a site asks for fewer requests, the crawler waits up to a minute, retries once and stops if the site asks again. It passes no login and solves no captcha.
 
 It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
 

@@ -26,7 +26,7 @@ The text goes to standard output, remarks to standard error; the exit code is 1 
 It speaks over standard input and output, the MCP standard of 28 July 2026 and the four versions before it. The tools ask public web addresses only, and never sign in, buy or send anything:
 
 - `read_page`: `url`; also `from`, `max_chars`, `links`, `sharp`, `foot`, `look`. A web page, an online PDF or an Office file as Markdown; `look` reads the pictures in a PDF as well.
-- `crawl_site`: `url` with optional `max_pages`, `depth`, `include`, `exclude`, `max_chars_per_page`, `links`, `sharp`, `foot`, `robots`, `next`. A crawl skips robots.txt by default. Set `robots` to true or use `--robots` on the command line to follow it. Continue with `next`.
+- `crawl_site`: `url` with optional `max_pages`, `depth`, `include`, `exclude`, `max_chars_per_page`, `links`, `sharp`, `foot`, `robots`, `next`. A crawl ignores robots.txt rules and delays by default. Set `robots` to true or use `--robots` on the command line to follow them. Continue with `next`.
 - `inspect_site`: `url`. Framework, site builder, hosting, CDN, analytics, payments, bot protection, mail and DNS, each finding with the place where it was seen.
 - `drill_site`: `url`. How a website gets its data: the addresses its programs ask, open lines (WebSockets, events), GraphQL, libraries with versions, how it loads, what is cached.
 - `find_contacts`: `url`. E-mail, phone, address, social profiles and people, each with the page it stands on.

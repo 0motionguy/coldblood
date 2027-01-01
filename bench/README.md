@@ -61,7 +61,7 @@ The page of this project reads the same twelve on the cores of your own machine 
 
 AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to.
 
-The recorded run used Coldblood 0.2.1, which followed `robots.txt` by default. The race starts Coldblood with its default robots setting. With the new default it skips `robots.txt`, so the extra page excluded by that file is eligible. The race logs whether each crawler requested the file and left that page alone. To repeat the earlier behavior outside the race, use `coldblood crawl <url> --robots`.
+The recorded run used Coldblood 0.2.1, which followed `robots.txt` by default. The race starts Coldblood with its default robots setting. With the new default a root crawl can use the file for sitemap locations but ignores its rules. The extra page excluded by that file is eligible. The race checks both whether each crawler requested the file and whether it left that page alone. To repeat the earlier behavior outside the race, use `coldblood crawl <url> --robots`.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 

@@ -15,7 +15,7 @@ export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard"
   exclude?: string[];
   /** How many requests at once at the most (16). It begins with eight; one more goes with every answer that comes as quickly as the first ones did, and fewer when the site gets slow. */
   atOnce?: number;
-  /** Fetch and follow robots.txt rules, delays and sitemap hints (default false). */
+  /** Follow robots.txt rules and delays (default false). Root crawls can still use sitemap hints. */
   robots?: boolean;
   /** Milliseconds between requests (0). With robots enabled, a longer crawl delay takes precedence. */
   delayMs?: number;
@@ -69,13 +69,21 @@ async function robotsOf(origin: string, o: ReadOptions): Promise<Robots> {
   }
 }
 /** The addresses in a site's sitemaps; an index of them is followed one level down, 25 files at most. */
-export async function sitemap(origin: string, named: string[], most: number, o: ReadOptions = {}): Promise<string[]> {
+export async function sitemap(origin: string, named: string[] | undefined, most: number, o: ReadOptions = {}): Promise<string[]> {
   const files: string[] = [],
     out = new Set<string>();
   const include = (file: string) => {
     if (files.length < 25 && !files.includes(file)) files.push(file);
   };
-  for (const file of named) include(file);
+  // An optional hint can join the queue while the ordinary maps load. Never wait for it.
+  const hints = named ? undefined : new AbortController();
+  if (hints) {
+    const signal = o.signal ? AbortSignal.any([o.signal, hints.signal]) : hints.signal;
+    void robotsOf(origin, { private: o.private, signal }).then(({ sitemaps }) => {
+      if (!signal.aborted) for (const file of sitemaps) include(file);
+    });
+  }
+  for (const file of named ?? []) include(file);
   include(`${origin}/sitemap.xml`);
   include(`${origin}/sitemap_index.xml`);
   const ask = (file: string) =>
@@ -99,6 +107,7 @@ export async function sitemap(origin: string, named: string[], most: number, o: 
       }
     }
   }
+  hints?.abort();
   return [...out];
 }
 
@@ -279,7 +288,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
     let mapping = deep > 0 && first.pathname === "/" && out.count > 0 && out.count < max && !out.stopped;
     if (mapping) {
       const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
-      mapped = sitemap(root, robots?.sitemaps ?? [], max * 3, { private: o.private, signal }).then((urls) => {
+      mapped = sitemap(root, robots?.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
         if (signal.aborted) return;
         for (const url of urls) add(url, 1);
       });

@@ -872,7 +872,8 @@ test("a crawl starts directly, follows links once, stays on site and backs off o
   assert.deepEqual(c.pages.map((p) => p.title).sort(), ["Appendix", "Busy", "Front", "One", "Three", "Two"]);
   assert.equal(asked[0], "/");
   assert.ok(c.skipped.some((s) => /same text/.test(s.why)));
-  assert.ok(!asked.some((u) => /robots|photo/.test(u)));
+  assert.ok(!asked.some((u) => /photo/.test(u)));
+  assert.equal(asked.filter((u) => u === "/robots.txt").length, 1);
   assert.equal(asked.filter((u) => u === "/busy").length, 2);
   assert.ok(performance.now() - t >= 1000, "the second it was asked to wait");
   assert.equal((await crawl(at + "/", { private: true, browser: "never", delayMs: 5, max: 2 })).pages.length, 2);
@@ -957,6 +958,32 @@ test("depth zero asks only for the first page", async () => {
     ["Front"],
   );
   assert.deepEqual(asked, ["/"]);
+});
+
+test("a root crawl uses prompt sitemap hints without waiting for robots.txt or applying its rules", async () => {
+  let slow = false;
+  const own = http.createServer((q, a) => {
+    if (q.url === "/robots.txt") {
+      if (slow) return;
+      return void a.end(`User-agent: *\nDisallow: /\nCrawl-delay: 30\nSitemap: ${base}/named.xml\n`);
+    }
+    if (q.url === "/named.xml") return void a.end(`<urlset><url><loc>${base}/entry</loc></url></urlset>`);
+    if (q.url?.endsWith(".xml")) return void setTimeout(() => a.writeHead(404).end(), 200);
+    a.writeHead(200, { "content-type": "text/html" }).end(`<main><p>${("This is the article for " + q.url + ". ").repeat(16)}</p></main>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const first = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
+    assert.deepEqual(first.pages.map((p) => new URL(p.url).pathname), ["/", "/entry"]);
+    slow = true;
+    const next = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
+    assert.equal(next.stopped, undefined);
+    assert.equal(next.pages.length, 1);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
 });
 
 test("a full crawl stops waiting for sitemaps, and repeated entries in an index cost one request", async () => {

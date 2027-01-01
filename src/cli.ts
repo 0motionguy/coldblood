@@ -36,7 +36,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
 
   crawl: --max <pages> (200)  --depth <links> (3)  --include <part of a path>  --exclude <part of a path>  --out <folder> one file a page
          --at-once <requests> at the most (16; it begins with eight and goes up while the site stays quick)  --delay <ms> between two requests (0)
-         --robots             fetch and follow robots.txt (off by default)
+         --robots             follow robots.txt rules and delays (off by default)
   drill: --live          also open the page in the browser on this computer and listen to what it asks for
          --twice         and open it a second time: what does the browser's cache save?   --files <programs> to read (200)
   do:    --want <shape>  how the data shall look: '[{ "plan": text, "price": number }]'   --turns <questions> to the model at the most (15)
