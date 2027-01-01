@@ -6,7 +6,9 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import "./engines.ts";
 import { openGate } from "./gate.ts";
+import { isCheck } from "./look.ts";
 import { mustBePublic, Problem } from "./net.ts";
 import { shapeOfText } from "./shape.ts";
 
@@ -306,6 +308,7 @@ export async function render(
       if (method === "Network.requestServedFromCache" || (method === "Network.responseReceived" && p.response.fromDiskCache)) requests--; // (nobody was asked)
       if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
       else if (method === "Page.loadEventFired") loaded = performance.now();
+      else if (method === "Page.frameNavigated" && p.frame.id === targetId && p.type !== "BackForwardCacheRestore") loaded = 0; // another page is coming
       else if (method === "Network.requestWillBeSent" && (p.type === "XHR" || p.type === "Fetch"))
         (asked++, listen("data", p.requestId, p.request.url, p.request.method, p.request.headers));
       else if (method === "Network.requestWillBeSent" && p.type === "EventSource") listen("events", p.requestId, p.request.url);
@@ -362,10 +365,25 @@ export async function render(
         if (loaded && now === 0 && performance.now() - loaded > 5_000) break; // it stays empty
       }
     };
-    if (o.act) {
-      while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
-      await o.act(tab);
-    } else await settled(ends);
+    if (o.act) while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
+    else await settled(ends);
+    // a check of the visitor that stands before the page goes away by itself or not at all
+    for (const most = Math.min(ends, performance.now() + 10_000); performance.now() < most; ) {
+      const [title, text] = ((
+        await within(
+          ask(
+            "Runtime.evaluate",
+            { expression: "[document.title,document.body?document.body.innerText.slice(0,3000):'']", returnByValue: true },
+            0,
+          ),
+          most,
+        )
+      )?.result?.value ?? ["", ""]) as [string, string];
+      if (!isCheck(title, text)) break;
+      await new Promise((r) => setTimeout(r, 500));
+      await settled(most);
+    }
+    await o.act?.(tab);
     const seen = await within(
       ask(
         "Runtime.evaluate",

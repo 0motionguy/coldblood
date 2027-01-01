@@ -10,6 +10,7 @@ import "../src/engines.ts";
 import { answer } from "../src/mcp.ts";
 import { acts, judged, neverPressed, neverTyped, type Field, type Seen } from "../src/never.ts";
 import { proven } from "../src/proven.ts";
+import { read } from "../src/read.ts";
 import { ordered } from "../src/table.ts";
 import { asking, jsonIn, lacking, question, stepOf, task, turnOf, type Ask, type TaskOptions } from "../src/task.ts";
 import { end } from "../src/work.ts";
@@ -945,6 +946,13 @@ const site = http.createServer((req, res) => {
     return html(
       `<title>Results</title><h1>Results for ${u.searchParams.get("q")}</h1>${words}<ol><li><a href="/doc/timeout">asyncio.timeout</a> limits the time</li></ol><button onclick="window.open('/odd')">Open the first</button>`,
     );
+  if (/^\/(?:guarded|stays|busy)$/.test(u.pathname) && !/passed=1/.test(req.headers.cookie ?? ""))
+    return void res
+      .writeHead(429, { "content-type": "text/html", ...(u.pathname !== "/busy" && { "x-vercel-mitigated": "challenge" }) })
+      .end(
+        `<!doctype html><title>Vercel Security Checkpoint</title><p>We're verifying your browser</p>${u.pathname === "/guarded" ? '<script>setTimeout(() => { document.cookie = "passed=1"; location.reload(); }, 1500)</script>' : ""}`,
+      );
+  if (u.pathname === "/guarded") return html(`<title>Town news</title><main><h1>Town news</h1>${words}</main>`);
   if (u.pathname === "/file.bin")
     return void res
       .writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="coldblood-test.bin"' })
@@ -1635,3 +1643,17 @@ test(
     assert.ok(!asked.some((a) => a.startsWith("POST") || a.includes("localhost")), asked.join(", "));
   },
 );
+
+test("a check that stands before a page is waited for in the browser, ten seconds at the most; a plain 429 is not asked again", opts, async () => {
+  const page = await read(`${SITE}/guarded`, { private: true });
+  assert.deepEqual([page.via, page.status, page.title, page.markdown.includes("What the shop sells")], ["browser", 200, "Town news", true]);
+  const open = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "open_page", arguments: { url: `${SITE}/guarded` } } } as const,
+    said = (await answer(open, { here: { private: true, browser: true } })) as any;
+  assert.match(said.result.content[0].text, /^page="[0-9a-f]{8}": Town news, /, "for an agent as well");
+  const t = performance.now();
+  await assert.rejects(read(`${SITE}/stays`, { private: true }), /turned this reader away \(HTTP 429\)/);
+  assert.ok(performance.now() - t > 9_000 && performance.now() - t < 20_000, `${Math.round(performance.now() - t)} ms`);
+  asked = [];
+  await assert.rejects(read(`${SITE}/busy`, { private: true }), /turned this reader away \(HTTP 429\)/);
+  assert.deepEqual(asked, ["GET 127.0.0.1/busy"]);
+});
