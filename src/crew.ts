@@ -211,18 +211,21 @@ export async function pictureAside(picture: Uint8Array, ms: number, { signal, lo
 let resting: ReturnType<typeof setTimeout> | undefined;
 /** Let go of the last reader between crawls. Another crawl may already have taken it. */
 export function releaseReader(): void {
+  if (crews && !resting) return;
   clearTimeout(resting);
   resting = undefined;
-  if (!crews) for (const { w } of hands.splice(0)) void w.terminate();
+  for (const { w } of hands.splice(0)) void w.terminate();
 }
 export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))) {
   let pages = 0;
-  clearTimeout(resting);
-  resting = undefined;
   crews++;
   return {
     async see(html: string | Uint8Array, url: string, status: number, o: PageOptions): Promise<Seen> {
-      if (++pages <= AT_HOME && !hands.length) return seen(html, url, status, o);
+      if (++pages <= AT_HOME && (!hands.length || resting)) return seen(html, url, status, o);
+      if (resting) {
+        clearTimeout(resting);
+        resting = undefined;
+      }
       const id = ++last,
         idle = hands.reduce<Hand | undefined>((a, b) => (a && a.has.size <= b.has.size ? a : b), undefined),
         hand = idle && (!idle.has.size || hands.length >= most) ? idle : hire();
@@ -240,7 +243,7 @@ export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))
       if (--crews || !hands.length) return;
       if (keepMs <= 0) return releaseReader();
       for (const { w } of hands.splice(1)) void w.terminate();
-      resting = setTimeout(releaseReader, keepMs).unref();
+      resting ??= setTimeout(releaseReader, keepMs).unref();
     },
   };
 }

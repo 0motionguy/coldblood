@@ -21,6 +21,11 @@ test("a burst of agent crawls reuses one reader, then gives it back", async () =
     first.close(30_000);
     assert.equal(started, 1);
 
+    const small = crew(3);
+    await Promise.all(Array.from({ length: 8 }, () => read(small, 1)));
+    small.close(30_000);
+    assert.equal(started, 1);
+
     const next = crew(1), other = crew(1);
     await read(next);
     next.close();

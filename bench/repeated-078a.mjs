@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 
-const count = 32, visits = [], large = process.argv[2] === "large";
+let count = 32;
+const visits = [], large = process.argv[2] === "large";
 const extra = large ? Array.from({length:480},(_,k)=>'<p>Observation '+k+'. A flock of starlings gathered in the alder trees near the river. We counted their nests just after sunrise and marked the location.</p>').join('') : "";
 console.log("SIZE",extra.length);
 const server = createServer((req, res) => {
@@ -53,6 +54,7 @@ async function launch(dir){
 const reference=new Map();
 const request=async(c,op)=>{
   const page=op==="read";
+  count=op==="short"?6:32;
   visits.length=0;
   const got=await c.ask("tools/call",{name:page?"read_page":"crawl_site",arguments:page?{url}:{url,max_pages:count,depth:1,max_chars_per_page:900}});
   const text=got.content[0].text;
@@ -73,7 +75,7 @@ for(const op of ["read","crawl"]){
     await request(c,op);
     console.log("FIRST",op,label,c.startup.toFixed(1),c.idle,(performance.now()-t).toFixed(1),c.mem());
   }
-  const answers={cold:[],stock:[],kept:[]};
+  const answers={cold:[],stock:[],kept:[]},short={stock:[],kept:[]};
   for(let i=0;i<11;i++){
     for(const label of i%2?["kept","stock","cold"]:["cold","stock","kept"]){
       const t=performance.now(),p=cpu(),own=process.cpuUsage(),c=servers[label]??await launch("/stock");
@@ -81,12 +83,18 @@ for(const op of ["read","crawl"]){
       const elapsed=performance.now()-t,used=process.cpuUsage(own),spent=cpu()-p-(used.user+used.system)/1000;
       answers[label].push([elapsed,spent,c.startup,size]);
       if(label==="cold")await c.close();
+      else if(op==="crawl"){
+        const start=performance.now();
+        await request(c,"short");
+        short[label].push(performance.now()-start);
+      }
     }
   }
   for(const [label,rows] of Object.entries(answers)){
     console.log("SERIES",op,label, ...[0,1,2,3].map(i=>median(rows.map(x=>x[i])).toFixed(2)),rows.length,servers[label]?.mem());
   }
   if(op==="crawl"){
+    console.log("SERIES six pages, installed then kept",median(short.stock),median(short.kept));
     await new Promise(r=>setTimeout(r,16500));
     console.log("REST",servers.stock.mem(),servers.kept.mem());
     await request(servers.kept,op);
