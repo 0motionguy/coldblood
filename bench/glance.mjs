@@ -20,17 +20,15 @@ const at = (f) => new URL(`../${f}`, import.meta.url),
   },
   words = "none one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" "),
   us = race.lanes[0],
-  [, plain, second] = us.plain,
+  second = us.plain[2],
   others = ["bleedability", "Obsidian", "trafilatura", "Firefox", "Firecrawl"].map(reader),
   called = { Obsidian: "Defuddle", Firefox: "Readability (Firefox)" },
-  slow = race.lanes.filter((l) => !["Coldblood", "bleedability", "Firecrawl"].includes(l.name) && l.name !== "Jina AI").sort((a, b) => a.seconds - b.seconds)[0],
-  times = (name) => Math.round(second / reader(name).second),
   tree = "https://github.com/0motionguy/coldblood/tree/main/bench";
 
 const said = `<!-- glance -->
 ## At a glance
 
-[![A moving picture: eleven crawlers bring the same website home, at true speed. Coldblood has all ${site.pages.length} pages as clean text after ${s(crawler("coldblood").seconds)}](site/race.svg)](https://coldblood.dev/#race)
+[![A moving picture: nine crawlers, run in eleven ways, bring the same website home at true speed. Coldblood has all ${site.pages.length} pages as clean text after ${s(crawler("coldblood").seconds)}](site/race.svg)](https://coldblood.dev/#race)
 
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
@@ -40,13 +38,13 @@ const said = `<!-- glance -->
 | [What ${stack.sites} websites are built with](${tree}#what-a-website-is-built-with) | **${named("coldblood")} products** | httpx ${named("httpx")} · webanalyze ${named("webanalyze")} · WhatWeb ${named("whatweb")} |
 | [A PDF page](${tree}#reading-pdfs-olmocr-bench) nobody here had seen | **${pdf("Coldblood")[1]}**, ${pdf("Coldblood")[0]} % right | MinerU ${pdf("MinerU")[1]}, ${pdf("MinerU")[0]} % · Marker ${pdf("Marker")[1]}, ${pdf("Marker")[0]} % · Docling ${pdf("Docling")[1]}, ${pdf("Docling")[0]} % |
 
-Where somebody else is ahead: bloodstream reads faster and loses more, Spider has the website after ${s(crawler("spider").seconds)} but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes ${s(reader("Firecrawl").seconds)} for the 511 pages and reads ${us.right - reader("Firecrawl").right} fewer of them right, and is quicker on the website at 16 requests at once (${s(crawler("firecrawl-blood").at16)} against ${s(crawler("coldblood").at16)}), Spider has the website after ${s(crawler("spider").seconds)} but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
 
 ## Why Blood
 
 [Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
 
-- **It is fast.** One core turns ${Math.round(second)} web pages of 155 KB into Markdown in a second. On the same core Beautiful Soup is ${times("Beautiful Soup")} times slower, Microsoft's MarkItDown ${times("Microsoft")} times, Firefox's Readability ${times("Firefox")} times. The ${words[race.blooded]} quickest of the ${words[race.ran]} readers in the race are all written in Blood; the first that is not, ${slow.name}, needs ${s(slow.seconds)} where Coldblood needs ${s(plain)}.
+- **It is fast.** One core turns ${Math.round(second)} web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does ${Math.round(reader("Beautiful Soup").second)}, Microsoft's MarkItDown ${Math.round(reader("Microsoft").second)} and Firefox's Readability ${Math.round(reader("Firefox").second)}. The ${words[race.blooded]} quickest of the ${words[race.ran]} readers in the race are all written in Blood.
 - **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. \`npx coldblood proof\` prints the empty list.
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
