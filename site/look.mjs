@@ -50,7 +50,8 @@ const SITE = `http://127.0.0.1:${server.address().port}/`,
   });
 mkdirSync("shots", { recursive: true });
 const shot = (p, name) => p.screenshot({ path: `shots/${name}.jpg`, type: "jpeg", quality: 88 }),
-  to = (p, id) => p.evaluate((i) => document.getElementById(i).scrollIntoView({ behavior: "instant" }), id);
+  to = (p, id) => p.evaluate((i) => document.getElementById(i)?.scrollIntoView({ behavior: "instant" }), id),
+  has = (p, id) => p.evaluate((i) => !!document.getElementById(i), id);
 async function page(width, height, more = {}) {
   const p = await (await b.newContext({ viewport: { width, height }, ...more })).newPage();
   p.said = [];
@@ -89,7 +90,8 @@ try {
     const p = await page(1440, 900);
     await wait(4_000);
     await p.mouse.move(700, 430);
-    await to(p, "hands");
+    const first = (await has(p, "hands")) ? "hands" : "race";
+    await to(p, first);
     const from = Date.now();
     for (const [i, ms] of [700, 1_800, 3_000, 4_300, 5_600, 7_000, 9_500].entries()) {
       await wait(Math.max(0, ms - (Date.now() - from)));
@@ -116,6 +118,7 @@ try {
         ["speed", 3_200],
         ["race", 4_000],
       ]) {
+        if (!(await has(p, id))) continue;
         await to(p, id);
         await wait(ms);
         await shot(p, `${w}-${id}`);
@@ -134,6 +137,7 @@ try {
     const p = await page(390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await wait(3_000);
     for (const id of ["hands", "speed", "race"]) {
+      if (!(await has(p, id))) continue;
       await to(p, id);
       await wait(id === "hands" ? 3_000 : 3_600);
       await shot(p, `phone-${id}-1`);
@@ -156,6 +160,35 @@ try {
   if (what === "mouse") {
     const p = await page(1440, 900);
     await wait(3_500);
+    if (!(await has(p, "hands"))) {
+      // (without that screen: the hand over the race when all are home)
+      await to(p, "race");
+      await wait(11_000);
+      const r = await p.evaluate(() => {
+        const e = document.querySelector("#field").getBoundingClientRect();
+        return [e.left, e.top, e.width, e.height];
+      });
+      for (const [i, [x, y]] of [
+        [0.4, 0.04],
+        [0.62, 0.45],
+        [0.5, 0.9],
+      ].entries()) {
+        await p.mouse.move(r[0] + r[2] * x, r[1] + r[3] * y, { steps: 14 });
+        await wait(900);
+        await shot(p, `race-${i}`);
+      }
+      for (const id of ["top", "crawl", "cut", "autopsy", "cold"]) {
+        await p.mouse.move(700, 300);
+        await to(p, id);
+        await wait(5_000);
+        await shot(p, id);
+      }
+      console.log("said:", p.said.join(" | ") || "nothing");
+      process.exitCode = 0;
+      await b.close();
+      server.close();
+      process.exit(0);
+    }
     await to(p, "hands");
     await wait(9_500);
     const r = await p.evaluate(() => {

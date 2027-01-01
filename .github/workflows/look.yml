@@ -17,7 +17,7 @@ jobs:
         with: { node-version: "22" }
       - run: |
           npm ci --ignore-scripts && npm run build && npm i --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
-          node site/look-data.mjs && node site/build.mjs
+          ${{ contains(github.ref, 'now') && 'true' || 'node site/look-data.mjs' }} && node site/build.mjs
           node site/look.mjs ${{ matrix.what }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
