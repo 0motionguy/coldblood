@@ -116,7 +116,8 @@ class Browser {
 let running: Promise<Browser> | undefined, open: Browser | undefined, gate: ReturnType<typeof openGate> | undefined;
 const MARK = "coldblood-",
   RESTS_MS = 300_000;
-async function launch(retry = true): Promise<Browser> {
+export async function launch(retry = true): Promise<Browser> {
+  const measure = process.env.MEASURE_START === "1", start = performance.now();
   const chrome = findChrome();
   if (!chrome)
     throw new Problem(
@@ -129,6 +130,7 @@ async function launch(retry = true): Promise<Browser> {
     chrome,
     [
       "--headless=new",
+      ...(measure ? ["--enable-logging=stderr", "--v=1"] : []),
       "--remote-debugging-pipe",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -144,11 +146,21 @@ async function launch(retry = true): Promise<Browser> {
       "--window-size=1366,2400",
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true },
+    { stdio: ["ignore", "ignore", measure ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true },
   );
+  let last = start, stage = "spawn";
+  if (measure) child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+    for (const match of chunk.matchAll(/\/([a-z0-9_]+\.cc)[:(]/g)) {
+      const now = performance.now();
+      if (now - last > 250) console.log("startup gap", stage, match[1], Math.round(now - last));
+      last = now;
+      stage = match[1];
+    }
+  });
   const b = (open = new Browser(child, folder));
   try {
-    await b.send("Target.setDiscoverTargets", { discover: false });
+    await b.send("Target.setDiscoverTargets", { discover: false }, undefined, measure ? 45_000 : 10_000);
+    if (measure) console.log("startup ms", Math.round(performance.now() - start), "after", stage);
   } catch {
     await b.close(true);
     // Share the twenty seconds between two starts. Only silence before the first page merits a second try.

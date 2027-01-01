@@ -2,10 +2,26 @@ name: test
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
+  startup:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix: { node: [22, 24] }
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "${{ matrix.node }}" }
+      - run: node --input-type=module -e 'import { launch, closeChrome } from "./src/chrome.ts"; for (let n = 0; n < 4; ++n) { try { await launch(false); } finally { await closeChrome(); } }'
+        env: { MEASURE_START: "1" }
+
   # The tests need no internet: every page they read stands on the same machine
   test:
     strategy:
