@@ -36,7 +36,7 @@ pub fn door_take(door: u64, mut buffer: [u8], bytes: u32) -> u32 {
     handed(door, move d, mut buffer)
 }
 
-/// What a tool had to say: a text of so many bytes, and behind it the same as JSON when there is some. `wrong`: it went wrong, and the text says why.
+/// A text followed by optional JSON. With JSON alone its bytes also supply the text.
 @export("door_give")
 pub fn door_give(door: u64, mut buffer: [u8], bytes: u32, text: u32, no: u64, wrong: u32) -> u32 {
     let d = std.hot.box_take<Door>(door)
@@ -208,12 +208,13 @@ fn Door.place_of(d: Door, no: u64) -> Option<u64> {
 fn Door.give(mut d: Door, text: [u8], data: [u8], no: u64, wrong: bool) {
     let .Some(i) = d.place_of(no) else { return }
     let id = d.running[i].id
-    let words = std.bytes.to_str(text) ?? ""
+    let json = std.bytes.to_str(data) ?? ""
     if wrong {
-        let _ = d.session.reply_tool(id, mcp.Tool.Result.error(words))
+        let _ = d.session.reply_tool(id, mcp.Tool.Result.error(std.bytes.to_str(text) ?? ""))
     } else {
-        let result = mcp.Tool.Result.text(with_notes(words, d.running[i].notes))
-        if data.len() > 0 { result.structured = (try mcp.JsonValue.parse(std.bytes.to_str(data) ?? "")).ok() }
+        let words = if text.len() == 0 { with_notes(json, d.running[i].notes) } else { with_notes(std.bytes.to_str(text) ?? "", d.running[i].notes) }
+        let result = mcp.Tool.Result.text(move words)
+        if data.len() > 0 { result.structured = (try mcp.JsonValue.parse(json)).ok() }
         let _ = d.session.reply_tool(id, move result)
     }
     d.running.retain { r => r.no != no }
@@ -261,6 +262,14 @@ priv fn gets(mut d: Door, text: str, data: str, no: u64, wrong: bool) -> str {
 }
 
 priv fn call(id: str, args: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":$args}}" }
+
+test "one JSON value supplies both representations without changing its text" {
+    let d = tried()?
+    let _ = hears(mut d, call("8", "{\"url\":\"a\"}"))
+    let said = gets(mut d, "", "{\"x\":1}", 1, false)
+    assert said.contains("\"text\":\"{\\\"x\\\":1}\"")
+    assert said.contains("\"structuredContent\":{\"x\":1}")
+}
 
 test "each standard is greeted in its own name, and somebody who never greets is answered" {
     for version in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] {

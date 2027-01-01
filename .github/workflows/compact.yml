@@ -2,7 +2,7 @@ name: agent answers and documents
 on:
   push:
     branches: [try-compact-078a]
-    paths: ["src/**", "test/**", "bench/compact*.mjs", ".github/workflows/compact.yml"]
+    paths: ["src/**", "test/**", "engine/mcp/**", "bench/compact*.mjs", ".github/workflows/compact.yml"]
 permissions: { contents: read }
 jobs:
   compare:
@@ -16,6 +16,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run build
+      - run: docker build -f engine/mcp/Dockerfile -o wasm engine
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: mcp-compact, path: "wasm/mcp.wasm.br", retention-days: 3 }
       - name: Compare two builds against the same local fixtures
         run: |
           git worktree add -q --detach ../before 0733eb620269a7e328498e7e02af901d1c944b15
