@@ -43,7 +43,7 @@ jobs:
           git worktree add -q --detach r HEAD && cd r
           npm ci --ignore-scripts && npm run build
           if node --test --test-name-pattern='a PDF: isolated rows' test/coldblood.test.ts > ../original.log 2>&1; then echo "Already passes"; exit 1; fi
-          grep -F 'FIELD NOTES FROM THE NORTH' ../original.log
+          grep -F '415260-2' ../original.log
           cp ../candidate/paper.wasm.br wasm/
           node --test --test-name-pattern='a PDF' test/coldblood.test.ts
       - name: The reader
