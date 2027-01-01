@@ -1092,6 +1092,26 @@ test("the pace: more at once while answers come as quickly as the first ones, fe
   assert.equal(pace(2).room, 2);
 });
 
+test("only a majority of slow replies reduces the pace, and slow replies never undo a request to back off", () => {
+  const p = pace(16);
+  for (let i = 0; i < 40; i++) p.heard(50);
+  for (let i = 0; i < 6; i++) p.heard(900);
+  assert.equal(p.room, 16);
+  p.heard(900);
+  assert.equal(p.room, 11);
+  for (let i = 0; i < 40; i++) p.heard(50);
+  assert.equal(p.room, 16);
+
+  const small = pace(4);
+  for (let i = 0; i < 12; i++) small.heard(50);
+  small.much();
+  assert.equal(small.room, 2);
+  for (let i = 0; i < 24; i++) small.heard(900);
+  assert.equal(small.room, 2);
+  for (let i = 0; i < 24; i++) small.heard(50);
+  assert.equal(small.room, 4);
+});
+
 test("an autopsy: headers, cookies, page and name records, each finding once and with its place; what is only spoken of is no finding", () => {
   const found = dissect({
     headers: {
