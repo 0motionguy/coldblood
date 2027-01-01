@@ -1,14 +1,14 @@
 // What runs on each of the other threads (crew.ts): it is handed the compiled engine and then one page after the other, or one file and its engines.
 import { parentPort, workerData } from "node:worker_threads";
 import { useEngines } from "./engine.ts";
-import { eyesOn, type Eyes } from "./eyes.ts";
+import { eyesOn, type Bare, type Eyes } from "./eyes.ts";
 import { readLetters } from "./pdf.ts";
 import { seen } from "./seen.ts";
 
 const { file, ms, look, coldblood } = workerData ?? {};
 /** What a thread is asked that reads pictures: `find` the lines of a page, and hand it over when there are so many that it is worth the trouble; `read` some of them, on a page that another one handed over, if there is one; `tell` what all of them say. */
 export type Question = {
-  find?: number | Uint8Array;
+  find?: Bare | Uint8Array;
   share?: boolean;
   page?: Uint8Array;
   read?: [from: number, step: number];

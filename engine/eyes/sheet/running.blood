@@ -1,0 +1,113 @@
+/// What belongs to the paper and not to the text: page numbers, and heads and feet that run through the whole document. What is one is for `running_row` to say, the judge of the first reader of
+/// PDFs (engine/paper/band.blood); here it is told where the outermost rows of a scanned page stand and how they are set.
+namespace sheet
+
+/// Takes them out of `rows`, two above and two below at the most. `high`: how high the page is; `usual`: the size in which most of it is set.
+priv fn leave_out_running(items: Vec<Item>, mut rows: Vec<Vec<u32>>, high: f64, usual: f64) {
+    for top in [true, false] {
+        for _ in 0..2 {
+            let n = rows.len()
+            if n < 6 || usual <= 0.0 { return }
+            let row = if top { 0u64 } else { n - 1 }
+            let a = reach(items, rows[row])
+            let b = reach(items, rows[if top { 1 } else { n - 2 }])
+            let (text, pieces, second) = said(items, rows[row], usual)
+            // the outermost row of a list or of a table is one like the others: they end in a number as well, or their second piece begins at the same place
+            let numbers: u64 = 0
+            let alike: u64 = 0
+            for i in 1..std.num.min(n, 9) {
+                let k = if top { i } else { n - 1 - i }
+                if has_number(items, rows[k]) { numbers += 1 }
+                let (_, many, at) = said(items, rows[k], usual)
+                if pieces > 1 && many > 1 && (at - second).abs() < usual * 1.5 { alike += 1 }
+            }
+            if rows[row].len() > 1 && (numbers > 2 || alike > 2) { break }
+            let mark = MarginRow {
+                top, bold: false, italic: false, pieces
+                edge: ((if top { high - a.b } else { a.a }) / high).to_f32()
+                gap: ((if top { a.a - b.b } else { b.a - a.b }) / usual).to_f32()
+                size: (size_of_row(items, rows[row]) / usual).to_f32()
+                numbered: has_number(items, rows[row])
+            }
+            if !running_row(mark, text) { break }
+            let _ = rows.try_remove(row)
+        }
+    }
+}
+
+/// From where to where a row reaches, measured from below.
+priv fn reach(items: Vec<Item>, row: Vec<u32>) -> Strip {
+    let s = Strip { a: OUTSIDE, b: 0.0 - OUTSIDE }
+    for i in row {
+        let t: view Item = items[i.to_u64()]
+        s.a = std.f64.min(s.a, t.y - t.h * 0.5)
+        s.b = std.f64.max(s.b, t.y + t.h * 0.5)
+    }
+    s
+}
+
+priv fn size_of_row(items: Vec<Item>, row: Vec<u32>) -> f64 {
+    let all: Vec<f64> = [items[i.to_u64()].h for i in row]
+    eyes.middle(move all)
+}
+
+/// The words of a row, how many pieces it is in, for what stands far apart is two, and where the second one begins.
+priv fn said(items: Vec<Item>, row: Vec<u32>, usual: f64) -> (str, u64, f64) {
+    let out = ""
+    let pieces: u64 = 1
+    let second = OUTSIDE
+    for k in 0..row.len() {
+        let t: view Item = items[row[k].to_u64()]
+        if k > 0 {
+            if t.x0 - items[row[k - 1].to_u64()].x1 > usual * 2.5 {
+                if pieces == 1 { second = t.x0 }
+                pieces += 1
+            }
+            out.push(" ")
+        }
+        out.push(t.s)
+    }
+    (out, pieces, second)
+}
+
+/// Is one word of it, and only one, the number of a page? It is the first, the last, or stands among few.
+priv fn has_number(items: Vec<Item>, row: Vec<u32>) -> bool {
+    let n: u64 = 0
+    for k in 0..row.len() {
+        let t: view Item = items[row[k].to_u64()]
+        if t.digits == 0 || t.digits > 4 || t.letters > 0 || t.s.contains(".") || t.s.contains(",") || t.s.contains("/") { continue }
+        let year = t.digits == 4 && (t.s.contains("19") || t.s.contains("20"))
+        if !year && (k == 0 || k + 1 == row.len() || row.len() <= 4) { n += 1 }
+    }
+    n == 1
+}
+
+/// Twelve rows of text between a head with its number and a number in the middle of the foot.
+priv fn page_with(head: str, number: str) -> Vec<Item> {
+    let v: Vec<Item> = [item_at(head, 60.0, 300.0, 770.0, 0), item_at(number, 520.0, 532.0, 770.0, 2)]
+    for k in 0..12 { v.push(item_at("text$k", 60.0, 530.0, 730.0 - k.to_f64() * 14.0, 0)) }
+    v.push(item_at("7", 300.0, 306.0, 30.0, 1))
+    v
+}
+
+priv fn item_at(s: str, x0: f64, x1: f64, y: f64, digits: u64) -> Item { Item { x0, x1, y, h: 10.0, s: s.clone(), letters: if digits == 0 { s.len() } else { 0 }, digits } }
+
+priv fn left_of(items: Vec<Item>) -> Vec<Vec<u32>> {
+    let all: Vec<u32> = [i.to_u32() for i in 0..items.len()]
+    let rows = rows_of(items, all)
+    leave_out_running(items, mut rows, 800.0, 10.0)
+    rows
+}
+
+test "a running head with its number goes, and so does a number alone; the first row of a list stays" {
+    let page = page_with("Ice and Snow in the North", "33")
+    let rows = left_of(page)
+    assert rows.len() == 12 && page[rows[0][0].to_u64()].s == "text0"
+    let list: Vec<Item> = []
+    for k in 10..22 {
+        let y = 1010.0 - k.to_f64() * 24.0
+        list.push(item_at("Chart", 60.0, 120.0, y, 0))
+        list.push(item_at("$k", 400.0, 412.0, y, 2))
+    }
+    assert left_of(list).len() == 12
+}

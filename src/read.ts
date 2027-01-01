@@ -188,7 +188,7 @@ async function pdf(
       : []),
     ...(got.unseen
       ? [
-          `${got.unseen} pages without letters were not looked at in time: they may be pictures, and more time reads more of them (--timeout, lookMs)`,
+          `${got.unseen} ${got.unseen === 1 ? "page that may be a picture was" : "pages that may be pictures were"} not looked at in time: more time reads more of them (--timeout, lookMs)`,
         ]
       : []),
     ...(got.text || got.unseen ? [] : ["this PDF holds no letters, and no print was found on its pictures"]),

@@ -7,6 +7,10 @@ namespace paper
 priv const MISSING: u8 = 1
 /// Before a page that holds no letter: it is a picture, or empty.
 priv const BARE: u8 = 2
+/// Before one that tells little and holds a large picture: a court or a library stamps a line of letters on a sheet that it has scanned.
+priv const SHOWS: u8 = 3
+/// Fewer letters than this are little.
+priv const LITTLE: u64 = 250
 
 /// The pages of both, a zero byte behind each, become one document in the same form. What a font without a map of its letters leaves behind, signs that no reader sees, is gone from it.
 pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
@@ -15,6 +19,8 @@ pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
     let b: u64 = 0
     while a < theirs.len() || b < mine.len() {
         let x = next_page(theirs, mut a)
+        let shows = b < mine.len() && mine[b] == SHOWS
+        if shows { b += 1 }
         let y = next_page(mine, mut b)
         let told: Option<[u8]> = match (x, y) {
             (.Some(p), .Some(q)) => if is_worse(p, q) { .Some(q) } else { .Some(p) }
@@ -23,7 +29,7 @@ pub fn chosen(theirs: [u8], mine: [u8]) -> std.bytes.Bytes {
         }
         match told {
             .Some(page) => {
-                if inked(page) == 0 { out.push_byte(BARE) }
+                if inked(page) == 0 { out.push_byte(BARE) } else if shows && tells_little(page) { out.push_byte(SHOWS) }
                 push_seen(mut out, page)
             }
             .None => out.push_byte(MISSING)
@@ -59,6 +65,8 @@ priv fn is_worse(page: [u8], other: [u8]) -> bool {
     let n = inked(other)
     (n >= 200 && inked(page) * 2 < n) || torn(page) > torn(other) || lists_prices(other) || tears(page, other)
 }
+
+priv fn tells_little(page: [u8]) -> bool { inked(page) < LITTLE }
 
 /// The letters and numbers that a reader sees, in any script.
 priv fn inked(page: [u8]) -> u64 {
@@ -381,6 +389,9 @@ test "a price list is told by the other, and so is a word in two pieces" {
 test "what nobody read, what holds no letter, and signs that no reader sees" {
     let all = chosen("\u{1}\u{0}\u{1}\u{0}\n one\u{7}\u{9b}\u{0}", "\u{1}\u{0}two \n\u{0}one\u{0}---\u{0}")
     assert (all.to_str() ?? "") == "\u{1}\u{0}two\u{0}one\u{0}\u{2}---\u{0}"
+    let long = std.text.repeat("letters ", 40)
+    let some = chosen("Page 3 of 12\u{0}$long\u{0}\u{0}", "\u{3}Page 3\u{0}\u{3}$long\u{0}\u{3}\u{0}")
+    assert some.to_str()?.starts_with("\u{3}Page 3 of 12\u{0}letters ") && some.to_str()?.ends_with("letters\u{0}\u{2}\u{0}")
 }
 
 test "prices in a row: each way to write one, and what is none" {
