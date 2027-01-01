@@ -1116,7 +1116,13 @@ function raced(now) {
     line = (k) => picture.follow(picture.under(ours.left + ours.width * k, y) - picture.rest, 45),
     before = dash.clock;
   if (quiet()) {
-    dash.state = "done";
+    if (dash.state !== "done") {
+      // (the picture can fall still in the middle of it, on a device that is too slow: then the end stands there, its numbers too)
+      tally(last + 0.01);
+      say(pacing, "seconds, one page at a time");
+      dash.state = "done";
+      $("#again").hidden = true;
+    }
     $("#field").classList.add("home");
     u.uClock.value = 1e6;
     return void u.uRest.value.fill(1);
@@ -1562,7 +1568,10 @@ function frame(now) {
   }
   if (shows($("#speed")) > 0.01) streaks();
   if (ops && shows(theatre) > 0.01) {
-    if (calm) ops.finish();
+    if (calm) {
+      ops.finish();
+      $("#beat-again").hidden = true;
+    }
     ops.draw(passed);
   }
   const seen = shows(race),
