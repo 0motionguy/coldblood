@@ -2,7 +2,7 @@
 
 > Cuts web pages, PDFs and Office files down to clean Markdown, crawls whole websites, and tells what a website is built with and who stands behind it. It runs on your own computer: free, open source (MIT), no key and no account. The part that reads a stranger's page is written in Blood and sealed as WebAssembly: it has no way to a file, the network or the clock.
 
-It needs Node.js 22.11 or newer on Windows, macOS or Linux. Nothing has to be installed first, every line below works as it stands. It reads an address that you have; it does not search the web, log in anywhere or solve a captcha.
+It needs Node.js 22.11 or newer on Windows, macOS or Linux. Nothing has to be installed first, every line below works as it stands. It reads an address that you have; it does not search the web, log in, buy, send or solve a captcha.
 
 ## From a shell
 
@@ -11,6 +11,7 @@ It needs Node.js 22.11 or newer on Windows, macOS or Linux. Nothing has to be in
 - A whole website or its documentation, one file a page: `npx -y coldblood crawl https://example.com/docs/ --include /docs --max 100 --out pages/`
 - What a website is built with, and what its domain gives away: `npx -y coldblood autopsy example.com`
 - What its programs talk to, what they carry and what is cached (data doors, WebSockets, GraphQL, libraries): `npx -y coldblood drill example.com`; with `--live` it also opens the page in the browser of this computer and listens
+- A task told in words, done in the browser of this computer: `npx -y coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does the whole list hold?"`. It needs a model: a local one, or a key of yours for any service that speaks OpenAI's language
 - Who stands behind a website (mail, phone, address, profiles, people), as JSON: `npx -y coldblood contacts https://example.com`
 
 The text goes to standard output, remarks to standard error; the exit code is 1 when a page could not be read. `--json` gives title, links, meta data and the page's own data blocks as fields, `--no-links` leaves the addresses of links out.
@@ -22,13 +23,15 @@ The text goes to standard output, remarks to standard error; the exit code is 1 
 - Codex: `codex mcp add coldblood -- npx -y coldblood mcp`
 - Any other: `{ "mcpServers": { "coldblood": { "command": "npx", "args": ["-y", "coldblood", "mcp"] } } }`
 
-It speaks over standard input and output, the MCP standard of 28 July 2026 and the four versions before it. The tools only read, and only public web addresses:
+It speaks over standard input and output, the MCP standard of 28 July 2026 and the four versions before it. The tools ask public web addresses only, and never sign in, buy or send anything:
 
-- `read_page`: `url`; also `from`, `max_chars`, `links`. A web page, an online PDF or an Office file as Markdown.
-- `crawl_site`: `url`; also `max_pages`, `include`, `exclude`, `max_chars_per_page`, `next`. Many pages of one site; what does not fit into one answer comes with `next`.
+- `read_page`: `url`; also `from`, `max_chars`, `links`, `sharp`, `foot`. A web page, an online PDF or an Office file as Markdown.
+- `crawl_site`: `url`; also `max_pages`, `depth`, `include`, `exclude`, `max_chars_per_page`, `links`, `sharp`, `foot`, `next`. Many pages of one site; what does not fit into one answer comes with `next`.
 - `inspect_site`: `url`. Framework, site builder, hosting, CDN, analytics, payments, bot protection, mail and DNS, each finding with the place where it was seen.
 - `drill_site`: `url`. How a website gets its data: the addresses its programs ask, open lines (WebSockets, events), GraphQL, libraries with versions, how it loads, what is cached.
 - `find_contacts`: `url`. E-mail, phone, address, social profiles and people, each with the page it stands on.
+- `open_page`: `url`. Opens a page in the browser of this computer and shows it with a number on every control.
+- `use_page`: `page`, `steps`. Presses, types, chooses, scrolls, finds and sorts in it, up to five steps in one go.
 
 ## In code
 
@@ -39,7 +42,7 @@ It speaks over standard input and output, the MCP standard of 28 July 2026 and t
 
 - [README](https://raw.githubusercontent.com/0motionguy/coldblood/main/README.md): how fast, how well, every way to connect it, manners
 - [Skill](https://raw.githubusercontent.com/0motionguy/coldblood/main/skills/coldblood/SKILL.md): the same for an agent that works in a shell, and what its messages mean
-- [Measurements](https://raw.githubusercontent.com/0motionguy/coldblood/main/bench/README.md): sixteen readers on 511 pages of a public benchmark, and the races for PDFs, whole websites, tech stacks and addresses for data, each with the command that repeats it
+- [Measurements](https://raw.githubusercontent.com/0motionguy/coldblood/main/bench/README.md): seventeen readers on 511 pages of a public benchmark, and the races for PDFs, whole websites, tech stacks and addresses for data, each with the command that repeats it
 - [Whose work is in it](https://raw.githubusercontent.com/0motionguy/coldblood/main/NOTICES.md)
 
 ## Optional
