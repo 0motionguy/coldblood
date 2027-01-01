@@ -32,7 +32,7 @@ const say = (answer: () => unknown) => {
   }
 };
 if (coldblood) {
-  useEngines({ page: coldblood, judge: workerData.judge });
+  useEngines({ page: coldblood, judge: workerData.judge, site: workerData.site });
   parentPort?.on("message", ({ id, html, url, status, o }) => parentPort!.postMessage({ id, said: seen(html, url, status, o) }));
 } else if (workerData) {
   useEngines({ paper: workerData.paper, pdf: workerData.pdf, eyes: workerData.eyes });

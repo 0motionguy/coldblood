@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findChrome, render } from "./chrome.ts";
-import { pdfAside, pictureAside, type Looking } from "./crew.ts";
+import { pdfAside, pictureAside, places, type Looking } from "./crew.ts";
 import { isPicture } from "./eyes.ts";
 import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
@@ -52,6 +52,8 @@ export type Result = Omit<Page, "kind"> & {
   html?: string;
 };
 
+// Each new browser context has processes of its own. Plain requests can keep going while a visit waits.
+const visits = places(20);
 /** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
 const A_PATH =
   /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|jpe?g|png|gif|webp|bmp|tiff?)$/i;
@@ -104,14 +106,20 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
     }
   }
-  if (way === "always" || (chrome && got?.status !== 429 && (!s || s.wall || s.empty) && left() > 2_000)) {
+  // (429 is "too many", and then nobody asks again; but Vercel says it too when it wants to see a browser first)
+  const enough = got?.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge";
+  if (way === "always" || (chrome && !enough && (!s || s.wall || s.empty) && left() > 2_000)) {
+    const clock = visits.free() ? undefined : AbortSignal.timeout(Math.max(0, Math.ceil(left()))),
+      wait = clock && o.signal ? AbortSignal.any([clock, o.signal]) : clock;
     try {
-      const r = await render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }),
+      const r = await visits(() => render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }), wait),
         shown = seen(r.html, r.url, r.status, o);
       if (!shown.wall && (!s || s.wall || shown.letters > s.letters))
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes: [], ...(o.html && { html: r.html }) };
       tried = "the browser showed no more of it";
     } catch (e) {
+      if (o.signal?.aborted) throw new Problem("unreadable", "the browser read was called off");
+      if (clock?.aborted && e === clock.reason) e = new Problem("time", "there was no time left to open the page in the browser");
       if (!s) throw why ?? e;
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
