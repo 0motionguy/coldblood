@@ -1,0 +1,21 @@
+name: check tool annotations
+on:
+  push: { branches: [try-actions-078a] }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts && npm run typecheck
+      - name: Compare the previous engine
+        run: |
+          if node --test --test-name-pattern='the MCP server:' test/coldblood.test.ts > before.log 2>&1; then exit 1; fi
+          grep -C 5 readOnlyHint before.log
+      - run: docker build --progress=plain -o wasm -f engine/mcp/Dockerfile engine
+      - run: node --test --test-name-pattern='the MCP server:' test/coldblood.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: mcp-trial, path: wasm/mcp.wasm.br, retention-days: 3 }
