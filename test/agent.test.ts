@@ -108,7 +108,7 @@ test("the standard of 28 July 2026: no greeting, every question stands for itsel
   const list = (await ask("tools/list", meta())).result;
   assert.deepEqual(
     [list.resultType, list.cacheScope, list.tools.map((t: any) => t.name)],
-    ["complete", "public", ["read_page", "crawl_site", "inspect_site", "drill_site", "find_contacts"]],
+    ["complete", "public", ["read_page", "crawl_site", "inspect_site", "drill_site", "find_contacts", "open_page", "use_page"]],
   );
   const said = (await ask("tools/call", { ...meta(), name: "read_page", arguments: { url: `${at}/station` } }, { here: LOCAL })).result;
   assert.deepEqual([said.resultType, said.isError, said.content[0].type], ["complete", undefined, "text"]);
@@ -377,6 +377,12 @@ test("where there is no browser and no second question, the tools say so", async
   assert.deepEqual(
     ["next" in home[1].inputSchema.properties, "next" in away[1].inputSchema.properties, away[1].inputSchema.required],
     [true, false, ["url"]],
+  );
+  // a page that stays open needs both: a browser, and a program that lives on
+  const last = (all: any[]) => all.at(-1).name;
+  assert.deepEqual(
+    [last(home), last(away), last(await tools({ browser: false })), last(await tools({ goesOn: false })), home.at(-1).inputSchema.required],
+    ["use_page", "find_contacts", "find_contacts", "find_contacts", ["page", "steps"]],
   );
   const all = await use("crawl_site", { url: `${at}/cores`, max_pages: 25, max_chars_per_page: 100_000 }, { here: { goesOn: false } });
   assert.ok(all.text.startsWith("25 pages.") && !all.text.includes("next="));

@@ -13,4 +13,5 @@ export { officeKind, readOffice, type Office, type OfficeKind } from "./office.t
 export { readPage, type Page } from "./page.ts";
 export { isPdf, readPdf, type Pdf } from "./pdf.ts";
 export { read, type ReadOptions, type Result } from "./read.ts";
+export { task, type Model, type Task, type TaskOptions } from "./task.ts";
 export { VERSION } from "./version.ts";
