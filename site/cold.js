@@ -1114,7 +1114,7 @@ const KINDS = {
           const n = rows.filter((r) => r.right[page]).length,
             those = (right) => name.filter((_, p) => rows[p].right[page] === right),
             few = n * 2 > rows.length ? those(0) : those(1),
-            list = few.length > 3 ? "" : and(few);
+            list = few.length > (small ? 2 : 3) ? "" : and(few);
           return [`${n} of ${rows.length}`, ` read ${short(pages[page])}${!list ? `, Coldblood ${rows[0].right[page] ? "too" : "not"}` : n * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`]; // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
         },
       };
