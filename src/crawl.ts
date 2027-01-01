@@ -131,14 +131,10 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     out: Crawl = { pages: [], skipped: [] };
   const off = () => void (out.stopped ??= typeof o.signal?.reason === "string" ? o.signal.reason : "it was called off");
   if (o.signal?.aborted) return (off(), out);
-  const hands = crew(),
-    asking = robotsOf(first.origin, o),
-    warm = deep > 0 && max > 8;
-  const early = warm ? setTimeout(() => hands.ready(), 20) : undefined; // (once the first question is out, while the site thinks about its answer)
-  let robots = await asking,
+  let robots = await robotsOf(first.origin, o),
     site = bare(first.hostname);
-  clearTimeout(early);
-  if (robots.closed) return (hands.close(), { ...out, stopped: "its robots.txt could not be served, and that means: not now" });
+  if (o.signal?.aborted) return (off(), out);
+  if (robots.closed) return { ...out, stopped: "its robots.txt could not be served, and that means: not now" };
   const wait = Math.max(o.delayMs ?? 0, Math.min(delayOf(robots, NAME), 30) * 1000),
     seen = new Set<string>(),
     known = new Set<string>(),
@@ -164,11 +160,10 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     else line.push({ url: u.href, depth });
   };
   add(first.href, 0, true);
-  if (!line.length) return (hands.close(), { ...out, stopped: "robots.txt does not allow this page" });
-  if (o.signal?.aborted) return (hands.close(), off(), out);
-  if (warm) hands.ready();
+  if (!line.length) return { ...out, stopped: "robots.txt does not allow this page" };
   o.signal?.addEventListener("abort", off, { once: true });
-  const maps = new AbortController();
+  const hands = crew(),
+    maps = new AbortController();
 
   /** `come`: told when the site has answered and is waited for no more. */
   const one = async ({ url, depth }: { url: string; depth: number }, come: () => void) => {
