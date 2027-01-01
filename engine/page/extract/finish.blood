@@ -279,9 +279,10 @@ priv fn read_answer(mut doc: dom.Document, own: str, rough: bool) -> Answer {
     if a > 0 || b < title.len() { title = base.own(title[a..b]) }
     let listing = false
     let shown: u64 = 0
-    let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown)
+    let fences: Vec<Fence> = []
+    let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown, mut fences)
     let article = !listing && at_least(md.view_range(0, md.len()), 200)
-    let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own) }
+    let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own, mut fences) }
     Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, hidden: text.saturating_sub(shown), told }
 }
 
@@ -624,13 +625,25 @@ priv const UNTIDY: u32 = 2
 priv const TO_NOWHERE: u32 = 4
 priv const TAGGED: u32 = 8
 
+/// A block the writer fenced is one line to the cleanup passes, whatever its language and indentation.
+@inline
+priv fn row_end(d: [u8], at: u64, fences: [Fence], mut next: u64) -> u64 {
+    let end = std.bytes.find_byte(d, at, d.len(), '\n')
+    if next < fences.len() && end == fences[next].start {
+        next += 1
+        return std.bytes.find_byte(d, fences[next - 1].end, d.len(), '\n')
+    }
+    end
+}
+
 /// What the last touch has to do: whether it has a headline of its own, blanks at the end of a line or too many empty ones, maybe a link to nowhere, maybe letters that draw nothing.
-priv fn touch_for(d: [u8]) -> u32 {
+priv fn touch_for(d: [u8], fences: [Fence]) -> u32 {
     let n = d.len()
     let need: u32 = if n > 1 && d[0] == '#' && blank_at(d, 1) > 0 { HEADED } else { 0 }
     let at: u64 = 0
+    let next: u64 = 0
     loop {
-        let e = std.bytes.find_byte(d, at, n, '\n')
+        let e = row_end(d, at, fences, mut next)
         if e == n { break }
         if e > 0 && (d[e - 1] == ' ' || d[e - 1] == '\t') { need |= UNTIDY }
         if e + 2 < n {
@@ -646,16 +659,16 @@ priv fn touch_for(d: [u8]) -> u32 {
 
 /// The page's own headline as the first line when the main text begins below it, links to nowhere as plain words, no blanks at the end of a line, no more than one empty
 /// line, nothing around it. Nearly all of it is so already, and then nothing is copied.
-priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str) -> std.bytes.Bytes {
+priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = move md
-    let need = touch_for(out.view_range(0, out.len()))
+    let need = touch_for(out.view_range(0, out.len()), fences)
     let name = headline_of(h1)
     if !name.is_empty() && need & HEADED == 0 {
-        out = with_headline(out.view_range(0, out.len()), name)
-        need |= touch_for(name)
+        out = with_headline(out.view_range(0, out.len()), name, mut fences)
+        need |= touch_for(name, [])
     }
-    if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own) }
-    if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len())) }
+    if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own, mut fences) }
+    if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len()), fences) }
     let (a, b) = trimmed(out.view_range(0, out.len()))
     if a > 0 {
         let inner = std.bytes.Bytes.with_capacity(b - a)
@@ -676,12 +689,13 @@ priv fn headline_of(h1: str) -> str {
 }
 
 /// The line that says it becomes the headline of the page; without one it stands in front.
-priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
+priv fn with_headline(d: [u8], h1: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len() + h1.len() + 8)
     let said: [u8] = h1
     let at: u64 = 0
+    let next: u64 = 0
     while at < d.len() {
-        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let end = row_end(d, at, fences, mut next)
         if has_at(d, at, b"## ") && end >= at + 3 {
             let row = d[at + 3..end]
             let (a, b) = trimmed(row)
@@ -689,6 +703,8 @@ priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
                 out.push_bytes(d[..at])
                 out.push_str("# ")
                 out.push_str(h1)
+                let less = end - out.len()
+                for i in next..fences.len() { fences[i].start -= less; fences[i].end -= less }
                 out.push_bytes(d[end..])
                 return out
             }
@@ -698,16 +714,18 @@ priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
     out.push_str("# ")
     out.push_str(h1)
     out.push_str("\n\n")
+    for i in 0..fences.len() { fences[i].start += out.len(); fences[i].end += out.len() }
     out.push_bytes(d)
     out
 }
 
-priv fn tidied(d: [u8]) -> std.bytes.Bytes {
+priv fn tidied(d: [u8], fences: [Fence]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len())
     let empty: u32 = 0
     let at: u64 = 0
+    let next: u64 = 0
     while at < d.len() {
-        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let end = row_end(d, at, fences, mut next)
         let to = end
         if end < d.len() { while to > at && (d[to - 1] == ' ' || d[to - 1] == '\t') { to -= 1 } }
         if to > at { out.push_bytes(d[at..to]); empty = 0 }
@@ -772,18 +790,28 @@ priv fn words_end(d: [u8], at: u64, pictures: bool) -> u64 {
 }
 
 /// A link to nowhere ("#", a button dressed as a link) is only its words.
-priv fn grounded(d: [u8], own: str) -> std.bytes.Bytes {
+priv fn grounded(d: [u8], own: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len())
     let page: [u8] = own
     let mark = std.bytes.find_byte(page, 0, page.len(), '#')
     let from: u64 = 0
     let i: u64 = 0
+    let next: u64 = 0
     while i < d.len() {
-        i = std.bytes.find_byte(d, i, d.len(), '[')
+        let limit = if next < fences.len() { fences[next].start } else { d.len() }
+        i = std.bytes.find_byte(d, i, limit, '[')
         if i == d.len() { break }
+        if i == limit {
+            i = fences[next].end
+            let less = from - out.len()
+            fences[next].start -= less
+            fences[next].end -= less
+            next += 1
+            continue
+        }
         if i > 0 && (d[i - 1] == '!' || d[i - 1] == '\\') { i += 1; continue }
-        let words = words_end(d, i, true)
-        let end = if words == 0 { 0 } else { past_address(d, words + 2, true) }
+        let words = words_end(d[..limit], i, true)
+        let end = if words == 0 { 0 } else { past_address(d[..limit], words + 2, true) }
         if end == 0 { i += 1; continue }
         let to = d[words + 2..end - 1]
         if to.len() == mark + 1 && to[mark] == '#' && to[..mark] == page[..mark] {
@@ -906,7 +934,8 @@ test "JSON to the letter" {
 priv fn last_touch(md: str, h1: str) -> str {
     let d = std.bytes.Bytes.with_capacity(md.len())
     d.push_str(md)
-    at_last(d, h1, "https://a.org/b?c#d").into_str_lossy()
+    let fences: Vec<Fence> = []
+    at_last(d, h1, "https://a.org/b?c#d", mut fences).into_str_lossy()
 }
 
 test "the last touch on the Markdown" {

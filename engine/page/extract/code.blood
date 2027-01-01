@@ -241,6 +241,7 @@ priv fn put_fence(mut w: Out, body: [u8], lang: str) {
     begin_line(mut w)
     for _ in 0..most + 1 { w.out.push_byte('`') }
     w.out.push_str(lang)
+    let start = w.out.len()
     let i: u64 = 0
     while i <= body.len() {
         let j = i
@@ -260,6 +261,7 @@ priv fn put_fence(mut w: Out, body: [u8], lang: str) {
     w.out.push_byte('\n')
     for k in 0..w.boxes.len() { push_rest_prefix(mut w.out, w.boxes[k]) }
     for _ in 0..most + 1 { w.out.push_byte('`') }
+    w.fences.push(Fence { start, end: w.out.len() })
     w.mid = true
     brk(mut w, BR_BLANK)
 }

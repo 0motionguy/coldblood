@@ -1,0 +1,71 @@
+name: preserve code samples
+on:
+  push: { branches: [try-code-text-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Build the release module
+        run: |
+          docker build --progress=plain -o wasm -f engine/page/Dockerfile engine
+          wc -c wasm/page.wasm.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: page-trial, path: wasm/page.wasm.br, retention-days: 3 }
+      - name: Same data and host
+        run: |
+          git worktree add --detach before 96604ffa1939bcaa837b4c08374e229d93973527
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Exercise public API before and after
+        run: |
+          cp test/coldblood.test.ts before/test/coldblood.test.ts
+          if (cd before && node --test --test-name-pattern "a code sample" test/coldblood.test.ts > ../old.txt); then exit 1; fi
+          grep 'a code sample' old.txt
+          node --test --test-name-pattern "a code sample" test/coldblood.test.ts
+      - name: Measure all fields and count both readers
+        if: always()
+        run: |
+          git show 50cf9641c8d57bc2ad60a5a62b95b6d004a2f591:bench/page-pairs.mjs | sed '/^for(const o of /,$d' > bench/compare.mjs
+          cat >> bench/compare.mjs <<'EOF'
+          import {score,pagesOf} from "./wcxb-count.mjs";
+          function check(items,label,opt) {
+            let diff=0,words=0,meta=0,total1=0,total2=0,right1=0,right2=0;
+            for(const {html,url,content} of items){
+              const a=old(html,url,opt).page,b=now(html,url,opt).page;
+              const {markdown:m1,...left}=a,{markdown:m2,...right}=b;
+              if(!isDeepStrictEqual(left,right))meta++;
+              if(m1!==m2){
+                diff++;
+                if(m1.replace(/\s+/g," ")!==m2.replace(/\s+/g," "))words++;
+              }
+              if(content!==undefined){
+                const one=score(m1,content)[0],two=score(m2,content)[0];
+                total1+=one;total2+=two;right1+=+(one>=.8);right2+=+(two>=.8);
+              }
+            }
+            console.log("SCORES",label,JSON.stringify(opt),items.length,diff,words,meta,right1,right2,(total1/items.length).toFixed(7),(total2/items.length).toFixed(7));
+            if(meta||right2<right1)process.exitCode=1;
+          }
+          const hold=pagesOf("wcxb").map(p=>({...p,html:Buffer.from(p.html())}));
+          if(hold.length!==511)throw Error("wrong count");
+          for(const o of [{},{sharp:true},{foot:true}]){
+           check(dev,"dev",o);check(hold,"holdout",o);
+          }
+          check(docs,"docs",{});
+          bench(docs,"docs",{},1,7);
+          bench(dev.filter((_,i)=>i%5===0),"dev",{},1,7);
+          EOF
+          node --expose-gc --no-liftoff bench/compare.mjs
+      - run: node --test test/coldblood.test.ts test/limits.test.ts
