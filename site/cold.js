@@ -964,6 +964,7 @@ const bodies = autopsies.sites.map((a, i) => {
     b.addEventListener("click", () => {
       site = i;
       dissected();
+      if (quiet()) picture?.once(); // (a picture that stands still opens the ribs when it is drawn, and nobody else asks for it here)
     });
     $("#bodies").append(b);
     return b;
@@ -974,6 +975,7 @@ depths.forEach((b, i) =>
     if (i) drills ??= new Map((await json("drills.json")).sites.map((s) => [s.site, s]));
     deep = i;
     dissected();
+    if (quiet()) picture?.once();
   }),
 );
 function dissected() {
