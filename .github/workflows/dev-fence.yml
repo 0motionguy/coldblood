@@ -1,0 +1,61 @@
+name: Check every changed character in development examples
+on:
+  push: { branches: [try-dev-fence-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Same data and host
+        run: |
+          git worktree add --detach before cf85410bd560ee8914572e54a84bc2b68ecd8501
+          npm ci --ignore-scripts && npm run build
+          (cd before && npm ci --ignore-scripts && npm run build)
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+      - name: Compare all changed spacing to the page writer
+        run: |
+          node --input-type=module <<'EOF'
+          import {readdirSync,readFileSync} from "node:fs";
+          import {gunzipSync} from "node:zlib";
+          import assert from "node:assert/strict";
+          import {readPage as old} from "./before/dist/index.js";
+          import {readPage as now} from "./dist/index.js";
+          const root="wcxb/dev/";
+          const files=readdirSync(root+"html").filter(f=>f.endsWith(".html.gz")).sort();
+          assert.equal(files.length,1497);
+          let changed=0;
+          for(const f of files) {
+            const url=JSON.parse(readFileSync(root+"ground-truth/"+f.replace(".html.gz",".json"))).url||"https://example.org/";
+            const html=gunzipSync(readFileSync(root+"html/"+f));
+            const a=old(html,url,{sharp:true}).markdown;
+            const b=now(html,url,{sharp:true}).markdown;
+            if(a===b)continue;
+            changed++;
+            const plain=now(html,url,{}).markdown;
+            const raw=html.toString("utf8").replace(/<[^>]*>/g,"").replace(/\r\n/g,"\n");
+            console.log("CHANGED",f,new URL(url).hostname,a.length,b.length);
+            assert.equal(a.replace(/\s/g,""),b.replace(/\s/g,""));
+            let i=0,j=0,count=0;
+            while(i<a.length||j<b.length){
+              if(a[i]===b[j]){i++;j++;continue}
+              const ai=i,bj=j;
+              while(i<a.length&&/\s/.test(a[i]))i++;
+              while(j<b.length&&/\s/.test(b[j]))j++;
+              assert.ok(i>ai||j>bj);
+              const x=a.slice(ai,i), y=b.slice(bj,j);
+              count+=x.length-y.length;
+              const before=a.slice(Math.max(0,ai-10),i+10),after=b.slice(Math.max(0,bj-10),j+10);
+              const shape=t=>t.replace(/[^`~\s]+/g,"x");
+              console.log("CORRECTION",JSON.stringify([ai,bj,x,y,shape(before),shape(after),plain.includes(after),plain.includes(before),raw.includes(after),raw.includes(before)]));
+            }
+            assert.equal(count,5);
+          }
+          assert.equal(changed,1);
+          EOF
