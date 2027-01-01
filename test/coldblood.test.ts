@@ -759,16 +759,8 @@ test("a crawl asks beside its reading: the site never has more than was allowed,
     at = (u: string) => when.find(([x]) => x === u)![1];
   try {
     const c = await crawl(`${base}/`, { private: true, browser: "never", max: 40, atOnce: 6 });
-    assert.deepEqual(
-      [
-        c.pages.length,
-        c.pages
-          .slice(0, 5)
-          .map((p) => p.title)
-          .sort(),
-      ],
-      [40, ["A", "B", "Front", "S1", "S2"]],
-    );
+    const asked = when.map(([u]) => u).filter((u) => /^\/(?:[a-z]\d*)?$/.test(u)); // (in the order of the questions: which answer is through first is the computer's affair)
+    assert.deepEqual([c.pages.length, asked.slice(0, 5).sort()], [40, ["/", "/a", "/b", "/s1", "/s2"]]);
     assert.ok(at("/a") < at("/sitemap.xml") + 150, "the first links do not wait for the list");
     assert.ok(at("/d0") > at("/s2"), "what is two links away does");
     assert.ok(most <= 6 && most > 3, `${most} at once`);
