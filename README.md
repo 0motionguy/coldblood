@@ -40,7 +40,7 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
 
-**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53110951751) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
+**A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53110951751) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
 | Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
 |---|---|---:|---:|---:|
@@ -186,7 +186,7 @@ npm install -g coldblood
 coldblood connect
 ```
 
-`connect` finds the agents on your computer, shows what it would do, and asks before it does it. It knows Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Antigravity, Windsurf, Devin, Kiro, Zed, Copilot CLI, OpenCode, Kilo Code, Cline, Amp, Droid, Junie, Kimi Code, Pi, OpenClaw and LM Studio. Eight of them were started with what it writes, and all eight connected: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code, Droid, Pi and OpenClaw. Seven of them also listed the five tools; Gemini CLI did not ask for them. Into a settings file it writes its own entry and changes nothing else; the file as it was stays beside it. An entry you made yourself is left alone. `coldblood connect cursor codex` does it for these two, and `coldblood disconnect` takes it out again.
+`connect` finds the agents on your computer, shows what it would do, and asks before it does it. It knows Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Antigravity, Windsurf, Devin, Kiro, Zed, Copilot CLI, OpenCode, Kilo Code, Cline, Amp, Droid, Junie, Kimi Code, Pi, OpenClaw and LM Studio. Eight of them were started with what it writes, and all eight connected: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code, Droid, Pi and OpenClaw. Seven of them also listed its tools; Gemini CLI did not ask for them. Into a settings file it writes its own entry and changes nothing else; the file as it was stays beside it. An entry you made yourself is left alone. `coldblood connect cursor codex` does it for these two, and `coldblood disconnect` takes it out again.
 
 Installed like this it answers an agent after 0.1 seconds and takes about 30 MB while it waits. Through `npx` each session takes 2 seconds and 133 MB (Windows 11, Node 24.5). To try it without installing anything:
 

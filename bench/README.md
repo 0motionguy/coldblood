@@ -71,6 +71,16 @@ node bench/race-crawl/count.mjs rows.jsonl <folder of the documentation> race-cr
 
 [`one.mjs`](race-crawl/one.mjs) says how each is called, and the files `with_*` beside it are the few lines that a crawler without a command of its own needs. Coldblood alone, on any computer: `node bench/crawl.mjs <folder of the documentation>`.
 
+**Over a real line:** docs.python.org itself, 400 pages, five takes of each version in turns on one of GitHub's machines ([the run](https://github.com/0motionguy/coldblood/actions/runs/53119635819) of 1 January 2027, Intel Xeon 6973P-C):
+
+| Coldblood | Quickest | Middle | Slowest |
+|---|---:|---:|---:|
+| 0.2.1 | 2.12 s | 2.20 s | 2.46 s |
+| 0.2.0 | 2.20 s | 2.27 s | 2.67 s |
+| 0.1.0 | 2.58 s | 2.66 s | 2.70 s |
+
+The page plays the middle take back. At home the line decides: the same crawl has taken 3.5 s there, and at a busy hour 21 s. To repeat it: `npm run build && node bench/docs.mjs 3 crawl.json`; each take asks for 400 pages, so let it be few.
+
 ## Reading PDFs: olmOCR-bench
 
 [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) (Allen Institute for AI) puts questions to what a reader makes of a PDF page: does this sentence stand there, does this one come before that one, which cell is to the left of 17.3, and does the page's head stay out. Its counter is its own (`olmocr.bench.benchmark`, at commit f7cfe4c), and so is the mean of the parts.
