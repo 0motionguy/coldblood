@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { score } from "../../../bench/wcxb-count.mjs";
-import { readPage } from "../../../src/page.ts";
+import { readPage } from "../../../src/index.ts";
 
 function features({ markdown: md, links, kind }) {
   const lines = md.match(/\S[^\n]*/g) ?? [];
@@ -54,7 +54,8 @@ for (const file of readdirSync(dev + "/ground-truth").filter((f) => f.endsWith("
   const truth = ground_truth?.main_content ?? "", plain = score(base.markdown, truth), sharp = score(less.markdown, truth);
   rows.push({ fold: groups.get(host), x: features(base), gain: sharp[0] - plain[0], plain, sharp });
 }
-if (rows.length !== 1497 || groups.size < 5) throw new Error("Check the development set");
+if (rows.length !== 1497 || groups.size < 5 || !rows.some((r) => r.gain > 0) || !rows.some((r) => r.gain < 0))
+  throw new Error("Check the development set and the two readers");
 for (let fold = 0; fold < 5; fold++) {
   const tree = fit(rows.filter((r) => r.fold !== fold));
   for (const r of rows) if (r.fold === fold) r.choice = useSharp(tree, r.x) ? r.sharp : r.plain;
