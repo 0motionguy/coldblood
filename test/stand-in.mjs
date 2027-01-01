@@ -90,7 +90,7 @@ if (process.argv[2] !== "as-browser") {
         back({
           result: {
             value: /innerText\.length/.test(params.expression)
-              ? 900
+              ? [900, 1]
               : [
                   url,
                   `<html><head><title>App</title></head><body><main><h1>App</h1><p>${"Words that a script has written into this page. ".repeat(20)}</p></main></body></html>`,
