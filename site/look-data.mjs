@@ -56,6 +56,6 @@ writeFileSync(
       hand("Example Tools MCP", "A maker, same model", 2.4, ["books", "papers"], ["", "", "$1.10", "720k"]),
       hand("Example 3", "A maker, same model", 3.1, ["scroll", "books"], ["", "", "$0.80", "540k"]),
     ],
-    how: "MADE-UP NAMES AND NUMBERS, FOR THE LOOK ALONE. Ten tasks written before any of them was tried, each done once by everybody, with one model on one computer. The one in a cloud says how many steps it took, not when: they stand evenly. Flat: the model thinks. A beat: the browser does something.",
+    how: "MADE-UP NAMES AND NUMBERS, FOR THE LOOK ALONE. Ten tasks, written before anybody tried them, with one model on one computer. Of the one in a cloud only the number of steps is known: they stand evenly. Flat: the model thinks. A beat: the browser does something.",
   }),
 );
