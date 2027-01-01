@@ -38,18 +38,34 @@ function hire(): Hand {
 }
 const SHORT = 300_000,
   ASIDE = Math.max(1, Math.min(4, availableParallelism() - 1));
-/** So many at a time; the others wait for a place. */
-function places(most: number) {
-  const waiting: (() => void)[] = [];
+/** The next in line takes a place directly. A signal can call off the wait. */
+export function places(most: number) {
+  const waiting = new Set<() => void>();
   let taken = 0;
-  const take = async <A>(work: () => Promise<A>): Promise<A> => {
-    while (taken >= most) await new Promise<void>((free) => waiting.push(free));
-    taken++;
+  const take = async <A>(work: () => Promise<A>, signal?: AbortSignal): Promise<A> => {
+    signal?.throwIfAborted();
+    if (taken < most) taken++;
+    else
+      await new Promise<void>((free, no) => {
+        const next = () => {
+          waiting.delete(next);
+          signal?.removeEventListener("abort", stop);
+          free();
+        };
+        const stop = () => {
+          waiting.delete(next);
+          no(signal!.reason);
+        };
+        waiting.add(next);
+        signal?.addEventListener("abort", stop, { once: true });
+      });
     try {
+      signal?.throwIfAborted();
       return await work();
     } finally {
-      taken--;
-      waiting.shift()?.();
+      const next = waiting.values().next().value;
+      if (next) next();
+      else taken--;
     }
   };
   return Object.assign(take, { free: () => most - taken });
