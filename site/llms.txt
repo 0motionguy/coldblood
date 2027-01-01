@@ -42,7 +42,7 @@ It speaks over standard input and output, the MCP standard of 28 July 2026 and t
 
 - [README](https://raw.githubusercontent.com/0motionguy/coldblood/main/README.md): how fast, how well, every way to connect it, manners
 - [Skill](https://raw.githubusercontent.com/0motionguy/coldblood/main/skills/coldblood/SKILL.md): the same for an agent that works in a shell, and what its messages mean
-- [Measurements](https://raw.githubusercontent.com/0motionguy/coldblood/main/bench/README.md): seventeen readers on 511 pages of a public benchmark, and the races for PDFs, whole websites, tech stacks and addresses for data, each with the command that repeats it
+- [Measurements](https://raw.githubusercontent.com/0motionguy/coldblood/main/bench/README.md): sixteen readers on 511 pages of a public benchmark, and the races for PDFs, whole websites, tech stacks and addresses for data, each with the command that repeats it
 - [Whose work is in it](https://raw.githubusercontent.com/0motionguy/coldblood/main/NOTICES.md)
 
 ## Optional
