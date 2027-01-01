@@ -250,7 +250,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .field .raw > :is(strong, span, b, time) { opacity: 0.72; }
 .field li:not(.raw) + .raw { position: relative; margin-top: 1.375rem; }
 .field li:not(.raw) + .raw::before { content: "Raw HTML, nobody has cut it yet"; position: absolute; left: 0; bottom: 100%; font-size: 0.8125rem; line-height: 1.5; color: var(--color-vein); }
-.wide-gap { word-spacing: 0.1em; }
+.wide-gap { word-spacing: 0.2em; } /* (the blade gives way to the hand by a few pixels, and shall not take a splinter of a letter with it) */
 .field.home small { opacity: 1; transition-duration: 320ms; }
 .field.home.traced small { opacity: 0; transition-duration: 120ms; } /* (under a hand the cells themselves are looked at) */
 /* the race is over: one page through all readers, a thread from cell to cell, and at its end which page it is */
