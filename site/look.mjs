@@ -221,6 +221,24 @@ try {
     await shot(p, "keys");
     console.log("keys", await facts(p), "| said:", p.said.join(" | ") || "nothing");
   }
+  if (what === "film") {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 }, recordVideo: { dir: "shots", size: { width: 1440, height: 900 } } }),
+      p = await c.newPage();
+    await p.goto(SITE, { waitUntil: "load" });
+    await p.waitForFunction(() => window.cold?.picture, null, { timeout: 20_000 });
+    await wait(3_000);
+    await to(p, "speed");
+    await wait(5_000);
+    await p.mouse.move(900, 300);
+    await p.mouse.wheel(0, 900);
+    await wait(13_000);
+    await p.mouse.move(760, 330, { steps: 20 });
+    await wait(1_500);
+    await p.mouse.move(980, 560, { steps: 30 });
+    await wait(2_500);
+    await c.close();
+    console.log("film", await p.video().path());
+  }
   if (what === "walk")
     for (let turn = 0; turn < 3; turn++) {
       const p = await page(1440, 900);
