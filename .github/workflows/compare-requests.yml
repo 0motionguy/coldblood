@@ -1,0 +1,69 @@
+name: Verify crawl requests on a local fixture
+on:
+  push: { branches: [try-crawl-requests-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Test both defaults
+        run: |
+          git worktree add --detach before ab1e3417bf48d2c3e00ba24a7f2c02c703cec540
+          cp test/coldblood.test.ts test/agent.test.ts before/test
+          filter="a crawl starts directly|robots rules are optional|different host keeps|depth zero asks|a full crawl stops|CLI crawl directly"
+          if (cd before && node --test --test-reporter=spec --test-name-pattern "$filter" test/coldblood.test.ts test/agent.test.ts > ../old.log); then exit 1; fi
+          grep -E '✖ |ℹ fail' old.log | head -8
+          node --test --test-reporter=spec --test-name-pattern "$filter" test/coldblood.test.ts test/agent.test.ts
+      - name: Compare file output, links, rate limiting and sitemap handling
+        run: |
+          node --input-type=module <<'EOF'
+          import {createServer} from 'node:http';
+          import {once} from 'node:events';
+          import {execFile} from 'node:child_process';
+          import {promisify} from 'node:util';
+          import {readdirSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          let asked=[], start;
+          const s=createServer((req,res)=>{
+            const p=req.url;asked.push(p);
+            if(p==="/robots.txt")return res.writeHead(200,{"content-type":"text/plain"}).end("User-agent: *\nDisallow: /extra\nSitemap: "+start+"/named.xml\n");
+            if(p.endsWith(".xml")){
+              if(p==="/sitemap_index.xml")return res.writeHead(404).end();
+              const next=p==="/named.xml"?"named":"standard";
+              return res.end("<urlset><url><loc>"+start+"/"+next+"</loc></url></urlset>");
+            }
+            if(p==="/limit")return res.writeHead(429,{"retry-after":"0"}).end("Please wait");
+            if(p==="/denied")return res.writeHead(403,{"content-type":"text/plain"}).end("Access denied");
+            res.writeHead(200,{"content-type":"text/html"}).end("<title>Page "+p+"</title><main><h1>Page "+p+"</h1><p>"+("An article for the section "+p+". ").repeat(10)+"</p>"+(p==="/"?"<a href='/extra'>More</a>":"")+"</main>");
+          });
+          s.listen(0,"127.0.0.1"); await once(s,"listening");start="http://127.0.0.1:"+s.address().port;
+          try {
+            for(const [mode,cwd,opts] of [["before","before",[]],["direct",".",[]],["rules",".",["--robots"]]]){
+              asked=[];
+              await promisify(execFile)(process.execPath,["src/cli.ts","crawl",start,"--private","--no-browser","--out",mode+"-files",...opts],{cwd});
+              const files=readdirSync(cwd+"/"+mode+"-files");
+              console.log("FILES",mode,files.length,asked.join(" "));
+              assert.equal(asked[0],mode==="direct"?"/":"/robots.txt");
+              assert.equal(asked.includes("/robots.txt"),mode!=="direct");
+              assert.equal(asked.includes("/extra"),mode==="direct");
+              assert.equal(asked.includes("/named.xml"),mode!=="direct");
+              assert.ok(asked.includes("/standard"));assert.equal(files.length,3);
+            }
+            const {crawl,closeConnections}=await import("./src/index.ts");
+            for(const [p,n] of [["/limit",2],["/denied",1]]){
+              asked=[];
+              const c=await crawl(start+p,{private:true,browser:"never"});
+              console.log("GATE",p,c.pages.length,asked.length,c.stopped??c.skipped[0]?.why);
+              assert.equal(c.pages.length,0);assert.deepEqual(asked,Array(n).fill(p));
+            }
+            asked=[];
+            const inside=await crawl(start+"/extra",{browser:"never"});
+            assert.equal(inside.pages.length,0);assert.deepEqual(asked,[]);
+            closeConnections();
+          }finally{s.closeAllConnections();s.close()}
+          EOF
