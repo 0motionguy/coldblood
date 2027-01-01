@@ -26,7 +26,18 @@ if (process.argv[2] !== "as-browser") {
       [fileURLToPath(import.meta.url), "as-browser", ...args.filter((a) => a.startsWith("--user-data-dir="))],
       options,
     );
-    if (how === "stays") child.kill = () => true;
+    if (how === "stays") {
+      child.kill = () => true;
+      // Measure shutdown inside the server. Windows can take longer to report its exit to the parent.
+      process.stdin.once("end", () => {
+        const start = performance.now();
+        process.once("beforeExit", () => {
+          const elapsed = performance.now() - start;
+          const state = child.exitCode === null && child.signalCode === null ? "alive" : "ended";
+          appendFileSync(log, `shutdown ${state} ${elapsed}\n`);
+        });
+      });
+    }
     return child;
   };
   syncBuiltinESMExports();
@@ -90,7 +101,7 @@ if (process.argv[2] !== "as-browser") {
         back({
           result: {
             value: /innerText\.length/.test(params.expression)
-              ? 900
+              ? [900, 1]
               : [
                   url,
                   `<html><head><title>App</title></head><body><main><h1>App</h1><p>${"Words that a script has written into this page. ".repeat(20)}</p></main></body></html>`,

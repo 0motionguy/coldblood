@@ -1,0 +1,142 @@
+/// Fonts whose own account of their letters is wrong in a way that is known. Ours, like coldblood.blood.
+///
+/// Many journals were set between about 2000 and 2015 in fonts whose names begin with "Adv". A sign bears the number there that it has in TeX's fonts of signs ("C0" is a minus, "C6" is "±"), or the name of another letter
+/// ("onequarter" for "="), and the file's map to Unicode repeats that: a minus was lost, and "x = 5" read "x ¼ 5". In a few of them every letter bears its number, "C105" for "i".
+///
+/// Older papers hold letters that TeX has drawn dot by dot. They have no names but their numbers, "CP" or "a97" for "a", in the order of TeX's own fonts, where the ligatures, the quotes and the dashes stand elsewhere than
+/// in others: "first" read "rst".
+namespace bloodparse;
+
+@derive(Copy, Eq)
+enum Naming { Plain, Signs, Greek, Brackets, Symbols, Numbers, Drawn }
+
+/// Each name in such a font, and behind it what the glyph is.
+priv const SIGNS: [str; 40] = [
+    "C0", "−", "C1", "·", "C2", "×", "C3", "∗", "C4", "÷", "C6", "±", "C14", "°", "C15", "•", "C17", "≡", "C20", "≤", "C21", "≥", "C24", "∼", "C25", "≈", "C138", "]", "onehalf", "[", "onequarter", "=", "eth", "(", "Thorn", ")",
+    "thorn", "+", "p", "√",
+]
+priv const GREEK: [str; 52] = [
+    "C0", "−", "C138", "]", "onehalf", "[", "onequarter", "=", "eth", "(", "Thorn", ")", "thorn", "+", "C11", "α", "C12", "β", "C13", "γ", "C14", "δ", "C15", "ε", "C16", "ζ", "C17", "η", "C18", "θ", "C20", "κ", "C21", "λ", "C22", "μ",
+    "C23", "ν", "C24", "ξ", "C25", "π", "C26", "ρ", "C27", "σ", "C28", "τ", "C30", "φ", "C31", "χ",
+]
+priv const BRACKETS: [str; 12] = ["C16", "(", "C17", ")", "C18", "(", "C19", ")", "X", "∑", "Z", "∫"]
+priv const SYMBOLS: [str; 30] = [
+    "C163", "≤", "C165", "∞", "C174", "→", "C176", "°", "C177", "±", "C179", "≥", "C180", "×", "C181", "∝", "C183", "•", "C185", "≠", "C187", "≈", "C210", "®", "C211", "©", "C212", "™", "C229", "∑",
+]
+/// What stands at these numbers in TeX's fonts of letters, and nowhere else.
+priv const DRAWN: [str; 20] = ["25", "ß", "34", "”", "39", "’", "60", "¡", "62", "¿", "92", "“", "96", "‘", "123", "–", "124", "—", "26", "æ"]
+
+/// How the glyphs of a font are named. `mapped`: it has a map to Unicode.
+fn DocumentFonts.naming_of(mut d: DocumentFonts, f: PdfFont, font: u32, mapped: bool) -> Naming fails { Refusal } {
+    if f.kind is .Type3 { return if d.is_drawn_by_tex(font)? { .Drawn } else { .Plain } }
+    let .Some(name) = f.base_name else { return .Plain }
+    naming_by(after_subset_tag(name), mapped)
+}
+
+priv fn naming_by(font: str, mapped: bool) -> Naming {
+    if !font.starts_with("Adv") { return .Plain }
+    if font.starts_with("AdvP4C4E74") { return .Signs }
+    if font.starts_with("AdvP40271B") { return .Greek }
+    if font.starts_with("AdvP4C4E46") { return .Brackets }
+    if font.starts_with("AdvPSSym") { return .Symbols }
+    if mapped { .Plain } else { .Numbers }
+}
+
+/// Whether the names of a drawn font are the numbers of its letters, and these TeX's own: no typewriter, for that one has signs of programs in place of the quotes, and no font of formulas.
+priv fn DocumentFonts.is_drawn_by_tex(mut d: DocumentFonts, font: u32) -> bool fails { Refusal } {
+    let names: Vec<Option<str>> = []
+    for code in 0u32..127 { names.push(d.glyph_name(font, code)?) }
+    let letters: u64 = 0
+    let narrow: i32 = std.i32.MAX
+    let wide: i32 = 0
+    for code in 33u32..127 {
+        let .Some(name) = names[code.to_u64()] else { continue }
+        if name != tex_number(code) && name != "a$code" { return false }
+        if code < 'a' || code > 'z' { continue }
+        letters += 1
+        let w = d.width_of(font, code)?
+        narrow = std.num.min(narrow, w)
+        wide = std.num.max(wide, w)
+    }
+    if letters < 8 || narrow == wide { return false }
+    // a font of formulas has neither comma nor hyphen nor full stop at their places, and TeX's newer order has the ligatures elsewhere
+    let stops = names[44].is_some() || names[45].is_some() || names[46].is_some()
+    let older = names[11].is_some() || names[12].is_some() || names[13].is_some() || names[14].is_some() || names[15].is_some()
+    let newer = names[16].is_some() || names[17].is_some() || names[21].is_some() || names[27].is_some() || names[28].is_some()
+    stops && (older || !newer)
+}
+
+/// The number of a letter as dvips writes it: 360 more, in figures from 0 to Z.
+priv fn tex_number(code: u32) -> str {
+    let n = code + 360
+    from_chars([figure_of(n / 36), figure_of(n % 36)])
+}
+
+priv fn figure_of(n: u32) -> u32 { if n < 10 { n + '0' } else { n - 10 + 'A' } }
+
+/// A name for the glyph that the font calls `name`, by which everybody knows it.
+fn true_name(way: Naming, code: u32, name: str) -> str {
+    match way {
+        .Plain => name.clone()
+        .Signs => behind(SIGNS, name, name)
+        .Greek => behind(GREEK, name, name)
+        .Brackets => behind(BRACKETS, name, name)
+        .Symbols => behind(SYMBOLS, name, name)
+        .Numbers => numbered(name)
+        .Drawn => drawn_by_tex(code, name)
+    }
+}
+
+/// The name of the letter that stands behind `key`, else `name`.
+priv fn behind(pairs: [str], key: str, name: str) -> str {
+    let i: u64 = 0
+    while i + 1 < pairs.len() {
+        if pairs[i] == key { return name_of(first_char(pairs[i + 1])) }
+        i += 2
+    }
+    name.clone()
+}
+
+/// "C105" is "i".
+priv fn numbered(name: str) -> str {
+    if name.len() < 3 || name.len() > 4 || name.byte(0) != 'C' { return name.clone() }
+    let n: u32 = 0
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if b < '0' || b > '9' { return name.clone() }
+        n = n * 10 + (b - '0').to_u32()
+    }
+    if n == 177 { name_of('–') } else if n > 32 && n < 127 { name_of(n) } else { name.clone() }
+}
+
+priv fn drawn_by_tex(code: u32, name: str) -> str {
+    match code {
+        11 => "f_f"
+        12 => "f_i"
+        13 => "f_l"
+        14 => "f_f_i"
+        15 => "f_f_l"
+        c => behind(DRAWN, "$c", if c > 32 && c < 127 { name_of(c) } else { name.clone() })
+    }
+}
+
+/// "uni2212" is the name of "−".
+priv fn name_of(c: u32) -> str {
+    let hex: [u8] = "0123456789ABCDEF"
+    let out = "uni"
+    for shift in [12u32, 8, 4, 0] { out.push_char(as_char(hex[((c >> shift) & 15).to_u64()].to_u32())) }
+    out
+}
+
+test "the signs of journals have their own names, and so have the letters that bear a number" {
+    for (font, name, said) in [
+        ("AdvP4C4E74", "C0", "−"), ("AdvP4C4E74", "onequarter", "="), ("AdvP4C4E74", "C24", "∼"), ("AdvP4C4E74", "C138", "]"), ("AdvP40271B", "C25", "π"), ("AdvP4C4E46", "C18", "("), ("AdvPSSym", "C176", "°"), ("AdvOpti-R", "C105", "i")
+        ("AdvOpti-R", "C177", "–"), ("Times", "onequarter", "¼"),
+    ] { assert (resolve_glyph_name(true_name(naming_by(font, false), 0, name)) ?? "") == said }
+    assert naming_by("AdvOT863180fb", true) == Naming.Plain && naming_by("Advantage", true) == Naming.Plain
+}
+
+test "a letter that TeX drew is known by its number" {
+    assert tex_number('a') == "CP" && tex_number('H') == "C0" && tex_number('.') == "BA" && tex_number(12) == "AC"
+    for (code, said) in [(12u32, "fi"), (14u32, "ffi"), (92u32, "“"), (34u32, "”"), (123u32, "–"), (65u32, "A"), (46u32, ".")] { assert (resolve_glyph_name(drawn_by_tex(code, tex_number(code))) ?? "") == said }
+}

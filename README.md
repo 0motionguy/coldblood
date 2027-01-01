@@ -27,7 +27,32 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 ...
 ```
 
-288 KB of HTML, 25 KB of text. The part that reads is written in [Blood](https://blood-lang.org) and sealed as WebAssembly: it has no way to a file, the network or the clock.
+288 KB of HTML, 25 KB of text, in 4 ms.
+
+<!-- glance -->
+## At a glance
+
+[![A moving picture: nine crawlers, run in eleven ways, bring the same website home at true speed. Coldblood has all 575 pages as clean text after 2.4 s](site/race.svg)](https://coldblood.dev/#race)
+
+| The same work, in the same run | Coldblood | The others |
+|---|---|---|
+| 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
+| and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
+| [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 37 s · Crawl4AI 60 s |
+| [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
+| [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
+
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.4 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+
+## Why Blood
+
+[Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
+
+- **It is fast.** One core turns 764 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 72, Microsoft's MarkItDown 18 and Firefox's Readability 5. The four quickest of the sixteen readers in the race are all written in Blood.
+- **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. `npx coldblood proof` prints the empty list.
+
+Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
+<!-- /glance -->
 
 ## How fast
 
@@ -40,9 +65,23 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
 
-**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, without a network in between: its 544 pages on this computer, 50 ms an answer, from the start of the program to the last file. As they come: Coldblood 2.2 s, firecrawl-blood 3.8 s, Scrapy with html2text 54 s, Crawl4AI 72 s. With 16 requests at once for each, Coldblood takes 2.2 s and firecrawl-blood 2.0 s. [bench/](bench/) has the table, with spider (Rust) in it.
+**A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
-A crawl begins with eight requests at once and sends one more with every answer that comes as quickly as the first ones did, up to 16 or to what `--at-once` allows. It reads the pages on other threads meanwhile.
+| Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
+|---|---|---:|---:|---:|
+| Spider | HTML | 2.1 s |  | 515 |
+| **Coldblood** | Markdown | 2.4 s | 2.4 s | 515 |
+| Firecrawl, `fcb crawl` | Markdown | 3.9 s | 2.1 s | 512 |
+| Katana (ProjectDiscovery) | HTML | 4.6 s | 3.4 s | 515 |
+| Scrapy (Zyte) | HTML | 22 s | 23 s | 515 |
+| Colly | HTML | 34 s | 3.1 s | 514 |
+| Scrapy with html2text | Markdown | 37 s | 38 s | 515 |
+| wget, recursive | HTML | 40 s |  | 515 |
+| Crawlee (Apify) | HTML | 59 s | 58 s | 515 |
+| Crawl4AI, without a browser | Markdown | 60 s | 46 s | 515 |
+| Crawl4AI, with its browser | Markdown | 184 s | 159 s | 514 |
+
+Of those that hand over clean text, Coldblood is the first as they come, and Firecrawl's with 16 requests at once. [bench/](bench/#bringing-a-whole-website-home) has their processor time and memory as well.
 
 ## How well
 
@@ -50,43 +89,43 @@ The public benchmark [WCXB](https://github.com/Murrough-Foley/web-content-extrac
 
 | Reader | F1 | Pages with 0.8 or more | All 511 in |
 |---|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.888 | 425 | 0.86 s |
-| bleedability | 0.886 | 422 | 3.2 s |
-| **Coldblood** | 0.881 | 418 | 0.64 s |
+| **Coldblood, `--sharp`** | 0.888 | 425 | 0.96 s |
+| bleedability | 0.886 | 422 | 3.1 s |
+| **Coldblood** | 0.881 | 418 | 0.65 s |
 | trafilatura | 0.867 | 401 | 9.3 s |
-| Defuddle (Obsidian) | 0.863 | 409 | 62 s |
-| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.67 s |
-| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 63 s |
-| bloodstream | 0.817 | 363 | 0.15 s |
-| Crawl4AI | 0.795 | 346 | 43 s |
-| Docling (IBM) | 0.756 | 306 | 40 s |
+| Defuddle (Obsidian) | 0.863 | 409 | 63 s |
+| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.64 s |
+| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 59 s |
+| bloodstream | 0.817 | 363 | 0.14 s |
+| Crawl4AI | 0.795 | 346 | 42 s |
+| Docling (IBM) | 0.756 | 306 | 39 s |
 | MarkItDown (Microsoft) | 0.721 | 251 | 23 s |
-| LangChain | 0.720 | 253 | 8.5 s |
-| Jina Reader, a cloud | 0.716 | 254 | 184 s |
+| LangChain | 0.720 | 253 | 8.6 s |
 | Beautiful Soup | 0.714 | 247 | 5.9 s |
+| Jina Reader, a cloud | 0.712 | 253 | 189 s |
 
 With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura and Defuddle in more than 99 of a hundred draws and of all below them in every one. With bleedability it is level (60 to 40); Coldblood as it comes is a little behind that one (24 to 76). As plain text, without Markdown, rs-trafilatura reaches 0.891.
 
-The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53093035201) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
+The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
-**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its pages that nobody here has looked at, 20 of them scans, in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53093038038) is in the open as well:
+**PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its 1,403 pages that nobody here has looked at, 20 of them scans, from its parts on heads and feet, small print, columns and tables (formulas and old scans are left out), in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53119749625) is in the open as well:
 
 | Reader | 236 pages with text | All 256, scans too | A page with text takes |
 |---|---:|---:|---:|
-| MinerU (OpenDataLab) | 85.4 | 84.9 | 2.9 s |
-| **Coldblood** | 79.1 | 76.9 | 18 ms |
-| Marker (Datalab) | 78.5 | 76.4 | 766 ms |
-| bloodparse | 73.0 | 66.3 | 118 ms |
+| MinerU (OpenDataLab) | 85.4 | 84.9 | 3.2 s |
+| **Coldblood** | 80.0 | 77.9 | 40 ms |
+| Marker (Datalab) | 78.5 | 76.4 | 497 ms |
+| bloodparse | 73.0 | 66.3 | 115 ms |
 | pdfblood | 63.6 | 53.9 | 6 ms |
-| PyMuPDF4LLM | 57.1 | 49.7 | 316 ms |
-| Docling (IBM) | 48.8 | 46.2 | 1.5 s |
-| pypdfium2 | 45.7 | 37.0 | 5 ms |
-| pypdf | 43.7 | 35.1 | 18 ms |
-| pdfminer.six | 38.6 | 31.4 | 86 ms |
-| MarkItDown (Microsoft) | 34.2 | 29.6 | 149 ms |
-| pdfplumber | 15.4 | 14.3 | 77 ms |
+| PyMuPDF4LLM | 57.1 | 49.7 | 330 ms |
+| Docling (IBM) | 48.8 | 46.2 | 1.6 s |
+| pypdfium2 | 45.7 | 37.0 | 9 ms |
+| pypdf | 43.7 | 35.1 | 24 ms |
+| pdfminer.six | 38.6 | 31.4 | 61 ms |
+| MarkItDown (Microsoft) | 34.2 | 29.6 | 208 ms |
+| pdfplumber | 15.4 | 14.3 | 63 ms |
 
-MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that hold no letters, and reads the others in 18 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
+MinerU and Marker look at every page with neural networks. Coldblood does that only with pages that are pictures, two of these 236 among them: scans with a line stamped on them. The others take it 20 ms. Its readers are bloodparse's own, sealed and without its big companion PDFium, a second one for the files and pages that the first one leaves and for price lists, and a third for scans and pictures. Tables come as tables, formulas as LaTeX between dollar signs, quotes and dashes as the document has them.
 
 **What a website is built with:** the front pages of sixty websites drawn by lot, the same recorded answer for every program. How many products each names, over all sixty:
 
@@ -172,7 +211,7 @@ npm install -g coldblood
 coldblood connect
 ```
 
-`connect` finds the agents on your computer, shows what it would do, and asks before it does it. It knows Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Antigravity, Windsurf, Devin, Kiro, Zed, Copilot CLI, OpenCode, Kilo Code, Cline, Amp, Droid, Junie, Kimi Code, Pi, OpenClaw and LM Studio. Eight of them were started with what it writes, and all eight connected: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code, Droid, Pi and OpenClaw. Seven of them also listed the five tools; Gemini CLI did not ask for them. Into a settings file it writes its own entry and changes nothing else; the file as it was stays beside it. An entry you made yourself is left alone. `coldblood connect cursor codex` does it for these two, and `coldblood disconnect` takes it out again.
+`connect` finds the agents on your computer, shows what it would do, and asks before it does it. It knows Claude Code, Codex, Cursor, VS Code, Claude Desktop, Gemini CLI, Antigravity, Windsurf, Devin, Kiro, Zed, Copilot CLI, OpenCode, Kilo Code, Cline, Amp, Droid, Junie, Kimi Code, Pi, OpenClaw and LM Studio. Eight of them were started with what it writes, and all eight connected: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code, Droid, Pi and OpenClaw. Seven of them also listed its tools; Gemini CLI did not ask for them. Into a settings file it writes its own entry and changes nothing else; the file as it was stays beside it. An entry you made yourself is left alone. `coldblood connect cursor codex` does it for these two, and `coldblood disconnect` takes it out again.
 
 Installed like this it answers an agent after 0.1 seconds and takes about 30 MB while it waits. Through `npx` each session takes 2 seconds and 133 MB (Windows 11, Node 24.5). To try it without installing anything:
 
@@ -210,6 +249,8 @@ useEngines({ page: await engine("page"), paper: await engine("paper"), pdf: awai
 ## Manners
 
 It says its name when it asks. A crawl obeys `robots.txt`, and when a site says "too many requests" it waits as long as the site wants, up to a minute, tries once more, and then stops. It passes no login and solves no captcha.
+
+It says what an answer is worth. Scans and pictures are read in printed Latin letters, and a text that was read off a picture comes with that remark, for a figure on it may be wrong. A very long PDF is read as far as the time allows, with the number of pages that are in the answer.
 
 It counts nothing and sends nothing home; [PRIVACY.md](PRIVACY.md) says what leaves your computer, to whom, and why.
 

@@ -4,12 +4,12 @@ namespace bloodparse;
 
 /// Reads `most` pages behind the first `first`. The answer: "+" and how many pages the file has, and then those pages, a zero byte before each. A page that bloodparse's reader does not
 /// understand in full is a single byte 1, for the older engine to read. A lone "-" when that is so for the file as a whole. Tells how long the answer is; when that is more than `out`
-/// holds, nothing is written.
+/// holds, nothing is written. `pictures`: the places of the pictures stand in the text (pictures.blood).
 @export("paper_read")
-pub fn paper_read(data: [u8], mut out: [u8], first: u32, most: u32) -> u32 {
+pub fn paper_read(data: [u8], mut out: [u8], first: u32, most: u32, pictures: u32) -> u32 {
     let all = std.bytes.Bytes.new()
     provide { std.tasks.PoolTasks, std.sys.Fs.Empty } {
-        if !read_paper(data, first, most, mut all) {
+        if !read_paper(data, first, most, pictures != 0, mut all) {
             all.clear()
             all.push_byte('-')
         }
@@ -19,8 +19,8 @@ pub fn paper_read(data: [u8], mut out: [u8], first: u32, most: u32) -> u32 {
 }
 
 /// `read_document_alone` and `lay_out_document` of parser.blood without a model for tables, for a part of the pages, and without giving up a whole document for one page.
-priv fn read_paper(data: [u8], first: u32, most: u32, mut all: std.bytes.Bytes) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
-    let config = LiteParseConfig { ocr_enabled: false, output_format: .Markdown, image_mode: .Off, normalize_punctuation: false, quiet: true, pages_unused: true, details_unused: true, max_pages: most.to_u64() }
+priv fn read_paper(data: [u8], first: u32, most: u32, pictures: bool, mut all: std.bytes.Bytes) -> bool needs { std.tasks.Tasks, std.sys.Fs } {
+    let config = LiteParseConfig { ocr_enabled: false, output_format: .Markdown, image_mode: if pictures { .Placeholder } else { .Off }, normalize_punctuation: false, quiet: true, pages_unused: true, details_unused: true, max_pages: most.to_u64() }
     let input = PdfInput.Bytes(data)
     // (opened first: what it refuses as a whole costs nearly nothing then)
     let opened: Option<Option<OwnFile>> = try OwnFile.open(input, config)
@@ -53,7 +53,8 @@ priv fn read_paper(data: [u8], first: u32, most: u32, mut all: std.bytes.Bytes) 
     for number in first + 1..std.num.min(first + most, total) + 1 {
         all.push_byte(0)
         if k < parsed.len() && parsed[k].page_number == number.to_u64() {
-            all.push_str(without_table_rules(parsed[k].markdown.replace("\u{0}", "").replace("<u>", "").replace("</u>", "")))
+            let text = links_once(whole_sentences(without_table_rules(parsed[k].markdown.replace("\u{0}", "").replace("<u>", "").replace("</u>", ""))))
+            all.push_str(if pictures { with_places(text, parsed[k]) } else { text })
             k += 1
         } else { all.push_byte(1) }
     }

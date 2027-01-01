@@ -1,7 +1,8 @@
 // What a website is built with: the signs of this project beside other programs, all over the same recorded front pages.   npm run build, then
 //   node bench/stack.mjs record <folder> hosts.txt     asks every front page once, four at a time, and keeps the answer as it came (a host a line)
 //   node bench/stack.mjs serve <folder> [port, 80]     says every recorded answer again under its own name: for the other programs, in a box without a network (docker run --add-host <host>:127.0.0.1 ...)
-//   node bench/stack.mjs count <folder> [httpx=out.json] [webanalyze=out.json] [whatweb=out.json]     how many each names, and how many of those that two others agree on it has
+//   node bench/stack.mjs count <folder> [httpx=out.json] [webanalyze=out.json] [whatweb=out.json]     how many each names, and how many of those that two others agree on it has;
+//                                                                                     page=site/sample/race-stack.json writes what the page plays back as well
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -106,9 +107,15 @@ if (verb === "record") {
   };
   const pages = recorded().filter((r) => r.html),
     named = {},
+    called = new Map(), // (each product the way the first program that names it writes it)
     put = (who, h, names) => {
       const all = (named[who] ??= new Map()).get(h) ?? new Set();
-      for (const n of names.map(norm)) if (!NONE.test(n)) all.add(n);
+      for (const name of names) {
+        const n = norm(name);
+        if (NONE.test(n)) continue;
+        all.add(n);
+        if (!called.has(n)) called.set(n, name.replace(/:[\d.]+.*$| v?\.?\d+\.[\w.+-]*$/, "").trim());
+      }
       named[who].set(h, all);
     };
   for (const r of pages)
@@ -135,7 +142,7 @@ if (verb === "record") {
         .filter((x) => x.target)
         .map((x) => [host(x.target), Object.keys(x.plugins ?? {})]),
   };
-  for (const r of rest) {
+  for (const r of rest.filter((x) => !x.startsWith("page="))) {
     const [who, file] = [r.slice(0, r.indexOf("=")), r.slice(r.indexOf("=") + 1)];
     for (const [h, names] of READ[who](file)) put(who, h, names);
   }
@@ -152,5 +159,24 @@ if (verb === "record") {
     console.log(
       `| ${w} | ${[...named[w].values()].reduce((n, x) => n + x.size, 0)} | ${agreed.filter(([h, n]) => has(w, h, n)).length} of ${agreed.length} |`,
     );
+  }
+  // For the page: website after website everything that any of them names there, and for each program a sign whether it named it. Of the websites only their number is told.
+  const page = rest.find((x) => x.startsWith("page="))?.slice(5);
+  if (page) {
+    const finds = pages.flatMap(({ host: h }, i) => [...new Set(who.flatMap((w) => [...(named[w].get(h) ?? [])]))].map((n) => [n, h, i])),
+      hex = (bits) => bits.replace(/.{1,4}/g, (x) => parseInt(x.padEnd(4, "0"), 2).toString(16)),
+      products = [...new Set(finds.map(([n]) => n))];
+    writeFileSync(
+      page,
+      JSON.stringify({
+        at: "31 December 2026",
+        sites: pages.length,
+        products: products.map((n) => called.get(n)),
+        finds: finds.map(([n, , i]) => [products.indexOf(n), i]),
+        lanes: who.map((w) => ({ id: w, right: finds.filter(([n, h]) => has(w, h, n)).length })),
+        readers: who.map((w) => hex(finds.map(([n, h]) => Number(Boolean(has(w, h, n)))).join(""))),
+      }),
+    );
+    console.log(`\n${page}: ${finds.length} findings of ${products.length} products`);
   }
 } else console.log("record, serve or count: the first lines of this file say how");

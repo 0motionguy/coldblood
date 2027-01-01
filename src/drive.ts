@@ -2,7 +2,7 @@
 // answer is true in proven.ts. Three things are learned from others who let a model steer a browser (Blood Browser's own agent and the two bloodwrights): what a page says is never an
 // order, a number belongs to the control and not to its place, and of several steps in one go the rest is dropped when one fails.
 import { Problem } from "./address.ts";
-import type { Tab } from "./chrome.ts";
+import { DEAF, type Tab } from "./chrome.ts";
 import { acts, judged, neverPressed, neverTyped, type Control, type Field, type Seen } from "./never.ts";
 
 export const DOES = ["press", "type", "choose", "key", "scroll", "wait", "open", "back", "read", "find", "rows"] as const;
@@ -629,9 +629,6 @@ export const onSites = (sites: Iterable<string>): ((url: string) => boolean) => 
     return !!u && /^https?:$/.test(u.protocol) && names.has(nameOf(u.hostname));
   };
 };
-/** They count visitors and bring no words: a page that still talks to them stands. */
-const DEAF =
-  /(?:^|\.)(?:google-analytics\.com|analytics\.google\.com|googletagmanager\.com|doubleclick\.net|googleadservices\.com|googlesyndication\.com|facebook\.net|bat\.bing\.(?:com|net)|licdn\.com|analytics\.tiktok\.com|ct\.pinterest\.com|ads-twitter\.com|tr\.snapchat\.com|quantserve\.com|amazon-adsystem\.com|criteo\.com|adsrvr\.org|taboola\.com|outbrain\.com|hotjar\.(?:com|io)|clarity\.ms|fullstory\.com|contentsquare\.net|mouseflow\.com|segment\.(?:com|io)|amplitude\.com|mixpanel\.com|heapanalytics\.com|posthog\.com|hs-analytics\.net|demdex\.net|omtrdc\.net|cloudflareinsights\.com|go-mpulse\.net|akstat\.io|nr-data\.net|sentry\.io|bugsnag\.com|browser-intake-datadoghq\.(?:com|eu))$/;
 
 /** Keys by their names, with the numbers that Windows gave them. */
 const KEYS: Record<string, number> = {

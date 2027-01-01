@@ -19,6 +19,46 @@ fn publication_line(t: str) -> bool {
         t.contains("et al.:") || t.starts_with("www.") || t.starts_with("https://") || t.starts_with("http://")
 }
 
+/// Forms that nothing but the head or the foot of a sheet has: patents and their drawings, law reviews, manuscripts that a library keeps, the gazettes of the Union, and what a large publisher prints above
+/// every article.
+fn is_known_head(t: str) -> bool {
+    let n = t.len()
+    if n < 8 || n > 160 { return false }
+    let first = t.byte(0)
+    let last = t.byte(n - 1)
+    let starts = first >= '0' && first <= '9'
+    let ends = last >= '0' && last <= '9'
+    if t.contains(" Sheet ") && (t.starts_with("Patent Application Publication") || t.starts_with("U.S. Patent") || t.starts_with("United States Patent")) { return true }
+    if t.starts_with("US ") && is_patent_number(t) { return true }
+    if t.contains("Author manuscript; available in PMC") { return true }
+    if t.contains("elsevier.com/locate/") || t.starts_with("Contents lists available at ") || t.starts_with("journal homepage:") { return true }
+    // "2020] THE LAW OF THE SEA 1055", and on the other side "1056 ICE LAW REVIEW [Vol. 88"
+    if starts && ends {
+        let i: u64 = 0
+        while i < n && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1 }
+        if i <= 4 && i + 1 < n && t.byte(i) == ']' && t.byte(i + 1) == ' ' { return true }
+    }
+    if starts && t.contains(" [Vol. ") { return true }
+    if starts || ends {
+        for name in ["Official Journal of the European", "Amtsblatt der Europäischen", "Journal officiel de l", "Diario Oficial de la", "Gazzetta ufficiale dell", "Boletín Oficial de"] {
+            if t.contains(name) { return true }
+        }
+    }
+    false
+}
+
+/// "US 8,980,155 B2", "US 2008/0289628 A1": figures in groups, and the letter of its kind.
+fn is_patent_number(t: str) -> bool {
+    let n = t.len()
+    if n < 12 || n > 20 || t.byte(n - 3) != ' ' || t.byte(n - 2) < 'A' || t.byte(n - 2) > 'Z' || t.byte(n - 1) < '1' || t.byte(n - 1) > '9' { return false }
+    let digits: u64 = 0
+    for i in 3..n - 3 {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' { digits += 1 } else if c != ',' && c != '/' && c != ' ' { return false }
+    }
+    digits >= 7
+}
+
 fn caption_label(t: str) -> bool {
     for label in ["Figure ", "Fig. ", "Fig ", "Table ", "FIGURE ", "FIG. ", "FIG ", "TABLE "] {
         if t.starts_with(label) { return true }
@@ -83,4 +123,12 @@ test "a running head needs space and a margin, a large heading and a busy table 
     assert !running_row(row, "FIPS 197")
     assert !running_row(row, "Volume of water")
     assert !running_row(row, "The method of Jones et al. (1997)")
+}
+
+test "a row that can only be a head says so by its words" {
+    for t in [
+        "Patent Application Publication Nov. 27, 2008 Sheet 2 of 4 US 2008/0289628 A1", "US 8,980,155 B2", "US 2008/0289628 A1", "Mol Ice. Author manuscript; available in PMC 2015 February 27.", "journal homepage: www.elsevier.com/locate/ice"
+        "2020] THE LAW OF THE SEA 1055", "249] A TAX ON ICE 251", "1056 ICE LAW REVIEW [Vol. 88", "L 119/2 EN Official Journal of the European Union 4.5.2016",
+    ] { assert is_known_head(t) }
+    for t in ["Patent Application Publication", "US 8,980,155 B2 is the one that they cite", "2020] is the year of it", "The Official Journal of the European Union says so", "[12] The ice of 1055", "US 1,200"] { assert !is_known_head(t) }
 }

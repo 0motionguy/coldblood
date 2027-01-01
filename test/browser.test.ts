@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { read } from "../src/read.ts";
+import { closeChrome, findChrome, render } from "../src/chrome.ts";
 
 const box = mkdtempSync(join(tmpdir(), "stand-in-"));
 let site: http.Server,
@@ -59,6 +61,7 @@ function server(how: string) {
   return {
     p,
     ask,
+    log,
     ended: new Promise<number | null>((r) => p.on("close", r)),
     /** (node-compile-cache is Node's own) */ left: () => readdirSync(temp).filter((f) => f !== "node-compile-cache"),
     temp,
@@ -95,6 +98,61 @@ test("a page made by its scripts is read in the browser, and the profile is gone
     "what a program that was killed has left is swept away, and nothing else",
   );
   assert.equal(s.starts(), 1);
+});
+
+test("the first visit keeps its status and waits for data even when the text stays the same length", {
+  skip: !findChrome() && "no browser here",
+  timeout: 45_000,
+}, async () => {
+  let visits = 0;
+  const own = http.createServer((req, res) => {
+    res.setHeader("cache-control", "no-store");
+    if (req.url === "/news") return void setTimeout(() => res.end("News arrived"), 1_100);
+    if (req.url !== "/") return void res.end();
+    res.setHeader("content-type", "text/html");
+    if (++visits === 2) return void res.writeHead(503).end("<main>Come back later</main>");
+    res.end(`<!doctype html><main>More to come</main><script>
+      fetch("/news").then(r => r.text()).then(t => setTimeout(() => document.querySelector("main").innerText = t, 120));
+    </script>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    const url = new URL(`http://127.0.0.1:${(own.address() as AddressInfo).port}/`),
+      first = await render(url, { private: true, opened: {}, twice: true });
+    assert.equal(visits, 2);
+    assert.equal(first.status, 200);
+    assert.match(first.html, /<main>News arrived<\/main>/);
+  } finally {
+    await closeChrome();
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("calling off one browser read leaves the other page open", { skip: !findChrome() && "no browser here", timeout: 45_000 }, async () => {
+  const stop = new AbortController();
+  const own = http.createServer((req, res) => {
+    if (req.url === "/data") {
+      stop.abort();
+      return;
+    }
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/waiting") res.end('<main>Waiting</main><script>fetch("/data")</script>');
+    else res.end("<main>Still here</main>");
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`,
+      [other] = await Promise.all([
+        render(new URL(base), { private: true }),
+        assert.rejects(read(base + "/waiting", { browser: "always", private: true, signal: stop.signal }), /called off/),
+      ]);
+    assert.match(other.html, /Still here/);
+  } finally {
+    await closeChrome();
+    own.closeAllConnections();
+    own.close();
+  }
 });
 
 test("a cold start leaves a measured visit time to settle, while a normal read keeps its deadline", () => {
@@ -171,13 +229,18 @@ test(
   },
 );
 
-test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async () => {
+test("a browser that does not end, not even when it is killed, keeps nobody waiting", { timeout: 30_000 }, async (t) => {
   const s = server("stays");
-  await s.ask("/a");
-  const t = performance.now();
+  t.after(() => {
+    if (s.p.exitCode === null && s.p.signalCode === null) s.p.kill("SIGKILL");
+  });
+  assert.match(await s.ask("/a"), /Words that a script has written/);
   s.p.stdin.end();
   assert.equal(await s.ended, 0, s.said());
-  assert.ok(performance.now() - t < 9_000, `${Math.round(performance.now() - t)} ms`);
+  const log = readFileSync(s.log, "utf8");
+  const shutdown = /^shutdown alive ([\d.]+)$/m.exec(log);
+  assert.ok(shutdown, log);
+  assert.ok(Number(shutdown[1]) < 9_000, `${shutdown[1]} ms`);
 });
 
 test(

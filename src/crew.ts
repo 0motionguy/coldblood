@@ -3,6 +3,7 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { compiled } from "./engine.ts";
+import type { Bare } from "./eyes.ts";
 import type { PageOptions } from "./page.ts";
 import type { Found, Question } from "./hand.ts";
 import { bareOf, readLetters, together, type Pages, type Pdf } from "./pdf.ts";
@@ -10,41 +11,62 @@ import { seen, type Seen } from "./seen.ts";
 
 const AT_HOME = 8,
   HAND = import.meta.url.endsWith(".ts") ? "./hand.ts" : "./hand.js";
-const FIRST = `<!doctype html><html lang="en"><head><title>A page</title><meta name="description" content="Words"><link rel="canonical" href="/a"></head><body><nav><ul><li><a href="/b">B</a></li><li><a href="/c">C</a></li></ul></nav><main><article><h1>A page</h1><p>${"It has <em>words</em> and <a href='/d?x=1&amp;y=2'>links</a>, and <code>a &lt; b</code>. ".repeat(6)}</p><h2 id="x">More</h2><ul><li>one</li><li>two</li></ul><pre><code class="language-js">let a = 1;</code></pre><table><tr><th>Name</th><th>Number</th></tr><tr><td>one</td><td>1</td></tr><tr><td>two</td><td>2</td></tr></table><p><img src="/e.png" alt="A picture">${" And a last line.".repeat(8)}</p></article></main><footer>© Somebody</footer></body></html>`;
 type Hand = { w: Worker; has: Map<number, { done: (s: Seen) => void; no: (e: Error) => void }> };
 const hands: Hand[] = [];
 let crews = 0,
   last = 0;
 function hire(): Hand {
-  const w = new Worker(new URL(HAND, import.meta.url), { workerData: { coldblood: compiled("page"), judge: compiled("judge") } }),
+  const w = new Worker(new URL(HAND, import.meta.url), {
+      workerData: { coldblood: compiled("page"), judge: compiled("judge"), site: compiled("site") },
+    }),
     hand: Hand = { w, has: new Map() };
   w.on("message", ({ id, said }: { id: number; said: Seen }) => {
     hand.has.get(id)?.done(said);
     hand.has.delete(id);
     if (!hand.has.size) w.unref(); // an idle one keeps no program from ending
   });
-  w.on("error", (e: Error) => {
-    hands.splice(hands.indexOf(hand), 1);
+  const gone = (e: Error) => {
+    const i = hands.indexOf(hand);
+    if (i >= 0) hands.splice(i, 1);
     for (const x of hand.has.values()) x.no(e);
-  });
+    hand.has.clear();
+  };
+  w.once("error", gone);
+  w.once("exit", () => gone(new Error("the page reader ended")));
   w.unref(); // (until it has something to do)
   hands.push(hand);
   return hand;
 }
 const SHORT = 300_000,
   ASIDE = Math.max(1, Math.min(4, availableParallelism() - 1));
-/** So many at a time; the others wait for a place. */
-function places(most: number) {
-  const waiting: (() => void)[] = [];
+/** The next in line takes a place directly. A signal can call off the wait. */
+export function places(most: number) {
+  const waiting = new Set<() => void>();
   let taken = 0;
-  const take = async <A>(work: () => Promise<A>): Promise<A> => {
-    while (taken >= most) await new Promise<void>((free) => waiting.push(free));
-    taken++;
+  const take = async <A>(work: () => Promise<A>, signal?: AbortSignal): Promise<A> => {
+    signal?.throwIfAborted();
+    if (taken < most) taken++;
+    else
+      await new Promise<void>((free, no) => {
+        const next = () => {
+          waiting.delete(next);
+          signal?.removeEventListener("abort", stop);
+          free();
+        };
+        const stop = () => {
+          waiting.delete(next);
+          no(signal!.reason);
+        };
+        waiting.add(next);
+        signal?.addEventListener("abort", stop, { once: true });
+      });
     try {
+      signal?.throwIfAborted();
       return await work();
     } finally {
-      taken--;
-      waiting.shift()?.();
+      const next = waiting.values().next().value;
+      if (next) next();
+      else taken--;
     }
   };
   return Object.assign(take, { free: () => most - taken });
@@ -101,7 +123,7 @@ const withEyes = (
     return next(Math.min(n - 1, forPictures.free()));
   });
 /** A page or a picture by one thread or by several: the first finds its lines, each reads its share of them, and the first tells what they say. */
-async function told([first, ...others]: Ask[], find: number | Uint8Array): Promise<string> {
+async function told([first, ...others]: Ask[], find: Bare | Uint8Array): Promise<string> {
   const say = <B>(ask: Ask, question: Question) => ask<B>(question),
     { lines, page } = await say<Found>(first, { find, share: others.length > 0 }),
     all = page ? [first, ...others] : [first];
@@ -119,6 +141,8 @@ const ill = (reason: Error): never => {
 export type Looking = {
   /** Calls it off. */
   signal?: AbortSignal;
+  /** Also what is written in the pictures among the text, and every scan anew. */
+  look?: boolean;
   /** How long its pictures are looked at, when that is longer than the time for all of it. */
   lookMs?: number;
   /** Told before the first of its pictures and after each: how many are read, and of how many. */
@@ -134,21 +158,26 @@ const TWO_MINUTES = 120_000;
 export async function pdfAside(
   file: Uint8Array,
   ms: number,
-  { signal: off, lookMs, onLook }: Looking = {},
+  { signal: off, look: every = false, lookMs, onLook }: Looking = {},
   home = file.length < SHORT,
 ): Promise<Pdf> {
   const ends = performance.now() + Math.max(ms < Infinity ? ms : 0, lookMs ?? (ms < Infinity ? 0 : TWO_MINUTES));
   let letters: Pages;
-  if (home) letters = readLetters(file, ms);
+  if (home) letters = readLetters(file, ms, every);
   else
     await forLetters(() =>
-      onThread({ file, ms, paper: compiled("paper"), pdf: compiled("pdf") }, async (ask) => void (letters = await ask<Pages>()), off),
+      onThread(
+        { file, ms, every, paper: compiled("paper"), pdf: compiled("pdf") },
+        async (ask) => void (letters = await ask<Pages>()),
+        off,
+      ),
     );
   const bare = bareOf(letters!),
     seen: (string | undefined)[] = bare.map(() => undefined);
   if (!bare.length) return together(letters!, bare, seen);
   const shared = new Uint8Array(new SharedArrayBuffer(file.length)); // one copy for all of them
   shared.set(file);
+  const began = performance.now();
   let next = 0,
     done = 0;
   onLook?.(0, bare.length);
@@ -166,7 +195,7 @@ export async function pdfAside(
       }),
     ),
   );
-  return together(letters!, bare, seen);
+  return together(letters!, bare, seen, performance.now() - began);
 }
 /** What is written on a picture, as Markdown. */
 export async function pictureAside(picture: Uint8Array, ms: number, { signal, lookMs = 0 }: Looking = {}): Promise<string> {
@@ -179,17 +208,24 @@ export async function pictureAside(picture: Uint8Array, ms: number, { signal, lo
   }
   return text;
 }
+let resting: ReturnType<typeof setTimeout> | undefined;
+/** Let go of the last reader between crawls. Another crawl may already have taken it. */
+export function releaseReader(): void {
+  if (crews && !resting) return;
+  clearTimeout(resting);
+  resting = undefined;
+  for (const { w } of hands.splice(0)) void w.terminate();
+}
 export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))) {
   let pages = 0;
   crews++;
   return {
-    /** Three threads start now, for a crawl that will need them, and read a page of ours: what an engine does for the first time it has to be compiled for, and that is over when the site's first page comes. */
-    ready(): void {
-      while (hands.length < Math.min(3, most))
-        hire().w.postMessage({ id: 0, html: FIRST, url: "https://page.example/", status: 200, o: {} });
-    },
     async see(html: string | Uint8Array, url: string, status: number, o: PageOptions): Promise<Seen> {
-      if (++pages <= AT_HOME && !hands.length) return seen(html, url, status, o);
+      if (++pages <= AT_HOME && (!hands.length || resting)) return seen(html, url, status, o);
+      if (resting) {
+        clearTimeout(resting);
+        resting = undefined;
+      }
       const id = ++last,
         idle = hands.reduce<Hand | undefined>((a, b) => (a && a.has.size <= b.has.size ? a : b), undefined),
         hand = idle && (!idle.has.size || hands.length >= most) ? idle : hire();
@@ -203,8 +239,11 @@ export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))
         return seen(html, url, status, o); // that thread is gone
       }
     },
-    close(): void {
-      if (--crews === 0) for (const { w } of hands.splice(0)) void w.terminate();
+    close(keepMs = 0): void {
+      if (--crews || !hands.length) return;
+      if (keepMs <= 0) return releaseReader();
+      for (const { w } of hands.splice(1)) void w.terminate();
+      resting ??= setTimeout(releaseReader, keepMs).unref();
     },
   };
 }

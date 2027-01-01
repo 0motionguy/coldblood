@@ -28,6 +28,7 @@ priv struct Answer {
     data: std.bytes.Bytes
     markdown: std.bytes.Bytes
     article: bool = false
+    literal: bool = false
     /// Bytes of text that the page does not show.
     hidden: u64 = 0
     told: u32 = 0
@@ -40,13 +41,25 @@ pub const COUNTED: u32 = 2
 pub const SIZED: u32 = 4
 pub const ROUGH: u32 = 8
 
+/// Keep the serialized links and Markdown apart until the input buffer can take them.
+pub struct Finished {
+    json: std.bytes.Bytes
+    links: std.bytes.Bytes
+    insert: u64 = 0
+    markdown: std.bytes.Bytes
+    told: u32
+    hidden: u64 = 0
+    letters: u64 = 0
+    size: u64 = 0
+}
+
 /// `page`: UTF-8. `url`: its address in full.
-pub fn finished_page(page: [u8], max_nodes: u64, url: str, how: u32) -> std.bytes.Bytes {
+pub fn finished_page(page: [u8], max_nodes: u64, url: str, how: u32) -> Finished {
     let p = prepared(page, OPEN_MAILS | NO_SEAL | SAID | PAIRS, how & SIZED != 0)
     answered(page_bytes(p, page), max_nodes, url, how, p.size)
 }
 
-priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> std.bytes.Bytes {
+priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> Finished {
     let doc = html.parse_page(page, max_nodes, false, false)
     let own = base.own(url)
     if how & SETTLED == 0 {
@@ -58,33 +71,34 @@ priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> s
                 .Done => { own = full.into_str_lossy() }
                 .Nowhere => {}
                 .Odd => {
-                    let out = std.bytes.Bytes.with_capacity(href.len() + 20)
-                    push_numbers(mut out, href.len(), TOLD_BASE, 0, 0, 0)
+                    let out = std.bytes.Bytes.with_capacity(href.len())
                     out.push_bytes(href)
-                    return out
+                    return Finished { json: move out, links: std.bytes.Bytes.new(), markdown: std.bytes.Bytes.new(), told: TOLD_BASE }
                 }
             }
         }
     }
     let a = read_answer(mut doc, own, how & ROUGH != 0)
-    if how & ROUGH != 0 || plain_length(a.markdown.view_range(0, a.markdown.len())) >= FEW_LETTERS || page.len() >= 1_000_000 && units(page) >= 1_000_000 {
-        return written(a, if a.article { "article" } else { "page" }, own, how, size)
+    if how & ROUGH != 0 || a.literal || plain_length(a.markdown.view_range(0, a.markdown.len())) >= FEW_LETTERS || page.len() >= 1_000_000 && units(page) >= 1_000_000 {
+        let kind = if a.article { "article" } else { "page" }
+        return written(move a, kind, own, how, size)
     }
     if waits(doc) {
         a.told |= TOLD_WAITS
         if only_links(a.markdown.view_range(0, a.markdown.len())) { a.markdown.clear() }
-        return written(a, "page", own, how, size)
+        return written(move a, "page", own, how, size)
     }
     // A front page that is nothing but menu, head and foot is read once more with its boxes opened.
     let wide = boxes_opened(page)
     let again = html.parse_page(wide.view_range(0, wide.len()), max_nodes, false, false)
     let b = read_answer(mut again, own, false)
-    if plain_length(b.markdown.view_range(0, b.markdown.len())) >= FEW_LETTERS {
+    if b.literal || plain_length(b.markdown.view_range(0, b.markdown.len())) >= FEW_LETTERS {
         if b.title.is_empty() { b.title = a.title }
-        return written(b, "whole", own, how, size)
+        return written(move b, "whole", own, how, size)
     }
     a.told |= TOLD_FEW
-    written(a, if a.article { "article" } else { "page" }, own, how, size)
+    let kind = if a.article { "article" } else { "page" }
+    written(move a, kind, own, how, size)
 }
 
 /// Whether the place of the page itself is there and empty: a <main> without a word or a picture, `<div id="root">`.
@@ -162,20 +176,30 @@ priv fn counts(doc: dom.Document, n: base.NodeId) -> bool {
     true
 }
 
-priv fn push_numbers(mut out: std.bytes.Bytes, json: u64, told: u32, hidden: u64, letters: u64, size: u64) {
-    for x in [json.to_u32(), told, hidden.to_u32(), letters.to_u32(), size.to_u32()] {
-        for k in 0..4u32 { out.push_byte(((x >> (k * 8)) & 255).to_u8()) }
+/// If the host needs another try, the whole input must still be there.
+pub fn Finished.give(f: Finished, mut out: [u8]) -> u32 {
+    let length = f.json.len() + f.links.len()
+    let n = 20 + length + f.markdown.len()
+    if n > out.len() { return n.to_u32() }
+    let at: u64 = 0
+    for x in [length.to_u32(), f.told, f.hidden.to_u32(), f.letters.to_u32(), f.size.to_u32()] {
+        for k in 0..4u32 { out[at] = ((x >> (k * 8)) & 255).to_u8(); at += 1 }
     }
+    at += std.slice.copy_bytes(mut out[at..], f.json.view_range(0, f.insert))
+    at += std.slice.copy_bytes(mut out[at..], f.links)
+    at += std.slice.copy_bytes(mut out[at..], f.json.view_range(f.insert, f.json.len()))
+    let _ = std.slice.copy_bytes(mut out[at..], f.markdown)
+    n.to_u32()
 }
 
-priv fn written(a: Answer, kind: str, own: str, how: u32, size: u64) -> std.bytes.Bytes {
-    let json = std.bytes.Bytes.with_capacity(a.title.len() + a.links.len() + a.meta.len() + a.data.len() + 256)
+priv fn written(move a: Answer, kind: str, own: str, how: u32, size: u64) -> Finished {
+    let json = std.bytes.Bytes.with_capacity(a.title.len() + a.meta.len() + a.data.len() + 256)
     json.push_str("{\"url\":")
     std.json.push_str(mut json, own)
     json.push_str(",\"title\":")
     std.json.push_str(mut json, a.title)
     json.push_str(",\"markdown\":\"\",\"links\":[")
-    json.push_bytes(a.links.view_range(0, a.links.len()))
+    let insert = json.len()
     json.push_str("],\"meta\":{")
     json.push_bytes(a.meta.view_range(0, a.meta.len()))
     json.push_str("},\"data\":[")
@@ -183,12 +207,22 @@ priv fn written(a: Answer, kind: str, own: str, how: u32, size: u64) -> std.byte
     json.push_str("],\"kind\":\"")
     json.push_str(kind)
     json.push_str("\"}")
-    let out = std.bytes.Bytes.with_capacity(json.len() + a.markdown.len() + 20)
     let letters = if how & COUNTED != 0 { plain_units(a.markdown.view_range(0, a.markdown.len()), std.u64.MAX) } else { 0 }
-    push_numbers(mut out, json.len(), a.told, a.hidden, letters, size)
-    out.push_bytes(json.view_range(0, json.len()))
-    out.push_bytes(a.markdown.view_range(0, a.markdown.len()))
-    out
+    Finished { json: move json, links: move a.links, insert, told: a.told, hidden: a.hidden, letters, size, markdown: move a.markdown }
+}
+
+test "a page answer fits exactly or leaves its input alone" {
+    let f = finished_page(b"<p><a href='/test'>Hi</a></p>", 100, "https://a.org/", COUNTED)
+    let length = f.json.len() + f.links.len()
+    let n = 20 + length + f.markdown.len()
+    let buf = Vec.filled<u8>(n, 'x')
+    assert f.give(mut buf[..n - 1]).to_u64() == n
+    for b in buf { assert b == 'x' }
+    assert f.give(mut buf).to_u64() == n
+    assert std.bytes.load_u32_le(buf, 0).to_u64() == length
+    assert std.bytes.load_u32_le(buf, 12) == 2
+    assert f.links.len() > 0 && buf[20 + f.insert..20 + f.insert + f.links.len()] == f.links.view_range(0, f.links.len())
+    assert buf[20 + length..] == b"[Hi](https://a.org/test)"
 }
 
 /// Everything there is to say of a page, out of one tree.
@@ -246,10 +280,25 @@ priv fn read_answer(mut doc: dom.Document, own: str, rough: bool) -> Answer {
     if a > 0 || b < title.len() { title = base.own(title[a..b]) }
     let listing = false
     let shown: u64 = 0
-    let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown)
+    let fences: Vec<Fence> = []
+    let md = planned(doc, Options { base_url: own.clone(), main_only: true }, doc.root, move f, mut links, mut listing, mut shown, mut fences)
     let article = !listing && at_least(md.view_range(0, md.len()), 200)
-    let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own) }
-    Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, hidden: text.saturating_sub(shown), told }
+    let literal = fences.len() > 0 && enough_code(md.view_range(0, md.len()), fences)
+    let markdown = if rough { move md } else { at_last(move md, if article { h1 } else { "" }, own, mut fences) }
+    Answer { title, links: std.mem.take(mut links.json), meta, data, markdown, article, literal, hidden: text.saturating_sub(shown), told }
+}
+
+/// Punctuation and example URLs in a code sample are visible text. Do not flatten it into a single line.
+priv fn enough_code(d: [u8], fences: [Fence]) -> bool {
+    let n: u64 = 0
+    for f in fences {
+        for c in d[f.start..f.end] {
+            if c & 0xC0 == 0x80 || is_ws(c) || c == '`' { continue }
+            n += 1
+            if n >= FEW_LETTERS { return true }
+        }
+    }
+    false
 }
 
 priv fn waiting(page: str) -> bool { let d: [u8] = page; waits(html.parse_page(d, 1000, false, false)) }
@@ -275,9 +324,10 @@ test "a frame without an end in a <noscript> does not take the page with it" {
 
 // --- links ---
 
-/// The different links of a page, a thousand at the most, as JSON. `places`: where the address of each begins and ends in it; `slots` holds one of them for every address,
-/// and `of` for every element that is a link: its number from 1 on, 0 where only the host can work it out.
-priv struct Links { json: std.bytes.Bytes, places: Vec<(u32, u32)>, slots: Vec<u32>, of: Vec<u32>, text: Plain, odd: u64 = 0 }
+/// The different links of a page as JSON: a thousand, and from there on only those to a page that is not among them yet, ten thousand at the most. `places`: where the address of
+/// each begins and ends in it; `slots` holds one of them for every address, and `of` for every element that is a link: its number from 1 on, 0 where only the host can work it out.
+/// `pages`: what the addresses are before their "#", once there are a thousand.
+priv struct Links { json: std.bytes.Bytes, places: Vec<(u32, u32)>, slots: Vec<u32>, of: Vec<u32>, text: Plain, odd: u64 = 0, pages: Vec<u64> = [] }
 
 priv fn no_links() -> Links { Links { json: std.bytes.Bytes.new(), places: [], slots: [], of: [], text: Plain { bytes: std.bytes.Bytes.new() } } }
 
@@ -291,11 +341,30 @@ priv fn listed_address(l: Links, n: base.NodeId) -> [u8] from { l } {
 
 /// 2 to this power is four times as many as there can be.
 priv const LINK_BITS: u32 = 13
+priv const PAGE_BITS: u32 = 15
+
+/// Whether the page an address leads to (the address without its "#") is a new one; from now on it is known.
+priv fn new_page(mut pages: Vec<u64>, address: [u8]) -> bool {
+    let h = hash_of(address[..std.bytes.find_byte(address, 0, address.len(), '#')]) | 1
+    let at = h >> (64 - PAGE_BITS)
+    while pages[at] != 0 {
+        if pages[at] == h { return false }
+        at = (at + 1) & ((1u64 << PAGE_BITS) - 1)
+    }
+    pages[at] = h
+    true
+}
 
 priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, parts: Parts) {
     let href: view str = attr_or(doc, n, base.atom.HREF).trim_view()
     // (what the host works out can fall together with another one)
-    if l.places.len() >= 1000 + l.odd || l.places.len() >= 2000 || href.is_empty() || href.starts_with("#") { return }
+    if l.places.len() >= 10_000 || href.is_empty() || href.starts_with("#") { return }
+    // an index of thousands of entries leads to a few hundred pages: its first thousand links are not to be all there is
+    let full = !l.pages.is_empty() || l.places.len() >= 1000 + l.odd || l.places.len() >= 2000
+    if full && l.pages.is_empty() {
+        l.pages = Vec.filled<u64>(1 << PAGE_BITS.to_u64(), 0)
+        for (a, b) in l.places { new_page(mut l.pages, l.json.view_range(a.to_u64(), b.to_u64())) }
+    }
     let begin = l.json.len()
     l.json.push_str(if begin == 0 { "{\"url\":\"" } else { ",{\"url\":\"" })
     let from = l.json.len()
@@ -311,20 +380,38 @@ priv fn Links.add(mut l: Links, doc: dom.Document, n: base.NodeId, own: str, par
         }
     }
     let to = l.json.len()
+    if full && !new_page(mut l.pages, l.json.view_range(from, to)) { l.json.truncate(begin); return }
     let at = hash_of(l.json.view_range(from, to)) >> (64 - LINK_BITS)
-    while l.slots[at] != 0 {
+    while !full && l.slots[at] != 0 {
         let (a, b) = l.places[l.slots[at] - 1]
         if l.json.view_range(a.to_u64(), b.to_u64()) == l.json.view_range(from, to) { if done { l.of[n.ix] = l.slots[at] }; l.json.truncate(begin); return }
         at = (at + 1) & ((1u64 << LINK_BITS) - 1)
     }
     l.places.push((from.to_u32(), to.to_u32()))
-    l.slots[at] = l.places.len().to_u32()
-    if done { l.of[n.ix] = l.slots[at] }
+    let mine = l.places.len().to_u32()
+    if !full { l.slots[at] = mine }
+    if done { l.of[n.ix] = mine }
     gather_text(doc, n, 800, mut l.text, true)
     l.json.push_str("\",\"text\":")
     let end = first_units(l.text.bytes.view_range(0, l.text.bytes.len()), 200)
     std.json.push_str_bytes(mut l.json, l.text.bytes.view_range(0, end))
     l.json.push_byte('}')
+}
+
+test "an index of thousands of entries leads to all of its pages" {
+    let page = std.bytes.Bytes.new()
+    for i in 0..5000u64 { page.push_str("<a href=\"/p${i / 50}.html#e${i}\">Entry ${i}</a> ") }
+    page.push_str("<a href=\"/last.html#x\">The last</a> <a href=\"/last.html#y\">Once more</a>")
+    let all = read_answer(mut html.parse_page(page.view_range(0, page.len()), 20_000, false, false), "https://a.org/", false).links
+    let (links, last, place) = (0u64, 0u64, 0u64)
+    let d: [u8] = all.view_range(0, all.len())
+    let i = std.bytes.find(d, 0, d.len(), b"\"url\":")
+    while i < d.len() { links += 1; i = std.bytes.find(d, i + 6, d.len(), b"\"url\":") }
+    i = std.bytes.find(d, 0, d.len(), b"/last.html#")
+    while i < d.len() { last += 1; i = std.bytes.find(d, i + 6, d.len(), b"/last.html#") }
+    for p in 0..100u64 { let name = "/p${p}.html#"; if std.bytes.find(d, 0, d.len(), name) < d.len() { place += 1 } }
+    // a thousand entries of the first twenty pages, then one of each of the eighty others and of the last
+    assert links == 1081 && last == 1 && place == 100
 }
 
 /// Where the first `most` letters end, as JavaScript counts them; one that would be cut in half is left out.
@@ -553,6 +640,17 @@ priv const UNTIDY: u32 = 2
 priv const TO_NOWHERE: u32 = 4
 priv const TAGGED: u32 = 8
 
+/// A block the writer fenced is one line to the cleanup passes, whatever its language and indentation.
+@inline
+priv fn row_end(d: [u8], at: u64, fences: [Fence], mut next: u64) -> u64 {
+    let end = std.bytes.find_byte(d, at, d.len(), '\n')
+    if next < fences.len() && end == fences[next].start {
+        next += 1
+        return std.bytes.find_byte(d, fences[next - 1].end, d.len(), '\n')
+    }
+    end
+}
+
 /// What the last touch has to do: whether it has a headline of its own, blanks at the end of a line or too many empty ones, maybe a link to nowhere, maybe letters that draw nothing.
 priv fn touch_for(d: [u8]) -> u32 {
     let n = d.len()
@@ -575,16 +673,16 @@ priv fn touch_for(d: [u8]) -> u32 {
 
 /// The page's own headline as the first line when the main text begins below it, links to nowhere as plain words, no blanks at the end of a line, no more than one empty
 /// line, nothing around it. Nearly all of it is so already, and then nothing is copied.
-priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str) -> std.bytes.Bytes {
+priv fn at_last(move md: std.bytes.Bytes, h1: str, own: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = move md
     let need = touch_for(out.view_range(0, out.len()))
     let name = headline_of(h1)
     if !name.is_empty() && need & HEADED == 0 {
-        out = with_headline(out.view_range(0, out.len()), name)
+        out = with_headline(out.view_range(0, out.len()), name, mut fences)
         need |= touch_for(name)
     }
-    if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own) }
-    if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len())) }
+    if need & TO_NOWHERE != 0 { out = grounded(out.view_range(0, out.len()), own, mut fences) }
+    if need & UNTIDY != 0 { out = tidied(out.view_range(0, out.len()), fences) }
     let (a, b) = trimmed(out.view_range(0, out.len()))
     if a > 0 {
         let inner = std.bytes.Bytes.with_capacity(b - a)
@@ -605,12 +703,13 @@ priv fn headline_of(h1: str) -> str {
 }
 
 /// The line that says it becomes the headline of the page; without one it stands in front.
-priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
+priv fn with_headline(d: [u8], h1: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len() + h1.len() + 8)
     let said: [u8] = h1
     let at: u64 = 0
+    let next: u64 = 0
     while at < d.len() {
-        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let end = row_end(d, at, fences, mut next)
         if has_at(d, at, b"## ") && end >= at + 3 {
             let row = d[at + 3..end]
             let (a, b) = trimmed(row)
@@ -618,6 +717,8 @@ priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
                 out.push_bytes(d[..at])
                 out.push_str("# ")
                 out.push_str(h1)
+                let less = end - out.len()
+                for i in next..fences.len() { fences[i].start -= less; fences[i].end -= less }
                 out.push_bytes(d[end..])
                 return out
             }
@@ -627,16 +728,18 @@ priv fn with_headline(d: [u8], h1: str) -> std.bytes.Bytes {
     out.push_str("# ")
     out.push_str(h1)
     out.push_str("\n\n")
+    for i in 0..fences.len() { fences[i].start += out.len(); fences[i].end += out.len() }
     out.push_bytes(d)
     out
 }
 
-priv fn tidied(d: [u8]) -> std.bytes.Bytes {
+priv fn tidied(d: [u8], fences: [Fence]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len())
     let empty: u32 = 0
     let at: u64 = 0
+    let next: u64 = 0
     while at < d.len() {
-        let end = std.bytes.find_byte(d, at, d.len(), '\n')
+        let end = row_end(d, at, fences, mut next)
         let to = end
         if end < d.len() { while to > at && (d[to - 1] == ' ' || d[to - 1] == '\t') { to -= 1 } }
         if to > at { out.push_bytes(d[at..to]); empty = 0 }
@@ -663,9 +766,22 @@ priv fn past_picture(d: [u8], at: u64, plain: bool) -> u64 {
     if end == 0 { at } else { end }
 }
 
+/// Skip the ordinary part of a Markdown label or address. The caller handles escapes and incomplete links.
+@inline
+priv fn next_link_mark(d: [u8], from: u64, end: u8) -> u64 {
+    let i = from
+    while i + 16 <= d.len() {
+        let v = std.simd.u8x16.load(d, i)
+        let marks = ((v == std.simd.u8x16.splat(end)) | (v == std.simd.u8x16.splat('[')) | (v == std.simd.u8x16.splat('\\'))).bitmask()
+        if marks != 0 { return i + marks.trailing_zeros().to_u64() }
+        i += 16
+    }
+    i
+}
+
 /// Behind the ")" of the address that begins at `from`; 0 without one.
 priv fn past_address(d: [u8], from: u64, plain: bool) -> u64 {
-    let i = from
+    let i = if plain { from } else { next_link_mark(d, from, ')') }
     while i < d.len() && d[i] != ')' {
         if plain { if d[i] == '(' || blank_at(d, i) > 0 { return 0 } }
         else if d[i] == '[' { return 0 }
@@ -677,7 +793,7 @@ priv fn past_address(d: [u8], from: u64, plain: bool) -> u64 {
 
 /// Where the words of the link end that begins with the "[" at `at`, at its "]"; 0 when it is none. `pictures`: they may stand among the words.
 priv fn words_end(d: [u8], at: u64, pictures: bool) -> u64 {
-    let i = at + 1
+    let i = if pictures { at + 1 } else { next_link_mark(d, at + 1, ']') }
     while i < d.len() && d[i] != ']' {
         if d[i] == '\\' { if i + 1 >= d.len() || d[i + 1] == '\n' { return 0 }; i += 2; continue }
         if d[i] == '[' { return 0 }
@@ -688,18 +804,28 @@ priv fn words_end(d: [u8], at: u64, pictures: bool) -> u64 {
 }
 
 /// A link to nowhere ("#", a button dressed as a link) is only its words.
-priv fn grounded(d: [u8], own: str) -> std.bytes.Bytes {
+priv fn grounded(d: [u8], own: str, mut fences: Vec<Fence>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(d.len())
     let page: [u8] = own
     let mark = std.bytes.find_byte(page, 0, page.len(), '#')
     let from: u64 = 0
     let i: u64 = 0
+    let next: u64 = 0
     while i < d.len() {
-        i = std.bytes.find_byte(d, i, d.len(), '[')
+        let limit = if next < fences.len() { fences[next].start } else { d.len() }
+        i = std.bytes.find_byte(d, i, limit, '[')
         if i == d.len() { break }
+        if i == limit {
+            i = fences[next].end
+            let less = from - out.len()
+            fences[next].start -= less
+            fences[next].end -= less
+            next += 1
+            continue
+        }
         if i > 0 && (d[i - 1] == '!' || d[i - 1] == '\\') { i += 1; continue }
-        let words = words_end(d, i, true)
-        let end = if words == 0 { 0 } else { past_address(d, words + 2, true) }
+        let words = words_end(d[..limit], i, true)
+        let end = if words == 0 { 0 } else { past_address(d[..limit], words + 2, true) }
         if end == 0 { i += 1; continue }
         let to = d[words + 2..end - 1]
         if to.len() == mark + 1 && to[mark] == '#' && to[..mark] == page[..mark] {
@@ -738,7 +864,7 @@ priv fn plain_length(d: [u8]) -> u64 {
         if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { n += 1; if n >= FEW_LETTERS { return n } }
     }
     // A long text shows it in its first lines.
-    if units(d) > 6000 {
+    if at_least(d, 6001) {
         let cut = first_units(d, 5001)
         while cut > 0 && d[cut - 1] != '\n' { cut -= 1 }
         let k = plain_units(d[..cut], FEW_LETTERS)
@@ -767,7 +893,11 @@ priv fn plain_units(d: [u8], most: u64) -> u64 {
     words_units(bare.view_range(0, bare.len()), most)
 }
 
+// Each of the seven Markdown marks that count as a gap has a different low nibble.
+priv const WORD_GAPS: [u8; 16] = ['`', 255, 255, '#', 255, 255, 255, 255, 255, 255, '*', 255, '|', '-', '>', '_']
+
 priv fn words_units(s: [u8], most: u64) -> u64 {
+    let marks = std.simd.u8x16.from_array(WORD_GAPS)
     let n: u64 = 0
     let gap = false
     // Where the words of the running link end, and where the text goes on behind it.
@@ -782,6 +912,20 @@ priv fn words_units(s: [u8], most: u64) -> u64 {
             if behind > 0 { words = end; i += 1; continue }
         }
         let c = s[i]
+        // Stay inside the label of a link. Leave its opening bracket, Unicode and the exact cutoff to the loop below.
+        if n > 0 && most > n + 16 && i + 16 <= words && c < 128 && c != '[' {
+            let v = std.simd.u8x16.load(s, i)
+            let stop = ((v >= std.simd.u8x16.splat(128)) | (v == std.simd.u8x16.splat('['))).bitmask() | 0x10000
+            let k = stop.trailing_zeros()
+            let blanks = (std.simd.u8x16.in_range(v, 9, 13) | (v == std.simd.u8x16.splat(' ')) | (v == std.simd.u8x16.swizzle(marks, v & 15))).bitmask()
+            let ink = ~blanks & ((1u32 << k) - 1)
+            // Count one space at the first letter after a run of gaps, including a run across two blocks.
+            let after = (blanks << 1) | (if gap { 1u32 } else { 0u32 })
+            n += (ink.popcount() + (ink & after).popcount()).to_u64()
+            gap = (after & (1u32 << k)) != 0
+            i += k.to_u64()
+            continue
+        }
         let blank = blank_at(s, i)
         if blank > 0 { gap = true; i += blank; continue }
         if c == '#' || c == '*' || c == '_' || c == '`' || c == '>' || c == '|' || c == '-' { gap = true; i += 1; continue }
@@ -804,7 +948,24 @@ test "JSON to the letter" {
 priv fn last_touch(md: str, h1: str) -> str {
     let d = std.bytes.Bytes.with_capacity(md.len())
     d.push_str(md)
-    at_last(d, h1, "https://a.org/b?c#d").into_str_lossy()
+    let fences: Vec<Fence> = []
+    at_last(d, h1, "https://a.org/b?c#d", mut fences).into_str_lossy()
+}
+
+test "moving a headline and shortening an earlier link leave the sample intact" {
+    let example = "````md\n## T\nx  \n\n\n```\n[l](https://a.org/#)\n````"
+    for first in ["## T\n\n", ""] {
+        let d = std.bytes.Bytes.new()
+        d.push_str(first)
+        d.push_str("[before](https://a.org/#)  \n\n")
+        let start = d.len() + 6
+        d.push_str(example)
+        let fences: Vec<Fence> = []
+        fences.push(Fence { start, end: d.len() })
+        d.push_str("\n\n[after](https://a.org/#)  \n")
+        let md = at_last(d, "T", "https://a.org/", mut fences).into_str_lossy()
+        assert md == "# T\n\nbefore\n\n${example}\n\nafter"
+    }
 }
 
 test "the last touch on the Markdown" {
@@ -818,4 +979,21 @@ test "the last touch on the Markdown" {
 test "how much a Markdown text says" {
     assert plain_units("# Hello  *world*", 99) == 11 && plain_units("![a](b) [c d](e) - f", 99) == 5 && plain_units("[![a](b)](c)", 99) == 0 && plain_units("\\[a](b)", 99) == 7
     assert plain_length("x".repeat(60)) >= 50 && plain_length("[${"x".repeat(60)}](y)") >= 50 && plain_length("[a](${"x".repeat(60)})") == 1
+}
+
+test "visible letters across the ends of blocks, links and gaps" {
+    for i in 0..33u64 {
+        for middle in ["--", " \t\r\n", "*_`>#|-", "\u{a0}", "\u{3000}", "界", "😀", "[x y](url)", "\\[x](url)", "![x](url)", "[x](u\\)rl)"] {
+            let short = "A${middle}B"
+            let long = "${"x".repeat(i)}${short}${"y".repeat(40)}"
+            assert plain_units(long, 200) == i + plain_units(short, 200) + 40
+        }
+        let label = "a${" ".repeat(i)}b${"c".repeat(33)}"
+        assert plain_units("x[${label}](url)y", 200) == (if i == 0 { 37 } else { 38 })
+        let run = "x".repeat(i)
+        assert plain_units("[${run}\\]a](${run}\\)url)z", 200) == i + 4
+        assert plain_units("[a](${run}[b](url)", 200) == i + 5
+        assert plain_units("[a](${run}", 200) == i + 4
+        assert plain_units("${"x".repeat(i + 1)}   😀${label}", i + 2) == i + 4
+    }
 }

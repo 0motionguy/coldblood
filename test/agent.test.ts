@@ -1,11 +1,13 @@
 // What an agent meets: the standard of 28 July 2026 and the ones before it, arguments as models write them, answers that fit and come in time. Everything offline.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { closeConnections } from "../src/index.ts";
+import { promisify } from "node:util";
+import { closeConnections, read } from "../src/index.ts";
 import { answer, type Around } from "../src/mcp.ts";
+import { unlinked, type PageOptions } from "../src/page.ts";
 
 const SPACE = "io.modelcontextprotocol/",
   NEW = "2026-07-28";
@@ -66,6 +68,13 @@ before(async () => {
           .end(`<html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>${body}</p></main></body></html>`);
       const n = Number(/^\/(?:core|slow)\/(\d+)$/.exec(req.url!)?.[1] ?? NaN);
       if (req.url === "/robots.txt") return void res.writeHead(404).end();
+      if (req.url === "/large") return page("Long observations", LONG.repeat(900));
+      if (req.url === "/options")
+        return void res.writeHead(200, { "content-type": "text/html" }).end(
+          `<!doctype html><title>Station</title><main><h1>Station</h1><p>${LONG.repeat(16)} <a href="/cores">Index</a></p>
+          <table><tr><th>Station</th><th>Depth</th></tr><tr><td>Arctic</td><td>423 m</td></tr></table></main>
+          <footer><p>Email observatory@example.org</p></footer>`,
+        );
       if (req.url === "/cores")
         return page("All cores", Array.from({ length: 24 }, (_, i) => `<a href="/core/${i + 1}">Core ${i + 1}</a>`).join(" "));
       if (req.url === "/slowly")
@@ -170,6 +179,103 @@ test("arguments as models write them: meant is taken, wrong is told in a sentenc
   const one = await use("crawl_site", { url: `${at}/cores`, include: "/core/3", max_pages: 5 });
   assert.ok(/^2 pages\./.test(one.text) && one.text.includes("# Core 3"), one.text.slice(0, 300));
   assert.ok((await use("crawl_site", { url: `${at}/cores`, include: '["/core/3"]' })).text.startsWith("2 pages."));
+});
+
+test("the server's page limit applies even when the caller takes the default", async () => {
+  for (const max_pages of [undefined, null]) {
+    const r = await use("crawl_site", { url: at + "/cores", max_pages }, { here: { pages: 2 } });
+    assert.equal(r.wrong, false);
+    assert.equal(sources(r.text).length, 2);
+  }
+});
+
+test("read_page and crawl_site use the library's article, contact and link options", async () => {
+  const url = at + "/options",
+    names = (await ask("tools/list")).result.tools;
+  for (const name of ["read_page", "crawl_site"]) {
+    const fields = names.find((tool: { name: string }) => tool.name === name).inputSchema.properties;
+    assert.deepEqual([fields.links.default, fields.foot.default, fields.sharp.default], [true, false, false]);
+  }
+  for (const options of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
+    const page = await read(url, { private: true, browser: "never", ...options });
+    assert.match(page.markdown, /\| Arctic \| 423 m \|/);
+    if (options.foot && !options.sharp) assert.match(page.markdown, /observatory@example.org/);
+    for (const links of [true, false]) {
+      const want = links ? page.markdown : unlinked(page.markdown),
+        args = { url, links, ...options },
+        one = await use("read_page", args),
+        many = await use("crawl_site", { ...args, depth: 0 });
+      assert.equal(one.text.slice(one.text.indexOf("\n\n") + 2), want);
+      assert.equal(many.wrong, false, many.text);
+      assert.deepEqual(sources(many.text), [url]);
+      assert.ok(many.text.endsWith("\n\n" + want));
+    }
+  }
+});
+
+test("a piped read and a crawl agree with the library and the agent, including every page option", async () => {
+  const url = at + "/options",
+    options: Required<PageOptions> = { sharp: true, foot: true },
+    args = { url, ...options },
+    flags = Object.keys(options).map((key) => "--" + key),
+    cli = async (...argv: string[]) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        "--no-warnings", "src/cli.ts", ...argv, "--private", "--no-browser", ...flags,
+      ]);
+      return stdout.trimEnd();
+    };
+  const { ms, ...page } = await read(url, { private: true, browser: "never", ...options });
+  for (const crawl of [false, true]) {
+    const argv = crawl ? ["crawl", url, "--depth", "0"] : [url],
+      raw = await cli(...argv, "--json"),
+      result = JSON.parse(raw);
+    assert.equal(raw, JSON.stringify(result));
+    if (crawl) assert.equal(result.pages.length, 1);
+    const { ms, ...fromCli } = crawl ? result.pages[0] : result;
+    assert.deepEqual(fromCli, page);
+    const agent = crawl ? await use("crawl_site", { ...args, depth: 0 }) : await use("read_page", args);
+    assert.ok(!agent.wrong && agent.text.endsWith("\n\n" + page.markdown));
+  }
+  assert.equal(await cli(url, "--no-links"), unlinked(page.markdown).trimEnd());
+  const part = await use("crawl_site", { ...args, depth: 0, links: false, max_chars_per_page: 200 });
+  assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true/);
+});
+
+test("a part of an address that Git Bash on Windows has turned into a folder is taken as it was meant, or said to be wrong", async () => {
+  const cli = (...argv: string[]) =>
+    promisify(execFile)(process.execPath, ["--no-warnings", "src/cli.ts", "crawl", `${at}/cores`, "--private", "--no-browser", "--json", ...argv]);
+  for (const part of ["/core/3", "C:/Program Files/Git/core/3", "D:/tools/PortableGit/core/3", "c:/msys64/core/3"])
+    assert.deepEqual(
+      JSON.parse((await cli("--include", part)).stdout).pages.map((p: { url: string }) => p.url),
+      [`${at}/cores`, `${at}/core/3`],
+      part,
+    );
+  await assert.rejects(cli("--include", "E:/shell/core/3"), (e: any) => e.code === 2 && /without its first slash/.test(e.stderr));
+});
+
+test("a continuation reuses only the matching reading and the cache evicts old pages", async () => {
+  const url = at + "/options", small = { url, max_chars: 125 };
+  asked.length = 0;
+  await use("read_page", small);
+  await use("read_page", { ...small, from: 125, links: false });
+  assert.equal(asked.length, 1);
+  await use("read_page", { ...small, from: 125, foot: true });
+  await use("read_page", { ...small, from: 125, sharp: true });
+  assert.equal(asked.length, 3);
+  for (let i = 1; i <= 4; i++) await use("read_page", { ...small, url: at + "/core/" + i });
+  await use("read_page", { ...small, from: 125 });
+  assert.equal(asked.length, 8);
+});
+
+test("a single long page fits the crawl reply and read_page continues at the indicated offset", async () => {
+  const url = at + "/large",
+    whole = await read(url, { private: true, browser: "never" }),
+    r = await use("crawl_site", { url, max_pages: 1, max_chars_per_page: 100_000 });
+  const from = Number(/read_page with from=(\d+)/.exec(r.text)?.[1]);
+  assert.ok(from > 40_000 && r.text.length <= 44_000, String(r.text.length));
+  assert.ok(r.text.includes(whole.markdown.slice(0, from)));
+  const tail = await use("read_page", { url, from, max_chars: 200_000 });
+  assert.equal(tail.text.slice(tail.text.indexOf("\n\n") + 2), whole.markdown.slice(from));
 });
 
 test("a number above its limit becomes the limit, and the answer says so", async () => {
@@ -362,7 +468,9 @@ test("findings come as data as well, in the shape the tool has announced", async
     (await use("drill_site", { url: `${at}/station` })).text,
     /^http:\/\/127\.0\.0\.1:\d+\/station  HTTP 200, [^]*Next\.js[^]*\n  loading     first byte /,
   );
-  assert.deepEqual((await use("find_contacts", { url: `${at}/station` })).data.emails, [
+  const contacts = await use("find_contacts", { url: `${at}/station` });
+  assert.equal(contacts.wrong, false, contacts.text);
+  assert.deepEqual(contacts.data.emails, [
     { value: "ice@station.example", page: `${at}/station` },
   ]);
 });
@@ -371,6 +479,15 @@ test("where there is no browser and no second question, the tools say so", async
   const tools = async (here: Around["here"]) => (await ask("tools/list", undefined, { here })).result.tools,
     [home, away] = [await tools({}), await tools({ browser: false, pages: 50, goesOn: false })];
   assert.ok(home[0].description.includes("browser on this computer") && !away[0].description.includes("browser"));
+  for (const tool of away) {
+    const fields = tool.inputSchema.properties;
+    for (const field of [fields.max_chars, fields.max_chars_per_page]) {
+      if (field) assert.match(field.description, /characters/i);
+    }
+  }
+  assert.match(away[2].description, /hosting/i);
+  assert.match(away[3].description, /API/);
+  assert.match(away[4].description, /e-mail/i);
   assert.deepEqual([home[1].inputSchema.properties.max_pages.maximum, away[1].inputSchema.properties.max_pages.maximum], [200, 50]);
   assert.deepEqual(
     ["live" in home[3].inputSchema.properties, "live" in away[3].inputSchema.properties, away[3].description.includes("browser")],

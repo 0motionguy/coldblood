@@ -8,10 +8,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import type { Worker } from "node:worker_threads";
 import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from "node:zlib";
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
-import { pace } from "../src/crawl.ts";
+import { clean, pace, walk } from "../src/crawl.ts";
+import { crew, places } from "../src/crew.ts";
 import { ENGINES } from "../src/engine.ts";
 import { isCheck, isWall } from "../src/look.ts";
 import { answer } from "../src/mcp.ts";
@@ -137,6 +139,18 @@ test("a page: its numbers stay, its menu and cookie notice go, hidden words do n
   assert.ok(p.links.some((l) => l.url === "https://frostline.example/contact" && l.text === "Contact"));
 });
 
+test("a code sample keeps its spaces, empty lines, headings and example links", () => {
+  const own = "https://reader.example/guide",
+    body = "first  \n\n\n# comment\n```\n[example](https://reader.example/guide#)\nlast",
+    html = `<main><p><a href="#">Start</a></p><pre><code class="language-js">${body}</code></pre><p><a href="#">End</a></p><pre>a\t\n\n\nb</pre></main>`;
+  const md = readPage(html, own).markdown;
+  assert.ok(md.includes("````js\n" + body + "\n````"), md);
+  assert.ok(md.includes("```\na\t\n\n\nb\n```"), md);
+  assert.ok(md.includes("Start") && md.includes("End") && !md.includes("[End]("), md);
+  const article = readPage(`<main><p>${"This guide keeps the example as written. ".repeat(9)}</p>${html}</main>`, own);
+  assert.ok(article.markdown.includes(body), article.markdown);
+});
+
 test("the notice above every page of an American authority is no text of the page", () => {
   const seal =
     '<section  class="usa-banner" aria-label="Official government website"><div class="usa-accordion"><header class="usa-banner__header"><p>An official website of the United States government</p><button aria-expanded="false" aria-controls="gov-banner">Here’s how you know</button></header><div class="usa-banner__content" id="gov-banner"><div><p><strong>Official websites use .gov</strong><br> A <strong>.gov</strong> website belongs to an official government organization in the United States.</p></div><div><p><strong>Secure .gov websites use HTTPS</strong><br> A <strong>lock</strong> (<span><svg></svg></span>) or <strong>https://</strong> means you’ve safely connected to the .gov website. Share sensitive information only on official, secure websites.</p></div></div></div></section>';
@@ -207,6 +221,26 @@ test("a frame that nobody closed in a <noscript> does not take the rest of the p
       assert.ok(readPage(page, "https://a.example/").markdown.includes(text), page);
 });
 
+test("an index of thousands of entries leads to every page it names, not only to those of its first thousand links", () => {
+  const entries = Array.from({ length: 5_000 }, (_, i) => `<a href="/p${Math.floor(i / 50)}.html#e${i}">Entry ${i}</a>`).join(" ");
+  for (const [first, more] of [
+    ["", 0],
+    [`<a href="https://m\u00fcnchen.example/">An address that is worked out here</a>`, 1],
+  ] as const) {
+    const { links, markdown } = readPage(
+      `<!doctype html><title>Index</title>${first}${entries}<a href="/last.html#x">The last</a>`,
+      "https://docs.example/index",
+    );
+    const pages = new Set(links.map((l) => l.url.split("#")[0]));
+    assert.equal(pages.size, 101 + more);
+    assert.equal(links.length, 1_081); // a thousand, which lead to the first twenty pages; then one for each page that is new
+    assert.ok(pages.has("https://docs.example/last.html"));
+    const told = [...markdown.matchAll(/\[Entry (\d+)\]\(([^)]*)\)/g)]; // and in the text every entry keeps its own address, beyond the thousandth too
+    assert.equal(told.length, 5_000);
+    for (const [, i, to] of told) assert.equal(to, `https://docs.example/p${Math.floor(Number(i) / 50)}.html#e${i}`);
+  }
+});
+
 test("links start where the page says they do", () => {
   const body = `<main><h1>Packages</h1><p>${"Twelve packages, built this morning and signed before noon. ".repeat(6)}<a href="crates/ice">The ice crate</a></p></main>`,
     of = (base: string) => readPage(`<html><head><title>T</title>${base}</head><body>${body}</body></html>`, "https://docs.example/a/b");
@@ -269,6 +303,9 @@ test("FIPS 203, the PDF on the page: two tables under each other stay two, each 
   for (const s of [
     "| ML-KEM-1024 | 256 | 3329 | 4 | 2 | 2 | 11 | 5 | 256 |\nTable 3. Sizes (in bytes) of keys and ciphertexts of ML-KEM\n|  | encapsulation key | decapsulation key | ciphertext | shared secret key |\n| --- | --- | --- | --- | --- |\n| ML-KEM-512 | 800 | 1632 | 768 | 32 |",
     "Published: August 13, 2024\nEffective: August 13, 2024\n",
+    "https://csrc.nist.gov/projects/cryptographic-standards-and-guidelines/example-values", // (each goes on in the next line)
+    "https://doi.org/10.1109/EuroSP.2018.00032.",
+    "https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/WFRDl8DqYQ4.",
   ])
     assert.ok(text.includes(s), s);
 });
@@ -312,6 +349,49 @@ test("a PDF of old is read: the bitmap fonts of TeX, and fonts whose letters are
     ),
     "Harmonic",
   );
+});
+
+test("two crawls share the threads: the first one that ends leaves them to the other", async () => {
+  const [one, other] = [crew(1), crew(1)],
+    page = "<title>Ice</title><main><h1>Ice cores</h1><p>Each of them was measured by hand.</p></main>";
+  let read: ReturnType<typeof other.see>;
+  for (let i = 0; i < 9; i++) read = other.see(page, "https://ice.example/", 200, {}); // (the first eight are read at home)
+  one.close(); // (before the thread has answered)
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const said = await Promise.race([read!, new Promise<undefined>((done) => (late = setTimeout(() => done(undefined), 15_000)))]);
+  clearTimeout(late);
+  other.close();
+  assert.ok(said, "its page never came back");
+  assert.match(said.page.markdown, /# Ice cores/);
+});
+
+/** The program of a font with three signs, called "C0", "onequarter" and "C14". */
+const SIGNS = Buffer.from(
+  "AQAEAQABAQELQWR2UDRDNEU3NAABAQET+B0CvYv4uvlQBc0Pi/caEtQRAAMBAQMGEEMwQzE0QWR2UDRDNEU3NAAAAAGHAJ4BiAAEAQENGig2+Oy9FviI+VD8iAYO+Oy994QV+Ii9/IgGDvjsvfdIFfiI9z78iAYO+Ozv+CQV91z3XPtcBg4=",
+  "base64",
+).toString("latin1");
+test("the signs of journals: a minus, an equals sign and a degree out of a font that calls them by numbers, whatever its map says", () => {
+  const map =
+      "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n3 beginbfchar\n<02> <0000>\n<03> <00BC>\n<04> <000E>\nendbfchar\nendcmap\nend\nend",
+    stream = (s: string) => `<</Length ${s.length}>>stream\n${s}\nendstream`,
+    say = (font: string, s: string) => `/${font} 12 Tf ${s} Tj`;
+  const { text } = readPdf(
+    pdfFile(
+      [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Count 1/Kids[4 0 R]>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R/S 6 0 R>>>>/Contents 5 0 R>>",
+        stream(
+          `BT 72 700 Td ${say("F", "(The slope x ) ")} ${say("S", "<03>")} ${say("F", "( ) ")} ${say("S", "<02>")} ${say("F", "(0.34 was found in water of 20 ) ")} ${say("S", "<04>")} ${say("F", "(C by everybody.) ")} ET`,
+        ),
+        "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E74/FirstChar 2/LastChar 4/Widths[600 600 400]/Encoding<</Type/Encoding/Differences[2/C0/onequarter/C14]>>/ToUnicode 7 0 R/FontDescriptor<</Type/FontDescriptor/FontName/ABCDEF+AdvP4C4E74/Flags 4/FontBBox[0 0 600 700]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80/FontFile3 8 0 R>>>>",
+        stream(map),
+        `<</Subtype/Type1C/Length ${SIGNS.length}>>stream\n${SIGNS}\nendstream`,
+      ].map((o) => `\n${o}\n`),
+    ),
+  );
+  assert.equal(text, "The slope x = −0.34 was found in water of 20 °C by everybody.");
 });
 
 test("a PDF: what stands in columns is a table, a paragraph is one line again, and the title is a heading", () => {
@@ -771,6 +851,11 @@ test("packed answers: every way of packing, one that breaks off in the middle, o
   }
 });
 
+test("a deadline may leave a fraction of a millisecond", async () => {
+  const page = await read(at + "/one", { private: true, browser: "never", timeoutMs: 5_000.5 });
+  assert.equal(page.title, "One");
+});
+
 test("a site that says nothing is given up early where somebody else can ask; one that has begun may take its time", async () => {
   const t = performance.now();
   await assert.rejects(get(at + "/slow", { private: true, timeoutMs: 5_000, firstMs: 100 }), fails("time"));
@@ -790,6 +875,158 @@ test("a crawl: follows links and robots.txt, reads each page once, leaves other 
   assert.ok(performance.now() - t >= 1000, "the second it was asked to wait");
   assert.equal((await crawl(at + "/", { private: true, browser: "never", delayMs: 5, max: 2 })).pages.length, 2);
   assert.match((await crawl(at + "/secret/a", { private: true, browser: "never" })).stopped!, /robots/);
+});
+
+test("a cancelled wait gives its place to the next reader, even after an error", async () => {
+  const visit = places(1),
+    stop = new AbortController(),
+    order: number[] = [];
+  let release!: () => void;
+  const first = visit(() => new Promise<void>((done) => (release = done)));
+  const cancelled = visit(async () => order.push(1), stop.signal);
+  const failed = visit(async () => {
+    order.push(2);
+    throw new Error("could not read");
+  });
+  const last = visit(async () => order.push(3));
+  stop.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  assert.equal(visit.free(), 0);
+  assert.deepEqual(order, []);
+  release();
+  await Promise.all([first, assert.rejects(failed, /could not read/), last]);
+  assert.deepEqual(order, [2, 3]);
+  assert.equal(visit.free(), 1);
+});
+
+test("one worker can alternate ordinary pages, contacts and the sharper reading", async () => {
+  await new Promise<void>((done) => setImmediate(done)); // let the previous crawl's worker events through
+  const readers = crew(1),
+    errors: Error[] = [];
+  let starts = 0;
+  const started = (worker: Worker) => {
+    starts++;
+    worker.on("error", (e: Error) => errors.push(e));
+  };
+  process.on("worker", started);
+  try {
+    const url = at + "/station";
+    for (let i = 0; i < 8; i++) await readers.see(STATION, url, 200, {});
+    assert.equal(starts, 0);
+    for (const o of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
+      assert.deepEqual(await readers.see(STATION, url, 200, o), seen(STATION, url, 200, o));
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(starts, 1);
+  } finally {
+    process.off("worker", started);
+    readers.close();
+  }
+});
+
+test("depth zero asks only for the first page and its rules", async () => {
+  asked.length = 0;
+  const c = await crawl(at + "/", { private: true, browser: "never", depth: 0 });
+  assert.deepEqual(
+    c.pages.map((p) => p.title),
+    ["Front"],
+  );
+  assert.deepEqual(asked, ["/robots.txt", "/"]);
+});
+
+test("a full crawl stops waiting for sitemaps, and repeated entries in an index cost one request", async () => {
+  const maps: string[] = [],
+    options = { private: true, browser: "never" } as const;
+  let hold = true;
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    if (path === "/robots.txt") return void a.end("User-agent: *\nAllow: /");
+    if (path.endsWith(".xml")) {
+      maps.push(path);
+      if (hold) return void a.write("<urlset>");
+      if (path === "/sitemap_index.xml") {
+        const files = [path, "/sitemap.xml", "/more.xml", "/more.xml"];
+        return void a.end(`<sitemapindex>${files.map((f) => `<sitemap><loc>${base}${f}</loc></sitemap>`).join("")}</sitemapindex>`);
+      }
+      return void a.end(`<urlset><url><loc>${base}/listed</loc></url></urlset>`);
+    }
+    a.setHeader("content-type", "text/html");
+    a.end(
+      `<!doctype html><main><h1>${path}</h1><p>${("The news from " + path + " today. ").repeat(15)}</p><a href="/child">Child</a></main>`,
+    );
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const c = await crawl(base, { ...options, max: 2, signal: AbortSignal.timeout(5_000) });
+    assert.equal(c.stopped, undefined);
+    assert.deepEqual(
+      c.pages.map((p) => new URL(p.url).pathname),
+      ["/", "/child"],
+    );
+    assert.ok(maps.length);
+    hold = false;
+    maps.length = 0;
+    const all = await crawl(base, { ...options, max: 5 });
+    assert.deepEqual(all.pages.map((p) => new URL(p.url).pathname).sort(), ["/", "/child", "/listed"]);
+    assert.deepEqual(maps.sort(), ["/more.xml", "/sitemap.xml", "/sitemap_index.xml"]);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("a crawl compares document addresses without fragments and keeps distinct query values", () => {
+  for (const suffix of ["", "/", "/?", "?#top", "#?more", "/#x", "?utm_source=y#x", "?ref=a"]) {
+    assert.equal(clean(at + "/chapter" + suffix), at + "/chapter");
+  }
+  assert.equal(clean(at + "/chapter?ref=a&n=1&n=2#part"), at + "/chapter?n=1&n=2");
+  assert.equal(clean(at + "/chapter%23two#part"), at + "/chapter%23two");
+});
+
+test("a discovered document has one address whichever section is linked first", async () => {
+  const site = http.createServer((req, res) => {
+    if (req.url === "/robots.txt") return void res.writeHead(404).end();
+    const root = req.url!.startsWith("/index"),
+      first = req.url === "/index-a" ? "one" : "two",
+      links = [first, first === "one" ? "two" : "one"].map((s) => `<a href="/part%23a?q=x%20y#${s}">${s}</a>`).join(" ");
+    res.writeHead(200, { "content-type": "text/html" }).end(root ? `<p>Read the notes here. ${links}</p>` : "<p>The notes include both sections.</p>");
+  });
+  await new Promise<void>((ready) => site.listen(0, "127.0.0.1", ready));
+  try {
+    const base = "http://127.0.0.1:" + (site.address() as AddressInfo).port;
+    for (const path of ["/index-a", "/index-b"]) {
+      const url = base + path + "#start", child = base + "/part%23a?q=x%20y";
+      const { pages } = await crawl(url, { private: true, browser: "never", depth: 1 });
+      assert.deepEqual(pages.map((p) => p.url), [url, child]);
+      assert.deepEqual(pages[0].links.map((l) => l.url).sort(), [child + "#one", child + "#two"]);
+    }
+  } finally {
+    site.closeAllConnections();
+    site.close();
+  }
+});
+
+test("a file or agent crawl reports the same pages and remaining work without retaining the results", async () => {
+  const url = at + "/chain/1",
+    o = { private: true, browser: "never", depth: 20, max: 6 } as const,
+    { pages, ...summary } = await crawl(url, o),
+    got: string[] = [];
+  const result = await walk(url, {
+    ...o,
+    onPage(page, count) {
+      assert.equal(count, got.push(page.markdown));
+    },
+  });
+  assert.deepEqual(
+    got,
+    pages.map((p) => p.markdown),
+  );
+  assert.equal(summary.left, 1);
+  assert.deepEqual(result, { count: pages.length, ...summary });
+  const closed = await walk(at + "/secret/a", o);
+  assert.equal(closed.count, 0);
+  assert.match(closed.stopped!, /robots/);
 });
 
 test("a longer crawl reads on other threads what it would read itself: each page of a chain is found only through the one before", async () => {
@@ -867,6 +1104,26 @@ test("the pace: more at once while answers come as quickly as the first ones, fe
   assert.equal(pace(2).room, 2);
 });
 
+test("only a majority of slow replies reduces the pace, and slow replies never undo a request to back off", () => {
+  const p = pace(16);
+  for (let i = 0; i < 40; i++) p.heard(50);
+  for (let i = 0; i < 6; i++) p.heard(900);
+  assert.equal(p.room, 16);
+  p.heard(900);
+  assert.equal(p.room, 11);
+  for (let i = 0; i < 40; i++) p.heard(50);
+  assert.equal(p.room, 16);
+
+  const small = pace(4);
+  for (let i = 0; i < 12; i++) small.heard(50);
+  small.much();
+  assert.equal(small.room, 2);
+  for (let i = 0; i < 24; i++) small.heard(900);
+  assert.equal(small.room, 2);
+  for (let i = 0; i < 24; i++) small.heard(50);
+  assert.equal(small.room, 4);
+});
+
 test("an autopsy: headers, cookies, page and name records, each finding once and with its place; what is only spoken of is no finding", () => {
   const found = dissect({
     headers: {
@@ -929,7 +1186,11 @@ test("the MCP server: says what it can, reads only the web, and tells the agent 
     tools.map((t: any) => t.name),
     ["read_page", "crawl_site", "inspect_site", "drill_site", "find_contacts", "open_page", "use_page"],
   );
-  assert.ok(tools.every((t: any) => t.annotations.readOnlyHint && t.inputSchema.required[0] === (t.name === "use_page" ? "page" : "url")));
+  for (const tool of tools) {
+    const acts = tool.name === "use_page";
+    assert.deepEqual(tool.annotations, { readOnlyHint: !acts, destructiveHint: false, idempotentHint: !acts, openWorldHint: true }, tool.name);
+    assert.equal(tool.inputSchema.required[0], acts ? "page" : "url");
+  }
   for (const url of ["file:///etc/passwd", "C:/Windows/win.ini", at + "/", "", undefined])
     assert.equal((await call("read_page", { url })).result.isError, true, String(url));
   assert.equal((await call("nothing", {})).error.code, -32602);
@@ -968,11 +1229,13 @@ test("the command: help, a file from the disk, and the MCP server over its pipes
       p.on("close", (code) => done({ out, code }));
       p.stdin.end(input);
     });
-  const [help, none, mcp] = await Promise.all([
+  const [help, none, mcp, typo] = await Promise.all([
     run(["--help"]),
     run(["no-such-file-or-host.invalid", "--no-browser"]),
     run(["mcp"], '{"jsonrpc":"2.0","id":1,"method":"ping"}\nnonsense\n'),
+    run(["--bogus", "https://ice.example/"]),
   ]);
+  assert.deepEqual(typo, { out: "", code: 2 }); // (one line of its own and no trace, which ends with 1)
   assert.match(help.out, /coldblood crawl/);
   assert.equal(none.code, 1);
   assert.deepEqual(

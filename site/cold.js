@@ -70,14 +70,19 @@ const sections = all("main > section"),
   id = () => sections[here].id;
 root.classList.add("staged"); // (cold.css, "Change of scene")
 sections[0].classList.add("front");
-const wells = all("#field i"),
-  of = Number($("#field").dataset.of),
-  runners = all("#field li").map((e) => ({
-    name: e.dataset.name,
-    right: e.querySelector("b"),
-    time: e.querySelector("time"),
-  })),
-  lost = of - Number(runners[0].right.textContent);
+// the races one can choose from, each a field of its own in the HTML: `lost`, how much of our own lane is red at its end, is where the blade comes to rest
+const races = all("#race .field").map((field) => {
+  const of = Number(field.dataset.of),
+    runners = [...field.children].map((e) => ({
+      name: e.dataset.name,
+      tool: e.querySelector("span").textContent,
+      right: e.querySelector("b"),
+      time: e.querySelector("time"),
+    })),
+    site = field.dataset.race === "site"; // (there the large number is the time: everybody brings all pages home)
+  return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r, p) => (site ? Number(r.tool === "HTML") : 1 - Number(r.right.textContent) / of)) };
+});
+let race = races[0];
 let picture,
   tops = [],
   here = 0,
@@ -98,15 +103,15 @@ try {
     font: '"Commit Mono"',
     cells: small ? 1000 : 2000,
     still,
-    race: { of, lanes: wells.length },
+    race: { cells: Math.max(...races.map((r) => r.of * r.wells.length)) },
   });
 } catch {
   /* without WebGL the page is its words on black */
 }
 const quiet = () => still || Boolean(picture?.quiet);
 if (!picture)
-  wells.forEach((e, p) => {
-    const red = `${((1 - Number(runners[p].right.textContent) / of) * 100).toFixed(1)}%`;
+  for (const r of races) r.wells.forEach((e, p) => {
+    const red = `${(r.red[p] * 100).toFixed(1)}%`;
     e.style.background = `linear-gradient(90deg, var(--color-blood) ${red}, var(--color-thaw) ${red})`;
   });
 if (picture) {
@@ -252,7 +257,7 @@ function gives(h, x) {
   one.setEnd(words, at + 1);
   const gap = one.getBoundingClientRect(),
     k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width / 2 - h.getBoundingClientRect().left),
-    next = k > 0.84 && k < 1.06 ? k : 1;
+    next = k > 0.84 && k < 1.1 ? k : 1;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
   h.style.fontSize = next === 1 ? "" : `calc(var(--text-head) * ${next.toFixed(3)})`;
@@ -308,10 +313,10 @@ function measure() {
     } // (the letters in the ice stand above the clock and the headline, never beside them)
     if (broad.matches)
       for (let i = 0; i < 3; i++) {
-        const field = inside($("#field")),
-          ours = inside(wells[0]),
+        const field = inside(race.field),
+          ours = inside(race.wells[0]),
           at = inside(h),
-          blade = picture.fit("plates", ours.left + ours.width * (lost / of), ours.top + ours.height / 2, field.top + field.height + 8);
+          blade = picture.fit("plates", ours.left + ours.width * (race.lost / race.of), ours.top + ours.height / 2, field.top + field.height + 8);
         if (!gives(h, blade(at.top + at.height / 2))) break;
       }
     else {
@@ -334,6 +339,7 @@ function measure() {
 }
 
 // ── scrolling moves the camera ─────────────────────────────────────────────
+let second = 0; // the second picture of a screen that stands still
 function scrolled() {
   if (!tops.length) return;
   const y = scrollY,
@@ -356,7 +362,7 @@ function scrolled() {
       else a.removeAttribute("aria-current");
     if (id() === "crawl" && !crawled) crawlFrom = performance.now();
     if (id() === "speed" || id() === "race")
-      book().then(
+      book(race).then(
         () => {
           if (quiet()) picture?.once();
         },
@@ -365,15 +371,20 @@ function scrolled() {
     if (id() === "cut") through();
     if (id() === "speed" && !rushed) {
       rushed = true;
-      run(3000).catch(() => {});
+      Promise.resolve(current)
+        .then(() => run(3000))
+        .catch(() => {}); // (whoever comes while the page still counts by itself gets a count of their own right behind it)
     }
     if (id() === "cold") ask().catch(() => {}); // (what the page says without asking stays there)
     if (frozen[id()]) picture?.text(frozen[id()]);
   }
-  if (calm) {
-    picture?.once();
-    picture?.once();
-  } // (twice: what a picture hands to the shaders, the veins of the crawl among it, is seen in the next one)
+  if (calm && picture) {
+    picture.once();
+    cancelAnimationFrame(second);
+    second = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => picture.once());
+    });
+  } // (and once more when the screen has come: until then the browser still says that nothing of it is seen, and the race would stand there without its cells. What a picture hands to the shaders, the veins of the crawl among it, is seen in the next one too)
 }
 /** What stands in the ice at which screen, and puts it there when that one is in front. */
 const frozen = { top: ROWS };
@@ -958,6 +969,7 @@ const bodies = autopsies.sites.map((a, i) => {
     b.addEventListener("click", () => {
       site = i;
       dissected();
+      if (quiet()) picture?.once(); // (a picture that stands still opens the ribs when it is drawn, and nobody else asks for it here)
     });
     $("#bodies").append(b);
     return b;
@@ -968,6 +980,7 @@ depths.forEach((b, i) =>
     if (i) drills ??= new Map((await json("drills.json")).sites.map((s) => [s.site, s]));
     deep = i;
     dissected();
+    if (quiet()) picture?.once();
   }),
 );
 function dissected() {
@@ -1042,7 +1055,8 @@ early[2].then((m) => {
   if (!opening.from) dissected();
 }); // (the logos are the larger file: nothing waits for them)
 
-// ── the race: the same 511 pages in the same order for every reader, one after the other, at the speed that was measured ──
+// ── the races: every one a run that was measured, played back at its own speed. The same 511 pages in the same order for every reader; one website of 575 pages, each crawler in the order in which
+// its pages came home; sixty front pages, and on each all that any of four programs names ──
 // The blade is our own place in it, like the line of the record in a swimming pool. Whoever is through lets its blood run to the left: how long the red is, is what it has lost. Then the clock
 // runs faster, and says so, until the slowest is home.
 const thread = $("#thread polyline"),
@@ -1051,40 +1065,126 @@ const thread = $("#thread polyline"),
   pacing = $("#pacing"),
   traced = { page: -1, next: 0, nth: 0, hand: false };
 const dash = { state: "waits", from: 0, clock: 0, was: 0, after: 0, back: 0, home: [] }; // waits, line (all go to the start), runs, done
-let benchmark, pagesOfRace; // (asked for one screen early: the addresses, and for each reader a sign and a time a page)
-const book = () =>
-  (benchmark ??= json("race.json").then(({ pages, readers: signs, show, took }) => {
-    const rows = signs.map((hex, p) => {
-        const right = [...hex]
-            .flatMap((x) => [...parseInt(x, 16).toString(2).padStart(4, "0")])
-            .map(Number)
-            .slice(0, pages.length),
-          order = [...pages.keys()].sort((a, b) => right[a] - right[b] || a - b),
-          rest = [],
-          when = [],
-          sum = [0];
-        order.forEach((page, k) => {
-          rest[page] = k;
-        });
-        took[p].forEach((ms, i) => {
-          when.push((when[i - 1] ?? 0) + ms / 1000);
-          sum.push(sum[i] + right[i]);
-        });
-        return { right, order, rest, when, sum, took: when.at(-1) };
-      }),
-      by = pages.map((_, i) => rows.filter((r) => r.right[i]).length);
-    pagesOfRace = { pages, rows, by, show, last: Math.max(...rows.map((r) => r.took)) };
-    rows.forEach((r, p) => {
-      const n = of - r.sum.at(-1);
-      wells[p].replaceChildren(made("small", { textContent: `${n} lost` }));
-      wells[p].firstChild.style.left = `${(n / 512) * 100}%`;
+let pagesOfRace; // the race that is chosen: what each cell is, and for each lane where it is read and comes to rest, whether it is right, and when
+const signs = (hex, n) =>
+  [...hex]
+    .flatMap((x) => [...parseInt(x, 16).toString(2).padStart(4, "0")])
+    .map(Number)
+    .slice(0, n);
+/** A lane: `right` and `at` (the second) for each page, `order`, the pages as they came. */
+function lane(right, at, order, took) {
+  const slot = [],
+    rest = [],
+    sum = [0],
+    still = order.toSorted((a, b) => right[a] - right[b]); // (who has been through first stays in front)
+  order.forEach((page, k) => {
+    slot[page] = k;
+    sum.push(sum[k] + right[page]);
+  });
+  still.forEach((page, k) => {
+    rest[page] = k;
+  });
+  return { right, at, slot, rest, sum, still, when: order.map((page) => at[page]), took: took ?? at[order.at(-1)] };
+}
+const LASTS = 4; // (nobody's time was taken over the sixty websites: they go by in so many seconds)
+const KINDS = {
+  pages: {
+    file: "race.json",
+    clock: (t) => t.toFixed(1),
+    runs: "seconds, true speed",
+    ends: (last) => `seconds for Coldblood, ${figure(last)} for the last`,
+    small: (n) => `${n} lost`,
+    read({ pages, readers, show, took }) {
+      const order = [...pages.keys()];
+      return {
+        show,
+        rows: readers.map((hex, p) => {
+          let sum = 0;
+          return lane(signs(hex, pages.length), took[p].map((ms) => (sum += ms / 1000)), order);
+        }),
+        says(page, rows, name) {
+          const n = rows.filter((r) => r.right[page]).length,
+            those = (right) => name.filter((_, p) => rows[p].right[page] === right),
+            few = n * 2 > rows.length ? those(0) : those(1),
+            list = few.length > 3 ? "" : and(few);
+          return [`${n} of ${rows.length}`, ` read ${short(pages[page])}${!list ? "" : n * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`]; // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
+        },
+      };
+    },
+    numbers: (r, n, t) => [String(r.sum[n]), seconds(t < r.took ? Math.max(0, t) : r.took)],
+  },
+  site: {
+    file: "race-site.json",
+    clock: (t) => t.toFixed(1),
+    runs: "seconds, true speed",
+    ends: (last) => `seconds for Coldblood, ${figure(last)} for the last`,
+    small: () => "raw HTML",
+    read({ pages, lanes, came }) {
+      return {
+        show: pages.flatMap((p, i) => (/^library\/[a-z]+$/.test(p) ? [i] : [])),
+        rows: lanes.map(({ text, seconds: took }, p) => {
+          const at = Array(pages.length).fill(1e9),
+            first = came[p].map(([page, ms]) => ((at[page] = ms / 1000), page)),
+            order = [...first, ...[...pages.keys()].filter((i) => at[i] === 1e9)]; // (a page that never came has its place at the end, and stays dark)
+          return lane(Array(pages.length).fill(Number(text)), at, order, took);
+        }),
+        says(page, rows, name) {
+          const t = (p) => (rows[p].at[page] < 1e8 ? seconds(rows[p].at[page]) : "never"),
+            then = name.flatMap((x, p) => (["Firecrawl", "Scrapy", "Crawl4AI"].includes(x) && name.indexOf(x) === p ? [`${x} ${t(p)}`] : []));
+          return [short(pages[page]), ` is home after ${t(0)}, with ${and(then)}`];
+        },
+      };
+    },
+    numbers: (r, n, t) => [seconds(t < r.took ? Math.max(0, t) : r.took).slice(0, -2), String(n)],
+  },
+  stack: {
+    file: "race-stack.json",
+    clock: (t, sites) => String(Math.max(0, Math.min(sites, Math.ceil((t / LASTS) * sites)))),
+    runs: "websites, one after the other",
+    ends: (_, n) => `websites, ${n} products named in all`,
+    small: (n) => `${n} missed`,
+    read({ sites, products, finds, readers }) {
+      const order = [...finds.keys()],
+        on = finds.map(([, i]) => i),
+        many = on.map((i) => on.filter((x) => x === i).length),
+        at = on.map((i, k) => ((i + (k - on.indexOf(i) + 1) / many[k]) / sites) * LASTS);
+      return {
+        sites,
+        show: order.filter((k) => ["WordPress", "Cloudflare", "Shopify", "Google Analytics", "Google Tag Manager", "jQuery", "React", "Next.js", "Stripe", "Sentry", "WooCommerce", "Klaviyo", "nginx", "Yoast SEO", "Meta Pixel", "Google Fonts"].includes(products[finds[k][0]])),
+        rows: readers.map((hex) => lane(signs(hex, finds.length), at, order)),
+        says(k, rows, name) {
+          const has = name.filter((_, p) => rows[p].right[k]);
+          return [products[finds[k][0]], ` on website ${finds[k][1] + 1}: ${has.length === name.length ? "all four name it" : `named by ${and(has)}${has.length === 1 ? " alone" : ""}`}`];
+        },
+      };
+    },
+    numbers: (r, n) => [String(r.sum[n]), `${Math.round((100 * r.sum[n]) / r.right.length)} %`],
+  },
+};
+const and = (list) => list.join(", ").replace(/, ([^,]*)$/, " and $1"),
+  short = (s) => (s.length > 60 ? `${s.slice(0, 58)}…` : s);
+/** What was measured in a race. The first is asked for one screen early, the others when somebody chooses them. */
+const book = (r) =>
+  (r.asked ??= json(KINDS[r.id].file).then((file) => {
+    const kind = KINDS[r.id],
+      data = kind.read(file);
+    r.data = { ...data, kind, last: Math.max(...data.rows.map((x) => x.took)) };
+    data.rows.forEach(({ right, sum }, p) => {
+      const n = right.length - sum.at(-1);
+      if (!n) return;
+      const all = n === right.length;
+      r.wells[p].replaceChildren(made("small", { textContent: kind.small(n), className: all ? "all" : "" }));
+      r.wells[p].firstChild.style.left = all ? "calc(100% + 4px)" : `${(n / r.places) * 100}%`;
     }); // (at the end of the red, once all are home)
-    picture?.tray.load(rows);
+  })).then(() => {
+    if (race !== r || pagesOfRace === r.data) return; // (somebody has chosen another one meanwhile)
+    pagesOfRace = r.data;
+    picture?.tray.load(r.data.rows, r.places);
     if (picture && !quiet()) {
       tally(-1);
-      say(pacing, "seconds, true speed");
+      say(pacing, r.data.kind.runs);
     } // (what the page says without the race is its end)
-  }));
+  });
 const seconds = (t) => `${t < 9.95 ? t.toFixed(1) : figure(t)} s`;
 /** How many pages a reader has behind it. */
 function behind({ when }, t) {
@@ -1099,33 +1199,34 @@ function behind({ when }, t) {
 }
 /** What stands beside the lanes at a moment of the race. */
 function tally(t) {
-  const { rows } = pagesOfRace,
+  const { rows, kind, sites } = pagesOfRace,
     read = rows.map((r) => behind(r, t)),
     most = Math.max(1, ...rows.map((r, p) => r.sum[read[p]]));
-  say(clock, Math.max(0, t).toFixed(1));
+  say(clock, kind.clock(Math.max(0, t), sites));
   rows.forEach((r, p) => {
     const n = read[p],
-      { right, time } = runners[p];
-    say(right, String(r.sum[n]));
-    say(time, seconds(n < of ? Math.max(0, t) : r.took));
-    right.classList.toggle("first", r.sum[n] === most); // (whoever has the most pages right at this moment)
-    time.classList.toggle("on", n < of);
+      { right, time } = race.runners[p],
+      [large, little] = kind.numbers(r, n, t);
+    say(right, large);
+    say(time, little);
+    right.classList.toggle("first", race.id === "site" ? !p : r.sum[n] === most); // (whoever has the most at this moment; of the crawlers ours, the first one home with clean text)
+    time.classList.toggle("on", t < r.took);
   });
 }
 /** All are home: the clock goes back to what ours took, for that is the number to take along, and says how long the last one needed. */
 function homeward(now) {
-  const { rows, last } = pagesOfRace,
+  const { rows, last, kind, sites } = pagesOfRace,
     k = Math.min(1, (now - dash.back) / 800),
     done = 1 - (1 - k) ** 3;
-  say(clock, (last * (1 - done) + rows[0].took * done).toFixed(1));
-  say(pacing, `seconds for Coldblood, ${figure(last)} for the last`);
+  say(clock, kind.clock(last * (1 - done) + rows[0].took * done, sites));
+  say(pacing, kind.ends(last, rows[0].right.length));
   if (k === 1) dash.back = 0;
 }
 function raced(now) {
   if (!pagesOfRace) return;
   const { rows, last } = pagesOfRace,
     u = picture.tray.uniforms,
-    ours = wells[0].getBoundingClientRect(),
+    ours = race.wells[0].getBoundingClientRect(),
     us = rows[0].took,
     y = ours.top + ours.height / 2,
     line = (k) => picture.follow(picture.under(ours.left + ours.width * k, y) - picture.rest, 45),
@@ -1138,7 +1239,7 @@ function raced(now) {
       homeward(Infinity);
       $("#again").hidden = true;
     }
-    $("#field").classList.add("home");
+    race.field.classList.add("home");
     u.uClock.value = 1e6;
     return void u.uRest.value.fill(1);
   }
@@ -1167,14 +1268,11 @@ function raced(now) {
       first = Math.min(1, lasts / (slow * far));
     dash.clock = k ? slow * Math.exp(far * (first * k + (1 - first) * k * k * (3 - 2 * k))) : t;
     const speed = (dash.clock * far * (first + (1 - first) * 6 * k * (1 - k))) / lasts;
-    say(
-      pacing,
-      k === 1 ? "seconds, one page at a time" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : "seconds, true speed",
-    );
+    say(pacing, k && k < 1 && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : pagesOfRace.kind.runs);
     if (dash.clock < us) {
       const n = behind(rows[0], dash.clock),
         a = rows[0].when[n - 1] ?? 0;
-      if (broad.matches) line((n + (dash.clock - a) / (rows[0].when[n] - a || 1)) / 512);
+      if (broad.matches) line((n + (dash.clock - a) / (rows[0].when[n] - a || 1)) / race.places);
     } else picture.letGo(3);
     rows.forEach((r, p) => {
       if (dash.clock >= r.took) u.uRest.value[p] = Math.min(1, (now - (dash.home[p] ??= now)) / 1150);
@@ -1183,7 +1281,7 @@ function raced(now) {
       dash.state = "done";
       dash.back = now;
       traced.next = now + 1600;
-      $("#field").classList.add("home");
+      race.field.classList.add("home");
     }
   }
   if (dash.state !== "done" || before !== dash.clock) tally(dash.clock);
@@ -1196,8 +1294,8 @@ function raced(now) {
 function restart(now = performance.now()) {
   if (!pagesOfRace || !picture) return;
   Object.assign(dash, { state: "line", from: dash.state === "waits" ? now + 400 : now, was: dash.clock, back: 0 }); // (the first time a moment more, until the eye has found the lanes)
-  $("#field").classList.remove("home");
-  say(pacing, "seconds, true speed");
+  race.field.classList.remove("home");
+  say(pacing, pagesOfRace.kind.runs);
   traced.page = -1;
   picture.tray.mark(-9);
   thread.setAttribute("points", "");
@@ -1207,31 +1305,64 @@ $("#again").addEventListener("click", () => {
   if (quiet()) return;
   restart();
 });
+/** Another race: its lanes, its words and its headline take the place of the last one's, and it begins at once. */
+function choose_race(id) {
+  const next = races.find((r) => r.id === id);
+  if (next === race) return quiet() ? undefined : restart();
+  race.field.classList.remove("home", "traced");
+  race = next;
+  for (const e of all("#race [data-race]")) e.hidden = e.dataset.race !== id;
+  for (const b of $("#races").children) b.setAttribute("aria-pressed", b.value === id);
+  const h = $("#h-race"),
+    title = race.field.dataset.title;
+  h.setAttribute("aria-label", title);
+  for (const half of picture ? h.children : [h]) half.textContent = title;
+  traced.page = -1;
+  traced.hand = false;
+  thread.setAttribute("points", "");
+  which.replaceChildren();
+  pagesOfRace = undefined;
+  Object.assign(dash, { state: "loads", clock: 0, was: 0, after: 0, back: 0, home: [] });
+  if (picture) {
+    picture.tray.mark(-9);
+    picture.tray.uniforms.uClock.value = -1;
+    picture.tray.uniforms.uRest.value.fill(0);
+  }
+  measure();
+  book(next).then(
+    () => {
+      if (race !== next) return;
+      if (!picture) {
+        tally(pagesOfRace.last + 0.01);
+        homeward(Infinity);
+      } else if (quiet()) {
+        dash.state = "waits";
+        picture.once();
+        picture.once();
+      } else restart();
+    },
+    () => {},
+  ); // (without its file the end of the race stands there, as the HTML has it)
+}
+for (const b of $("#races").children) b.addEventListener("click", () => choose_race(b.value));
 /** Where a page stands in a lane, once all are home, in the box of all lanes. */
 function cellAt(row, k) {
-  const e = wells[row],
-    across = picture.tray.across,
-    deep = 512 / across,
+  const e = race.wells[row],
+    { across, deep } = picture.tray,
     d = e.offsetWidth / across,
     col = Math.floor((k + 0.5) / deep);
   return [e.offsetLeft + (col + 0.5) * d, e.offsetTop + (k - col * deep + 0.5) * d];
 }
-// Whoever points at a cell sees which page it is and where it stands in every lane, lost or right. While nobody does, documentation on which the readers disagree comes in turn.
+// Whoever points at a cell sees what it is and where it stands in every lane, lost or right. While nobody does, some that are worth a look come in turn.
 function trace(page, once = false) {
   if (page === traced.page && !once) return;
-  const { pages, rows, by } = pagesOfRace,
+  const { rows, says } = pagesOfRace,
     at = rows.map((r, p) => cellAt(p, r.rest[page])),
     end = at.at(-1)[0];
   traced.page = page;
   picture.tray.mark(page);
-  const those = (right) => runners.filter((_, p) => rows[p].right[page] === right).map((r) => r.name),
-    few = by[page] * 2 > rows.length ? those(0) : those(1),
-    list = few.length > 3 ? "" : few.join(", ").replace(/, ([^,]*)$/, " and $1"),
-    place = pages[page].length > 60 ? `${pages[page].slice(0, 58)}…` : pages[page];
-  which.replaceChildren(
-    made("b", { textContent: `${by[page]} of ${rows.length}` }),
-    ` read ${place}${!list ? "" : by[page] * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`,
-  ); // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
+  const [name, rest] = says(page, rows, race.runners.map((r) => r.name));
+  which.replaceChildren(made("b", { textContent: name }), rest);
   which.style.transform = `translateX(${Math.max(0, Math.min(which.parentElement.offsetWidth - which.offsetWidth, end - 6)).toFixed(0)}px)`;
   thread.setAttribute(
     "points",
@@ -1244,23 +1375,26 @@ function trace(page, once = false) {
 }
 const point = (e) => {
   const box = e.target.closest("i"),
-    p = wells.indexOf(box);
+    p = race.wells.indexOf(box);
   if (p < 0 || !picture || !pagesOfRace || dash.state !== "done") return;
   const r = box.getBoundingClientRect(),
-    across = picture.tray.across,
-    deep = 512 / across,
+    { across, deep } = picture.tray,
     d = r.width / across,
     k = Math.floor((e.clientX - r.left) / d) * deep + Math.min(deep - 1, Math.max(0, Math.floor((e.clientY - r.top) / d))),
-    page = pagesOfRace.rows[p].order[k];
+    page = pagesOfRace.rows[p].still[k];
   if (page === undefined) return;
   traced.hand = true;
+  race.field.classList.add("traced");
   trace(page);
 };
-for (const on of ["pointermove", "pointerdown"]) $("#field").addEventListener(on, point, { passive: true });
-$("#field").addEventListener("pointerleave", () => {
-  traced.hand = false;
-  traced.next = performance.now() + 2600;
-});
+for (const { field } of races) {
+  for (const on of ["pointermove", "pointerdown"]) field.addEventListener(on, point, { passive: true });
+  field.addEventListener("pointerleave", () => {
+    traced.hand = false;
+    field.classList.remove("traced");
+    traced.next = performance.now() + 2600;
+  });
+}
 function follow(now) {
   if (!pagesOfRace || dash.state !== "done" || traced.hand || now < traced.next || (quiet() && traced.page >= 0)) return;
   const { show } = pagesOfRace;
@@ -1273,8 +1407,7 @@ function follow(now) {
 const has = Math.min(small ? 4 : 32, navigator.hardwareConcurrency || 4),
   threads = Math.max(1, has - Math.max(1, Math.round(has / 8))); // (an eighth stays free: the picture and whatever else runs on this computer)
 const per = Math.ceil(14 / threads),
-  rows = threads * per,
-  WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen"];
+  rows = threads * per;
 const track = $("#cores"),
   did = Array(threads).fill(0),
   went = Array(threads).fill(0),
@@ -1539,7 +1672,7 @@ async function ask() {
 }
 
 // ── each picture ───────────────────────────────────────────────────────────
-const race = $("#race"),
+const arena = $("#race"),
   shows = (section) => {
     const r = section.getBoundingClientRect();
     return r.bottom > 0 && r.top < innerHeight ? Number(getComputedStyle(section.firstElementChild).opacity) : 0;
@@ -1555,7 +1688,7 @@ function frame(now) {
       led(now)
         ? mouse.y
         : id() === "race" && dash.state === "line" && now - dash.from > 380
-          ? wells[0].getBoundingClientRect().top
+          ? race.wells[0].getBoundingClientRect().top
           : undefined,
     ); // (in the race a light on the line is the signal)
   cutThrough();
@@ -1592,13 +1725,13 @@ function frame(now) {
     }
     ops.draw(passed);
   }
-  const seen = shows(race),
+  const seen = shows(arena),
     u = picture.tray.uniforms;
   if (seen > 0.01) raced(now);
   u.uSeen.value = seen;
   u.uHand.value.set(mouse.x, mouse.y);
   u.uNear.value += ((id() === "race" && mouse.x >= 0 ? 1 : 0) - u.uNear.value) * Math.min(1, passed * 8);
-  picture.tray.put(seen > 0.01 ? wells.map((e) => e.getBoundingClientRect()) : [], ...picture.room);
+  picture.tray.put(seen > 0.01 && pagesOfRace ? race.wells.map((e) => e.getBoundingClientRect()) : [], ...picture.room);
   if (id() === "race") follow(now);
 }
 new ResizeObserver(measure).observe($("main"));
@@ -1624,8 +1757,8 @@ let crew = [],
 const rates = all("[data-rate]"),
   means = all("[data-means]");
 const lasts = (s) =>
-  s < 1
-    ? `${s.toFixed(2)} s`
+  s < 9.95
+    ? `${s.toFixed(s < 0.095 ? 2 : 1)} s`
     : s < 90
       ? `${Math.round(s)} s`
       : s < 5400
@@ -1633,10 +1766,15 @@ const lasts = (s) =>
         : s < 129_600
           ? `${(s / 3600).toFixed(1)} hours`
           : `${(s / 86_400).toFixed(1)} days`;
-/** The speed, everywhere it is said, and what it means. */
-function says(rate) {
+/** The speed, everywhere it is said: of this moment, and of the run so far, in a sentence and in what it means. */
+const counted = $("#bench-says");
+function says(rate, n, size, ms) {
   for (const r of rates) say(r, figure(rate));
-  for (const m of means) say(m, lasts(Number(m.dataset.means) / rate));
+  for (const m of means) say(m, lasts((Number(m.dataset.means) * ms) / n / 1000));
+  say(
+    counted,
+    `${figure(n)} pages in ${(ms / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / ms / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. One streak is ${pack} ${pack === 1 ? "page" : "pages"}.`,
+  );
 }
 const gather = () =>
   (ready ??= (async () => {
@@ -1665,7 +1803,7 @@ async function reads(ms) {
       rate = ((n - before) / Math.max(1, now - t)) * 1000;
     recent.push([now, n]);
     while (recent.length > 2 && now - recent[0][0] > 700) recent.shift();
-    if (n) says(rate);
+    if (n) says(rate, n, size, now - t0);
     pushed = Math.min(0.6, rate / 3500); // (faster, and what is red would flicker)
     requestAnimationFrame(show);
   };
@@ -1684,7 +1822,6 @@ async function reads(ms) {
   if (picture) picture.busy = false;
   const took = performance.now() - t0;
   pace = mine.map((k) => (k / took) * 1000);
-  says((n / took) * 1000);
   if (picture) {
     swift();
     scrolled();
@@ -1693,8 +1830,7 @@ async function reads(ms) {
   pushed = 0;
   if (!spoken) pack = Math.max(1, Math.round(((n / took) * 1000) / rows / 15));
   spoken = true;
-  $("#bench-says").textContent =
-    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. ${per > 1 ? `Each thread has ${WORDS[per]} lanes` : "Each lane is a thread"}, a streak is ${pack > 1 ? `${WORDS[pack] ?? pack} pages` : "one page"}.`;
+  says((n / took) * 1000, n, size, took);
 }
 $("#go").addEventListener("click", async (e) => {
   const b = e.currentTarget;
@@ -1757,7 +1893,7 @@ const EXAMPLES = [
     name: "A crypto standard, PDF",
     file: "fips203.pdf",
     says: "NIST FIPS 203, PDF",
-    more: "olmOCR-bench: 75.6 of 100. bloodparse, whose reader is in it, 74.0.",
+    more: "olmOCR-bench, 236 unseen pages with text: 80.0 of 100. bloodparse, whose reader is in it, 73.0.",
     raw: (t) => t.indexOf("stream"),
     out: (t) => t.search(/^Table 2\. .*\n\|/m),
   },

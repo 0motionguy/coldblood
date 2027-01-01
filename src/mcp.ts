@@ -37,6 +37,7 @@ type Tool = {
   fields: Record<string, Field>;
   /** What it cannot do without; the address when nothing is said. */ needs?: string[];
   output?: object;
+  acts?: boolean;
 };
 
 const str = (description: string): Field => ({ type: "string", description }),
@@ -53,41 +54,53 @@ const shape = (properties: Record<string, object>) => ({
   found = many(shape({ value: text, page: text }));
 /** An agent with many tools sees only their names and these words until it looks one up. */
 const FOR =
-  "Coldblood reads the public web from this computer, free and without a key. Use it to get a web page, an online PDF or an Office file as clean Markdown (read_page), to read a whole website or its documentation (crawl_site), to find out what a site is built with: framework, hosting, analytics, payments, mail and DNS (inspect_site), how it gets its data: the API addresses its programs ask, WebSockets, libraries, routes (drill_site), and who stands behind it: e-mail, phone, address, people (find_contacts). It needs an address: it does not search the web.";
+  "Read the public web locally without a key. Give a URL. Web search is unavailable. read_page reads a web page, PDF, Office file or picture. crawl_site reads a website. inspect_site reports what it is built with. drill_site describes your site's API requests and libraries. find_contacts cites public contact details.";
 const USES =
-  " What a page shows only after a click, a filter or a search: open it with open_page, then press, type, choose and scroll in it with use_page.";
+  " For interactive pages, call open_page then use_page.";
+
+const reading = {
+  links: { type: "boolean", description: "Keep link URLs", default: true },
+  sharp: { type: "boolean", description: "Reduce article clutter", default: false },
+  foot: { type: "boolean", description: "Include hours and contact details from headers and footers", default: false },
+} as const;
 
 /** What the tools are and take. What they do stands in work.ts, under the same names. */
 const toolsOf = (here: Here): Tool[] => [
   {
     name: "read_page",
     title: "Read a web page or document",
-    description: `Read a web page, a PDF (a scanned one too), an Office file (Word, Excel, PowerPoint, OpenDocument, EPUB, CSV) or the print on a picture by its URL as clean Markdown: text, tables, code and numbers stay, menus, ads and cookie notices go. For fetching, scraping, quoting or summing up one page.${here.browser ? " Pages made by scripts are opened in the browser on this computer." : ""} For a long text, ask again with \`from\`.`,
+    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
     fields: {
-      url: str("The address of the page or document"),
-      from: { type: "integer", description: "Start at this letter of the text", default: 0, minimum: 0 },
-      max_chars: num("How many letters at most", 40_000, 400_000),
-      links: { type: "boolean", description: "Keep the addresses of links", default: true },
+      url: str("Page or document URL"),
+      from: { type: "integer", description: "Starting character offset", default: 0, minimum: 0 },
+      max_chars: num("Maximum characters", 40_000, 400_000),
+      ...reading,
+      look: {
+        type: "boolean",
+        description: "PDFs only: also read the pictures in the text. Use when a table or figure is missing or words are garbled; 1+ s per picture",
+        default: false,
+      },
     },
   },
   {
     name: "crawl_site",
     title: "Crawl a website",
-    description: `Crawl a website: many of its pages in one go, found through its links (and its sitemap, when you start at the front page), each as clean Markdown. For documentation, a blog, a knowledge base; \`include\` keeps it in one part of the site, for example ["/docs"]. Obeys robots.txt and waits when the site asks for it.${here.goesOn ? " What does not fit into one answer comes when you call it again with `next`." : ""}`,
+    description: `Read website pages as Markdown via links and root sitemaps. Respects robots.txt and rate limits.${here.goesOn ? " Continue with \`next\`." : ""}`,
     fields: {
-      url: str("Where to start"),
-      max_pages: num("How many pages at most", 10, here.pages),
-      include: list("Only addresses whose path holds one of these"),
-      exclude: list("None whose path holds one of these"),
-      max_chars_per_page: num("How many letters of each page", 8_000, 100_000),
-      ...(here.goesOn && { next: str("The word from the end of the last answer: gives the pages after it") }),
+      url: str("Starting URL"),
+      max_pages: num("Page limit", Math.min(10, here.pages), here.pages),
+      depth: { type: "integer", description: "Link depth, 0 for the start page", minimum: 0, default: 3 },
+      include: list("Keep paths containing any of these"),
+      exclude: list("Skip paths containing any of these"),
+      max_chars_per_page: num("Maximum characters per page", 8_000, 100_000),
+      ...reading,
+      ...(here.goesOn && { next: str("Continuation from the last answer") }),
     },
   },
   {
     name: "inspect_site",
     title: "What a website is built with",
-    description:
-      "Find out what a website is built with (its tech stack) and what its domain gives away: framework, site builder, hosting, CDN, analytics, payments, bot protection, mail provider, and the services proven in its DNS records. Every finding names the place where it was seen. Asks one page of the site.",
+    description: "Report evidence for your site's framework, hosting, CDN, analytics, payments, mail and DNS.",
     fields: { url: str("The website, for example stripe.com") },
     output: shape({
       url: text,
@@ -100,7 +113,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "drill_site",
     title: "How a website gets its data",
-    description: `Look into a website's own programs: the addresses they ask for data (API paths with their method, GraphQL questions, server functions), open lines (WebSockets, event streams), libraries with their versions, routes, how the site loads and what it keeps. Each finding names the program it was read in; none of the addresses is tried. For finding a site's API, technical research and integrations.${here.browser ? " With `live` the page is also opened in the browser on this computer: what it really asks for, and the names of the fields that come back." : ""}`,
+    description: `Summarize API addresses referenced by your site's scripts, GraphQL, WebSockets, event streams, library versions and routes. Cite sources without trying the listed addresses.${here.browser ? " Set live to include the browser visit." : ""}`,
     fields: {
       url: str("The website or one of its pages"),
       ...(here.browser && { live: { type: "boolean", description: "Also open the page in the browser and listen", default: false } }),
@@ -109,8 +122,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "find_contacts",
     title: "Who stands behind a website",
-    description:
-      "Find who stands behind a website: e-mail addresses, phone numbers, postal address and the people it names, each with the page it stands on, and its social profiles, out of its front, contact, about and legal pages.",
+    description: "Find published e-mail, phone, postal addresses, people and social profiles with source pages.",
     fields: { url: str("The website") },
     output: shape({
       url: text,
@@ -135,6 +147,7 @@ const toolsOf = (here: Here): Tool[] => [
         },
         {
           name: "use_page",
+          acts: true,
           title: "Use an open page",
           description:
             "Use a page that open_page has opened: up to five steps in one go, done in this order until one fails or another page opens. `press 12`; `type 5 words`, then `key Enter` to send a search; `choose 7 Price` in a list; `key Escape`; `scroll down` brings what only comes as one scrolls, for a list that goes on (what stands on the page you see without it), `scroll end` until nothing more comes; `wait words that will appear`; `open 12` or `open /path` on this website; `back`; `read 80` shows the page from line 80 on; `find words` shows the lines with these words; `rows 80 Price` puts the table from line 80 on in order by that column, the largest or newest first (`-Price`: the smallest). Gives back what was done and what is new on the page. It never signs in, buys, sends a message or writes anybody's details: such steps are refused. The page closes two minutes after the last step.",
@@ -160,10 +173,11 @@ const enc = new TextEncoder(),
   WORK = 2_000_000_000n;
 /** One agent at the sealed engine: what it says goes in, and out comes what is to be done, line by line (engine/mcp/door.blood says how they begin). */
 function openDoor(here: Here) {
-  const tools = toolsOf(here).map(({ name, title, description, fields, needs, output }) => ({
+  const tools = toolsOf(here).map(({ name, title, description, fields, needs, output, acts }) => ({
     name,
     title,
     description,
+    acts,
     input: { type: "object", properties: fields, required: needs ?? ["url"], additionalProperties: false },
     ...(output && { output }),
   }));
@@ -175,7 +189,7 @@ function openDoor(here: Here) {
     at = 0;
   const begin = (): void => {
     e = start<McpEngine>("mcp", 256 * 1024 * 1024, WORK);
-    at = e.blood_alloc((room = 1 << 20), 16) >>> 0;
+    at = e.blood_alloc((room = Math.max(32_768, spec.length)), 16) >>> 0;
     new Uint8Array(e.memory.buffer, at, room).set(spec);
     door = e.door_new(at, spec.length);
     if (!door) throw new Error("the engine for agents does not start");
@@ -203,8 +217,8 @@ function openDoor(here: Here) {
   begin();
   return {
     take: (line: string) => ask(line, (n) => e.door_take(door, at, room, n)),
-    give: (no: number, { text, data = "", wrong }: Said) =>
-      ask(text + data, (n) => e.door_give(door, at, room, n, data ? enc.encode(text).length : n, BigInt(no), +!!wrong)),
+    give: (no: number, { text, structured, wrong }: Said) =>
+      ask(text, (n) => e.door_give(door, at, room, n, structured ? 0 : n, BigInt(no), +!!wrong)),
     tell: (no: number, done: number, of: number, what: string) => ask(what, (n) => e.door_tell(door, at, room, n, BigInt(no), done, of)),
   };
 }
@@ -213,15 +227,14 @@ let brought: Promise<typeof import("./work.ts")> | undefined;
 const work = () => (brought ??= import("./work.ts"));
 
 /** What a tool has to say: a text, the same as JSON when there is some, or why it went wrong. */
-type Said = { text: string; data?: string; wrong?: boolean };
+type Said = { text: string; structured?: boolean; wrong?: boolean };
 /** A tool that the engine wants started. */
 type Wanted = { no: number; tool: string; with: Args };
 async function doing({ tool, with: args }: Wanted, o: Around, here: Here): Promise<Said> {
   try {
     const said = await (await work()).WORK[tool](args, o, here);
     if (typeof said === "string") return { text: said };
-    const data = JSON.stringify(said);
-    return { text: data, data };
+    return { text: JSON.stringify(said), structured: true };
   } catch (e) {
     return { text: String((e as Error)?.message ?? e), wrong: true }; // for the agent to read, so that it can try something else
   }

@@ -34,6 +34,7 @@ The text goes to standard output, remarks go to standard error, and the exit cod
 - "turned this reader away": the site refuses programs. Say so; do not try again in a loop.
 - "made by its scripts, and no browser was used": there is no Chrome, Edge, Brave or Chromium on this computer. COLDBLOOD_CHROME can name one. Any other end of that sentence says what became of the browser.
 - "read off it" or "read off a picture": the page is a scan or a photograph. Check a name or a figure that matters against the picture itself. Handwriting, and letters that are not Latin, it does not read.
+- A table or a diagram of a PDF is missing: it may be a picture. `--look` (`look: true` for the tool) reads the pictures among the text as well, and scans anew whose text is full of wrong letters. It takes a second or more for each.
 - "not looked at in time": a page that is a picture takes a second or two. `--timeout 120` reads more of them.
 - An address inside a private network is refused unless `--private` is given.
 

@@ -26,6 +26,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   --json                 everything that is known about a page, as JSON
   --no-links             leave the addresses of links out
   --sharp                less clutter: a small model, taught on pages marked by hand, goes over the content once more
+  --look                 of a PDF also what is written in its pictures (tables that are one), and scans anew; a second or more for each
   --foot                 also hours, phone, mail and address that stand only in a page's head or foot
   --no-browser           never open the browser on this computer
   --browser              open every page in it
@@ -46,52 +47,66 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
 const {
   values: v,
   positionals: [first, ...rest],
-} = parseArgs({
-  allowPositionals: true,
-  options: {
-    json: { type: "boolean" },
-    "no-links": { type: "boolean" },
-    foot: { type: "boolean" },
-    sharp: { type: "boolean" },
-    "no-browser": { type: "boolean" },
-    browser: { type: "boolean" },
-    private: { type: "boolean" },
-    timeout: { type: "string" },
-    max: { type: "string" },
-    depth: { type: "string" },
-    delay: { type: "string" },
-    "at-once": { type: "string" },
-    live: { type: "boolean" },
-    twice: { type: "boolean" },
-    files: { type: "string" },
-    want: { type: "string" },
-    turns: { type: "string" },
-    recipe: { type: "string" },
-    out: { type: "string" },
-    include: { type: "string", multiple: true },
-    exclude: { type: "string", multiple: true },
-    yes: { type: "boolean", short: "y" },
-    help: { type: "boolean", short: "h" },
-    version: { type: "boolean", short: "v" },
-  },
-});
+} = (() => {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        json: { type: "boolean" },
+        "no-links": { type: "boolean" },
+        foot: { type: "boolean" },
+        sharp: { type: "boolean" },
+        look: { type: "boolean" },
+        "no-browser": { type: "boolean" },
+        browser: { type: "boolean" },
+        private: { type: "boolean" },
+        timeout: { type: "string" },
+        max: { type: "string" },
+        depth: { type: "string" },
+        delay: { type: "string" },
+        "at-once": { type: "string" },
+        live: { type: "boolean" },
+        twice: { type: "boolean" },
+        files: { type: "string" },
+        want: { type: "string" },
+        turns: { type: "string" },
+        recipe: { type: "string" },
+        out: { type: "string" },
+        include: { type: "string", multiple: true },
+        exclude: { type: "string", multiple: true },
+        yes: { type: "boolean", short: "y" },
+        help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
+      },
+    });
+  } catch (e) {
+    return bad(`${(e as Error).message.split(". ")[0]} (--help lists all of them)`); // (what stands behind that is about writing programs)
+  }
+})();
 const number = (s: string | undefined) => (s === undefined ? undefined : Number(s) >= 0 ? Number(s) : bad(`not a number: ${s}`));
 function bad(why: string): never {
   console.error(`${NAME}: ${why}`);
   process.exit(2);
+}
+/** Git Bash on Windows turns "/docs" into a folder of its own before a program sees it, "C:/Program Files/Git/docs": no path of a website begins like that. */
+function inPath(part: string): string {
+  const meant = part.replace(/^[a-z]:\/(?:[^/]+\/)*?[^/]*(?:git|msys\d*|cygwin\d*)(?=\/)/i, "");
+  return /^[a-z]:\//i.test(meant) ? bad(`your shell made "${part}" of a part of an address: write it without its first slash`) : meant;
 }
 const options = {
   browser: v.browser ? "always" : v["no-browser"] ? "never" : "auto",
   private: v.private,
   foot: v.foot,
   sharp: v.sharp,
+  look: v.look,
   timeoutMs: v.timeout ? number(v.timeout)! * 1000 : undefined,
 } as const;
 /** Pages that are pictures take their time, and whoever waits sees how far it is: at a terminal in one line, in a pipe one word when it begins. */
 const looking = (done: number, of: number) => {
-  if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pages that are pictures are read, letter by letter`);
-  else if (!done) console.error(`${NAME}: ${of} pages are pictures and are read letter by letter, which takes a while`);
+  if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pictures are read, letter by letter`);
+  else if (!done) console.error(`${NAME}: ${of} pictures of print are read letter by letter, which takes a while`);
 };
+const json = (value: unknown) => JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined);
 const report = (a: Autopsy) => {
   const wide = Math.max(4, ...a.found.map((f) => f.name.length)),
     kinds = [...new Set(a.found.map((f) => f.kind))];
@@ -146,7 +161,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
         ),
       ),
       found = all.filter((a) => a !== undefined);
-    return console.log(v.json ? JSON.stringify(rest.length > 1 ? found : (found[0] ?? null), null, 2) : found.map(report).join("\n\n"));
+    return console.log(v.json ? json(rest.length > 1 ? found : (found[0] ?? null)) : found.map(report).join("\n\n"));
   }
   if (what === "drill") {
     if (!rest.length) bad("which website?");
@@ -154,7 +169,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     for (const [i, site] of rest.entries())
       try {
         const d = await drill(site, { ...options, live: v.live, twice: v.twice, files: number(v.files) });
-        console.log(`${i ? "\n" : ""}${v.json ? JSON.stringify(d, null, 2) : drillText(d)}`);
+        console.log(`${i ? "\n" : ""}${v.json ? json(d) : drillText(d)}`);
       } catch (e) {
         console.error(`${NAME}: ${(e as Error).message}`);
         process.exitCode = 1;
@@ -197,20 +212,21 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     }
     return;
   }
-  if (what === "contacts") return console.log(JSON.stringify(await contacts(rest[0] ?? bad("which website?"), options), null, 2));
+  if (what === "contacts") return console.log(json(await contacts(rest[0] ?? bad("which website?"), options)));
   if (what === "crawl") {
     if (v.out) mkdirSync(v.out, { recursive: true });
     // (written beside the crawl: one after the other, they held up what the site had answered meanwhile)
     const files: Promise<void>[] = [];
     let broke: Error | undefined;
-    const c = await crawl(rest[0] ?? bad("which website?"), {
+    const run = v.out ? (await import("./crawl.ts")).walk : crawl;
+    const c = await run(rest[0] ?? bad("which website?"), {
       ...options,
       max: number(v.max),
       depth: number(v.depth),
       delayMs: number(v.delay),
       atOnce: number(v["at-once"]),
-      include: v.include,
-      exclude: v.exclude,
+      include: v.include?.map(inPath),
+      exclude: v.exclude?.map(inPath),
       onPage(page, n) {
         if (broke) throw broke; // (a full disk: not one page more)
         console.error(`${String(n).padStart(4)}  ${page.url}  (${page.markdown.length} letters)`);
@@ -225,12 +241,12 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     });
     await Promise.all(files);
     if (broke) throw broke;
-    if (!v.out)
-      console.log(v.json ? JSON.stringify(c, null, 2) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
+    const total = "pages" in c ? c.pages.length : c.count;
+    if ("pages" in c) console.log(v.json ? json(c) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
     console.error(
-      `${c.pages.length} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
+      `${total} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
     );
-    if (!c.pages.length) process.exitCode = 1;
+    if (!total) process.exitCode = 1;
     return;
   }
   for (const [i, target] of [what, ...rest].entries()) {
@@ -240,7 +256,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
         () => looked && process.stderr.isTTY && process.stderr.write("\n"),
       );
       if (i) console.log("\n---\n");
-      console.log(v.json ? JSON.stringify(r, null, 2) : text(r));
+      console.log(v.json ? json(r) : text(r));
       for (const n of r.notes) console.error(`${NAME}: ${n}`);
     } catch (e) {
       console.error(`${NAME}: ${(e as Error).message}`);

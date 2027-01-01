@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findChrome, render } from "./chrome.ts";
-import { pdfAside, pictureAside, type Looking } from "./crew.ts";
+import { pdfAside, pictureAside, places, type Looking } from "./crew.ts";
 import { isPicture } from "./eyes.ts";
 import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
@@ -35,6 +35,8 @@ export type ReadOptions = {
   signal?: AbortSignal;
   /** A page of a PDF that is a picture takes a second or two, one full of small print more. Told before the first of them and after each: how many are read, and of how many. */
   onLook?: (done: number, of: number) => void;
+  /** Of a PDF also what is written in the pictures among its text, a table that somebody put in as a picture for one, and every scan anew, for the letters that lie under it may be bad. A second or more for each. */
+  look?: boolean;
   /** How long such pages are looked at, when that is longer than what is left of `timeoutMs`. (A file on this computer gets two minutes when no time is given at all.) */
   lookMs?: number;
 };
@@ -52,6 +54,8 @@ export type Result = Omit<Page, "kind"> & {
   html?: string;
 };
 
+// Each new browser context has processes of its own. Plain requests can keep going while a visit waits.
+const visits = places(20);
 /** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
 const A_PATH =
   /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|jpe?g|png|gif|webp|bmp|tiff?)$/i;
@@ -107,13 +111,17 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   // (429 is "too many", and then nobody asks again; but Vercel says it too when it wants to see a browser first)
   const enough = got?.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge";
   if (way === "always" || (chrome && !enough && (!s || s.wall || s.empty) && left() > 2_000)) {
+    const clock = visits.free() ? undefined : AbortSignal.timeout(Math.max(0, Math.ceil(left()))),
+      wait = clock && o.signal ? AbortSignal.any([clock, o.signal]) : clock;
     try {
-      const r = await render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }),
+      const r = await visits(() => render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }), wait),
         shown = seen(r.html, r.url, r.status, o);
       if (!shown.wall && (!s || s.wall || shown.letters > s.letters))
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes: [], ...(o.html && { html: r.html }) };
       tried = "the browser showed no more of it";
     } catch (e) {
+      if (o.signal?.aborted) throw new Problem("unreadable", "the browser read was called off");
+      if (clock?.aborted && e === clock.reason) e = new Problem("time", "there was no time left to open the page in the browser");
       if (!s) throw why ?? e;
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
@@ -177,12 +185,17 @@ async function pdf(
     ...(got.read < got.pages ? [`only ${got.read} of ${got.pages} pages were read`] : []),
     ...(got.seen
       ? [
-          `${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it, ${MAY_BE_WRONG}`,
+          `${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it${took(got)}, ${MAY_BE_WRONG}`,
+        ]
+      : []),
+    ...(got.pictures
+      ? [
+          `${got.pictures} ${got.pictures === 1 ? "picture among its text was" : "pictures among its text were"} read as well${took(got)}, ${MAY_BE_WRONG}`,
         ]
       : []),
     ...(got.unseen
       ? [
-          `${got.unseen} pages without letters were not looked at in time: they may be pictures, and more time reads more of them (--timeout, lookMs)`,
+          `${got.unseen} ${got.unseen === 1 ? "page that may be a picture was" : "pages that may be pictures were"} not looked at in time: more time reads more of them (--timeout, lookMs)`,
         ]
       : []),
     ...(got.text || got.unseen ? [] : ["this PDF holds no letters, and no print was found on its pictures"]),
@@ -191,6 +204,7 @@ async function pdf(
 }
 /** The letters of a PDF are read on this thread, its pictures on others. */
 const pdfHere = (file: Uint8Array, ms: number, o: Looking) => pdfAside(file, ms, o, true);
+const took = ({ lookedMs = 0 }: Pdf) => `, in ${(lookedMs / 1000).toFixed(1)} s`;
 const MAY_BE_WRONG = "so a letter or a figure here and there may be wrong";
 async function picture(
   body: Uint8Array,
@@ -231,19 +245,26 @@ function office(body: Uint8Array, what: OfficeKind, url: string, status: number,
   } catch (e) {
     throw new Problem("unreadable", `this document cannot be read: ${(e as Error).message}`);
   }
-  const long = got.markdown.length > MOST_LETTERS,
+  const text = got.markdown;
+  let keep = text.length;
+  if (keep > MOST_LETTERS) {
+    const line = text.lastIndexOf("\n", MOST_LETTERS);
+    keep = line >= MOST_LETTERS - 4096 ? line : MOST_LETTERS;
+    if (/[\ud800-\udbff]/.test(text[keep - 1])) keep--;
+  }
+  const long = keep < text.length,
     notes = [
       ...got.notes,
       ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
       ...(long
-        ? [`only the first ${MOST_LETTERS.toLocaleString("en-US")} of ${got.markdown.length.toLocaleString("en-US")} letters are here`]
+        ? [`only the first ${keep.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} letters are here`]
         : []),
       ...(got.markdown ? [] : ["this document holds no text"]),
     ];
   return {
     url,
     title: got.title || decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
-    markdown: long ? got.markdown.slice(0, got.markdown.lastIndexOf("\n", MOST_LETTERS)) : got.markdown,
+    markdown: text.slice(0, keep),
     links: [],
     meta: {},
     data: [],

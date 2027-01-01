@@ -91,7 +91,7 @@ const files = () => {
       .replace('id="ops-how"></p>', () => `id="ops-how">${how}</p>`);
   };
   // the lanes of the race, and what is said about them, come out of the race itself (sample/race.json, written by bench/race/lanes.mjs)
-  const { lanes, at: day, run, ran, quicker } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
+  const { lanes, at: day, run, ran, quicker, faster, level, blooded } = JSON.parse(readFileSync(at("site/sample/race.json"), "utf8")),
     NUMBER = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"],
     big = (s) => s[0].toUpperCase() + s.slice(1);
   const raced = (html) => {
@@ -100,19 +100,15 @@ const files = () => {
       most = Math.max(...lanes.map((l) => l.right)),
       named = (l) => (l.icon === "ibm" ? `<span class="unseen">${words(l.name)}</span>` : words(l.name)), // (that logo is the name)
       row = (l, i) =>
-        `<li${i ? "" : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
-      quick = others.filter((l) => l.seconds < ours.seconds).length,
-      better = others.filter((l) => l.right > ours.right).length;
+        `<li${i ? (l.tool.length > 16 ? ' class="long"' : "") : ' class="us"'} data-name="${words(l.tool && !/ /.test(l.tool) ? l.tool : l.name)}"><strong>${l.icon ? `<svg data-icon="${l.icon}"></svg>` : ""}${named(l)}</strong> <span>${l.call ? `<code>${words(l.call)}</code>` : words(l.tool)}</span> <i></i> <b${l.right === most ? ' class="first"' : ""}>${l.right}</b> <time>${l.seconds < 9.95 ? l.seconds.toFixed(1) : Math.round(l.seconds).toLocaleString("en")} s</time></li>`,
+      better = others.filter((l) => l.right > ours.right);
+    if (better.length) throw new Error(`the words on the page do not know that ${better[0].name} loses less`);
     return html
       .replace(
         /(<ol class="field"[^>]*aria-label=")\w+( readers[^>]*>)[^]*?(<\/ol>)/,
         (_, a, b, c) => `${a}${big(NUMBER[lanes.length])}${b}\n      ${lanes.map(row).join("\n      ")}\n    ${c}`,
       )
       .replaceAll("{{lanes}}", NUMBER[lanes.length])
-      .replaceAll(
-        "{{quick}}",
-        `${big(NUMBER[quick])} ${quick === 1 ? "rival is" : "rivals are"} quicker${quick ? `, and ${quick === 1 ? "loses" : "lose"} more` : ""}.${better ? ` ${big(NUMBER[better])} ${better === 1 ? "loses" : "lose"} less.` : ""}`,
-      )
       .replace('id="beside"></dl>', () => {
         // (on the same machine as the race: names one knows, the quickest first, each with a bar to the scale of ours)
         const second = ours.plain[2],
@@ -126,10 +122,39 @@ const files = () => {
       // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
       .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
       .replaceAll("{{ran}}", NUMBER[ran])
-      .replaceAll("{{quicker}}", `${big(NUMBER[quicker])} ${quicker === 1 ? "reader in Blood is" : "readers in Blood are"} quicker and ${quicker === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{blooded}}", NUMBER[blooded])
+      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{faster}}", `${big(faster.join(" and "))} ${faster.length === 1 ? "is" : "are"} quicker${level.length ? ` and ${level.join(" and ")} as quick` : ""}, and ${faster.length + level.length === 1 ? "loses" : faster.length + level.length === 2 ? "both lose" : "all lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
-      .replaceAll("{{plain}}", `${lanes[0].plain[0]} right, in ${lanes[0].plain[1].toFixed(1)} s`);
+      .replaceAll("{{plain}}", `${lanes[0].plain[0]}, in ${lanes[0].plain[1].toFixed(1)}&nbsp;s`);
+  };
+  // two more races to choose from, each out of its own file (bench/race-crawl/page.mjs, bench/stack.mjs)
+  const site = JSON.parse(readFileSync(at("site/sample/race-site.json"), "utf8")),
+    stack = JSON.parse(readFileSync(at("site/sample/race-stack.json"), "utf8")),
+    PROGRAMS = { coldblood: ["Coldblood", "autopsy", "blood"], httpx: ["httpx", "-td", "go"], webanalyze: ["webanalyze", "-crawl 0", "go"], whatweb: ["WhatWeb", "--aggression 1", "ruby"] };
+  const more = (html) => {
+    const lane = ({ name, tool, icon, code }, i, big, small, first) =>
+        `<li${i ? "" : ' class="us"'} data-name="${words(name)}"><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
+      took = (s) => (s < 9.95 ? s.toFixed(1) : String(Math.round(s))),
+      fill = (race, of, rows) => {
+        html = html.replace(new RegExp(`(<ol class="field" data-race="${race}"[^>]*data-of=")\\d+("[^>]*>)`), (_, a, b) => `${a}${of}${b}\n      ${rows.join("\n      ")}\n    `);
+      },
+      by = (id) => site.lanes.find((l) => l.id === id);
+    const [ours, ...others] = site.lanes;
+    if (others.some((l) => l.text && l.seconds <= ours.seconds)) throw new Error("the words on the page do not know that another crawler brings clean text first");
+    if (stack.lanes.some((l, i) => i && l.right >= stack.lanes[0].right)) throw new Error("the words on the page do not know that another program names more");
+    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, took(l.seconds), site.came[i].length, !i)));
+    fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
+    return html
+      .replaceAll("{{finds}}", String(stack.finds.length))
+      .replaceAll("{{stackday}}", stack.at)
+      .replaceAll("{{siteday}}", site.at)
+      .replaceAll("{{siterun}}", site.run)
+      .replaceAll("{{crawlers}}", NUMBER[site.crawlers])
+      .replaceAll("{{spider}}", (ours.seconds - by("spider").seconds).toFixed(1))
+      .replaceAll("{{fire16}}", by("firecrawl-blood").at16.toFixed(1))
+      .replaceAll("{{ours16}}", ours.at16.toFixed(1));
   };
   // the numbers of the crawl come out of the crawl itself
   const crawl = JSON.parse(readFileSync(at("site/sample/crawl.json"), "utf8")),
@@ -140,7 +165,7 @@ const files = () => {
     };
   writeFileSync(
     new URL("index.html", out),
-    drawn(raced(operated(readFileSync(at("site/index.html"), "utf8"))))
+    drawn(more(raced(operated(readFileSync(at("site/index.html"), "utf8")))))
       .replace("<!-- card -->\n", card && `${card}\n`)
       .replace(/(data-crawl="(\w+)">)[^<]*/g, (_, tag, what) => tag + told[what])
       .replace("{{engines}}", NUMBER[ENGINES.length])
