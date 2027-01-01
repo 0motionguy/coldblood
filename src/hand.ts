@@ -5,7 +5,7 @@ import { eyesOn, type Bare, type Eyes } from "./eyes.ts";
 import { readLetters } from "./pdf.ts";
 import { seen } from "./seen.ts";
 
-const { file, ms, look, coldblood } = workerData ?? {};
+const { file, ms, every, look, coldblood } = workerData ?? {};
 /** What a thread is asked that reads pictures: `find` the lines of a page, and hand it over when there are so many that it is worth the trouble; `read` some of them, on a page that another one handed over, if there is one; `tell` what all of them say. */
 export type Question = {
   find?: Bare | Uint8Array;
@@ -36,7 +36,7 @@ if (coldblood) {
   parentPort?.on("message", ({ id, html, url, status, o }) => parentPort!.postMessage({ id, said: seen(html, url, status, o) }));
 } else if (workerData) {
   useEngines({ paper: workerData.paper, pdf: workerData.pdf, eyes: workerData.eyes });
-  if (file) say(() => readLetters(file, ms));
+  if (file) say(() => readLetters(file, ms, every));
   if (look) {
     const eyes = eyesOn(look);
     parentPort!.on("message", (question: Question) => say(() => eyes((at) => pictures(at, question))));

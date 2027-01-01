@@ -59,6 +59,12 @@ const toolsOf = (here: Here): Tool[] => [
       from: { type: "integer", description: "Start at this letter of the text", default: 0, minimum: 0 },
       max_chars: num("How many letters at most", 40_000, 400_000),
       links: { type: "boolean", description: "Keep the addresses of links", default: true },
+      look: {
+        type: "boolean",
+        description:
+          "Of a PDF also read what is written in the pictures among its text. Worth it when a table or a figure that the text speaks of is missing, or when the text is full of wrong letters. A second or more for each picture",
+        default: false,
+      },
     },
   },
   {

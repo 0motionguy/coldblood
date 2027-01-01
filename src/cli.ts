@@ -25,6 +25,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   --json                 everything that is known about a page, as JSON
   --no-links             leave the addresses of links out
   --sharp                less clutter: a small model, taught on pages marked by hand, goes over the content once more
+  --look                 of a PDF also what is written in its pictures (tables that are one), and scans anew; a second or more for each
   --foot                 also hours, phone, mail and address that stand only in a page's head or foot
   --no-browser           never open the browser on this computer
   --browser              open every page in it
@@ -48,6 +49,7 @@ const {
     "no-links": { type: "boolean" },
     foot: { type: "boolean" },
     sharp: { type: "boolean" },
+    look: { type: "boolean" },
     "no-browser": { type: "boolean" },
     browser: { type: "boolean" },
     private: { type: "boolean" },
@@ -77,12 +79,13 @@ const options = {
   private: v.private,
   foot: v.foot,
   sharp: v.sharp,
+  look: v.look,
   timeoutMs: v.timeout ? number(v.timeout)! * 1000 : undefined,
 } as const;
 /** Pages that are pictures take their time, and whoever waits sees how far it is: at a terminal in one line, in a pipe one word when it begins. */
 const looking = (done: number, of: number) => {
-  if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pages that are pictures are read, letter by letter`);
-  else if (!done) console.error(`${NAME}: ${of} pages are pictures and are read letter by letter, which takes a while`);
+  if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pictures are read, letter by letter`);
+  else if (!done) console.error(`${NAME}: ${of} pictures of print are read letter by letter, which takes a while`);
 };
 const report = (a: Autopsy) => {
   const wide = Math.max(4, ...a.found.map((f) => f.name.length)),

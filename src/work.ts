@@ -14,15 +14,16 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${url}`,
+      key = `${here.private} ${!!a.look} ${url}`,
       before = a.from > 0 ? pages.get(key) : undefined, // (the next part is one of the same text, and a scan is not read twice)
       r =
         before ??
         (await read(url, {
           ...reach(o, here),
           pdf: pdfAside,
+          look: a.look,
           lookMs: here.soonMs,
-          onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
+          onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pictures are read, letter by letter`),
         }));
     if (!before && here.goesOn) keep(key, r, a.from + a.max_chars);
     return `${headOf(r)}\n\n${cut(a.links ? r.markdown : unlinked(r.markdown), a.from, a.max_chars, "ask again")}`;

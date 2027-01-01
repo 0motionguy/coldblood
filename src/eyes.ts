@@ -4,7 +4,7 @@ import { compiled, start, type Common } from "./engine.ts";
 
 type EyesEngine = Common & {
   eyes_open(nets: number, netsBytes: number, file: number, fileBytes: number): bigint;
-  eyes_page(reader: bigint, page: number, stamped: number): number;
+  eyes_page(reader: bigint, page: number, stamped: number, left: number, top: number, right: number, bottom: number): number;
   eyes_picture(reader: bigint, file: number, fileBytes: number): number;
   eyes_read(reader: bigint, from: number, step: number, out: number, outBytes: number): number;
   eyes_tell(reader: bigint, read: number, readBytes: number, out: number, outBytes: number): number;
@@ -38,8 +38,9 @@ const no = (why: string): never => {
   throw new Error(why);
 };
 
-/** A page of a PDF that is to be looked at, the first one is 0. It holds no letters; or it is `stamped`: a line of them stands on it, and a picture large enough to be a sheet that somebody scanned. */
-export type Bare = { page: number; stamped?: boolean };
+/** A page of a PDF that is to be looked at, the first one is 0. It holds no letters; or it is `stamped`: a line of them stands on it, and a picture large enough to be a sheet that somebody scanned. Or only a `part` of it is to be
+ * read, a picture among its text: left, top, right and bottom, in points from the upper left corner. */
+export type Bare = { page: number; stamped?: boolean; part?: number[] };
 /** A reader of pictures with one document in it. A page is read in three steps: its lines are found, they are read, each for itself, and what they say becomes Markdown. */
 export type Eyes = {
   /** Finds the lines of a page of the document, or of a picture; tells how many. */
@@ -75,7 +76,7 @@ function open(file: Uint8Array): Eyes {
       const n =
         work(() =>
           "page" in what
-            ? e.eyes_page(reader, what.page, Number(what.stamped ?? false))
+            ? e.eyes_page(reader, what.page, Number(what.stamped ?? false), ...((what.part ?? [0, 0, 0, 0]) as [number, number, number, number]))
             : given(what, (at) => e.eyes_picture(reader, at, what.length)),
         ) >>> 0;
       return n === UNREADABLE ? no("it is damaged, too large, or of a kind that is not known here") : n;

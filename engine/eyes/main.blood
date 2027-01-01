@@ -29,13 +29,14 @@ pub fn eyes_open(nets: [u8], file: [u8]) -> u64 {
 }
 
 /// Paints the page with the number `i`, the first one is 0, and finds its lines. Tells how many. `stamped`: it holds some letters, and is to be read only when it is a scanned sheet beside them.
+/// The four edges are those of a picture on it, in points from the upper left corner, when only that is to be read; else they are 0.
 @export("eyes_page")
-pub fn eyes_page(reader: u64, i: u32, stamped: u32) -> u32 {
+pub fn eyes_page(reader: u64, i: u32, stamped: u32, left: u32, top: u32, right: u32, bottom: u32) -> u32 {
     let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
     let t = move r
     let laid: Result<Option<sheet.Laid>, bpypdf.Error> = try {
         if i.to_u64() >= t.doc.pages.len() { fail bpypdf.Error.Argument("there is no such page") }
-        sheet.page_laid(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()], stamped != 0)?
+        sheet.page_laid(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()], stamped != 0, sheet.Part { left, top, right, bottom })?
     }
     keep(reader, move t, move laid)
 }
