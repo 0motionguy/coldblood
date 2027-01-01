@@ -1320,11 +1320,11 @@ function raced(now) {
       home = race.id !== "stack" && dash.clock >= us;
     if (home && before < us) {
       const { right, time } = race.runners[0];
-      for (const e of [right, time]) e.animate([{ scale: 1.5 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+      for (const e of [right, time]) e.animate([{ scale: 1.25 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
       stands();
       scrolled();
     } // (the one moment the race is about)
-    say(pacing, k === 1 && last > slow ? "seconds, and everybody is done" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : home ? "seconds: Coldblood is done" : pagesOfRace.kind.runs);
+    say(pacing, k === 1 && last > slow ? "seconds, and everybody is done" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : home ? "seconds: Coldblood is\u00a0done" : pagesOfRace.kind.runs);
     if (dash.clock < us) {
       const n = behind(rows[0], dash.clock),
         a = rows[0].when[n - 1] ?? 0;
