@@ -27,7 +27,7 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 ...
 ```
 
-288 KB of HTML, 25 KB of text, in 4 ms.
+288 KB of HTML, 25 KB of text, in 5 ms.
 
 <!-- glance -->
 ## At a glance
@@ -60,10 +60,10 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 
 | Page | In | Out | |
 |---|---:|---:|---:|
-| CISA, exploited vulnerabilities | 288 KB | 25 KB | 4 ms |
-| arXiv, a day of AI papers | 1,177 KB | 861 KB | 26 ms |
-| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
-| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
+| CISA, exploited vulnerabilities | 288 KB | 25 KB | 5 ms |
+| arXiv, a day of AI papers | 1,177 KB | 861 KB | 19 ms |
+| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 64 ms |
+| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 61 ms |
 
 **A whole website:** docs.python.org itself, 400 pages, in 2.2 s from [one of GitHub's machines](https://github.com/0motionguy/coldblood/actions/runs/53119635819). And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53120021315) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 

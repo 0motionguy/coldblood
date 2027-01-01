@@ -12,11 +12,11 @@ One core, best and middle of seven runs, without the time it takes to fetch the 
 
 | Page | In | Out | Best | Middle |
 |---|---:|---:|---:|---:|
-| EPA, how greenhouse gases are counted | 128 KB | 64 KB | 4.6 ms | 5.1 ms |
-| CISA, exploited vulnerabilities | 288 KB | 25 KB | 4.2 ms | 5.1 ms |
-| arXiv, a day of AI papers | 1,177 KB | 861 KB | 25.8 ms | 29.2 ms |
-| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79.3 ms | 86.1 ms |
-| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82.3 ms | 95.6 ms |
+| EPA, how greenhouse gases are counted | 128 KB | 64 KB | 3.2 ms | 3.5 ms |
+| CISA, exploited vulnerabilities | 288 KB | 25 KB | 5.2 ms | 6.8 ms |
+| arXiv, a day of AI papers | 1,177 KB | 861 KB | 19.3 ms | 20.0 ms |
+| Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 61.1 ms | 63.7 ms |
+| NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 64.2 ms | 68.1 ms |
 
 Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
 
