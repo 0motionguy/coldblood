@@ -35,9 +35,11 @@ if(fork) {
   if(!code.includes('Math.min(3, most)'))throw new Error('Check prewarm expression');
   cpSync('dist','dist-one',{recursive:true});
   writeFileSync('dist-one/crew.js',code.replace('Math.min(3, most)','Math.min(1, most)'));
+  cpSync('dist','dist-cold',{recursive:true});
+  writeFileSync('dist-cold/crew.js',code.replace('Math.min(3, most)','0'));
   for(const [kind,limit] of [['short',16],['chain',1],['fan',4],['fan',16]]){
-    const results={'dist':[],'dist-one':[]};
-    for(let i=0;i<4;i++) for(const d of i%2?['dist-one','dist']:['dist','dist-one']){
+    const results={'dist':[],'dist-one':[],'dist-cold':[]};
+    for(let i=0;i<4;i++) for(const d of i%2?['dist-cold','dist-one','dist']:['dist','dist-one','dist-cold']){
       const r=spawnSync(process.execPath,[process.argv[1],d,kind,String(limit)],{encoding:'utf8',timeout:30000});
       if(r.status)throw new Error(r.stderr);
       results[d].push(JSON.parse(r.stdout));

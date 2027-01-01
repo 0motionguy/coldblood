@@ -305,7 +305,8 @@ export async function render(
       requests = 0,
       bytes = 0,
       second = false; // loaded: when
-    const pending = new Set<string>(),
+    const dataMs = 3_000,
+      pending = new Set<string>(),
       answers: Promise<void>[] = [],
       told = (id: string) => o.talk?.find((x) => x.id === id);
     const listen = (kind: Heard["kind"], id: string, url: string, method = "GET", with_: Record<string, string> = {}) => {
@@ -347,6 +348,7 @@ export async function render(
         if (
           !o.act &&
           p.frameId === targetId &&
+          (!loaded || performance.now() - loaded < dataMs) &&
           (!DEAF.test(URL.parse(p.request.url)?.hostname ?? "") || DEAF.test(URL.parse(p.documentURL)?.hostname ?? ""))
         ) {
           pending.add(p.requestId);
@@ -406,9 +408,8 @@ export async function render(
           result = await within(ask("Runtime.evaluate", { expression, returnByValue: true }, 0), until),
           [now, scripts] = result?.result?.value ?? [0, 0],
           since = performance.now() - loaded;
-        const waitForData = since < 3_000,
-          busy = waitForData && (pending.size || changes !== reading);
-        calm = loaded && now === before && now > 0 && (!waitForData || reading === last) ? calm + 1 : 0;
+        const busy = changes !== reading || (pending.size > 0 && since < dataMs);
+        calm = loaded && now === before && now > 0 && reading === last ? calm + 1 : 0;
         if (calm >= 2 && !busy && (!scripts || since >= 750)) return;
         if (loaded && now === 0 && since > 5_000) return;
         before = now;
@@ -416,8 +417,9 @@ export async function render(
         await new Promise((r) => setTimeout(r, Math.min(250, until - performance.now())));
       }
     };
-    if (o.act) while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
+    if (o.act) while (!ready && !o.signal?.aborted && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
     else await settled(ends);
+    check();
     // a check of the visitor that stands before the page goes away by itself or not at all
     for (const most = Math.min(ends, performance.now() + 10_000); performance.now() < most; ) {
       const [title, text] = ((
@@ -434,6 +436,7 @@ export async function render(
       await new Promise((r) => setTimeout(r, 500));
       await settled(most);
     }
+    check();
     await o.act?.(tab);
     const seen = await within(
       ask(

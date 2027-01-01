@@ -207,7 +207,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
         paused = Math.max(paused, Date.now() + Math.min(p.waitMs ?? 15_000, 60_000)); // one pause for all of them, as long as the site wants, and one more try
       }
     }
-    if (!page || out.stopped || out.pages.length >= max) return;
+    if (!page || o.signal?.aborted || out.pages.length >= max) return;
     const to = clean(page.url),
       host = bare(new URL(page.url).hostname);
     if (to !== clean(url)) {
@@ -217,6 +217,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
         if (depth) return void out.skipped.push({ url, why: "leads to another site" });
         site = host; // the first address only leads there: that is the site
         robots = await robotsOf(new URL(page.url).origin, o);
+        if (o.signal?.aborted) return;
         if (!mayRead(robots, NAME, new URL(page.url).pathname)) {
           out.stopped = "robots.txt does not allow this page";
           return;
@@ -245,6 +246,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     if (mapping) {
       const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
       mapped = sitemap(new URL(out.pages[0].url).origin, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
+        if (signal.aborted) return;
         for (const url of urls) add(url, 1);
       });
     }
