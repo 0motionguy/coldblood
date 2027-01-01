@@ -19,14 +19,14 @@ const crc = (b: Buffer) => {
   return (c ^ 0xffffffff) >>> 0;
 };
 /** A zip file; a name that begins with "=" is stored as it is. */
-function zip(parts: Record<string, string>): Buffer {
+function zip(parts: Record<string, string | Buffer>): Buffer {
   const out: Buffer[] = [],
     list: Buffer[] = [];
   let at = 0;
   for (const [key, text] of Object.entries(parts)) {
     const stored = key.startsWith("="),
       name = Buffer.from(stored ? key.slice(1) : key),
-      raw = Buffer.from(text),
+      raw = typeof text === "string" ? Buffer.from(text) : text,
       body = stored ? raw : deflateRawSync(raw),
       h = Buffer.alloc(30),
       c = Buffer.alloc(46);
@@ -81,7 +81,7 @@ const DOCX = zip({
   "word/document.xml": `${X}<w:document ${W}><w:body>${p(r("The report"), '<w:pStyle w:val="berschrift1"/>')}${p(`${r("A wo", "<w:b/>")}${r("rd", "<w:b/>")}${r(" in bold, and ")}<w:hyperlink r:id="l">${r("a link")}</w:hyperlink>${r(".")}<w:del><w:r><w:delText>gone</w:delText></w:r></w:del>`)}${p(r("first"), point(1))}${p(r("second"), point(1))}${p(r("a point"), point(2))}${p(r("below it"), point(2, 1))}${p(`<w:r><mc:AlternateContent><mc:Choice Requires="wps"><wps:txbx>${box}</wps:txbx></mc:Choice><mc:Fallback>${box}</mc:Fallback></mc:AlternateContent></w:r>`)}<w:tbl><w:tr>${cell("Name")}${cell("Q1")}${cell("Q2")}</w:tr><w:tr>${cell("both", '<w:gridSpan w:val="2"/>')}${cell("7 | 8")}</w:tr></w:tbl></w:body></w:document>`,
 });
 const S = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${R}"`;
-const XLSX = zip({
+const workbook = {
   ...TYPES,
   "_rels/.rels": ways(["a", "officeDocument", "xl/workbook.xml"]),
   "xl/_rels/workbook.xml.rels": ways(
@@ -97,7 +97,8 @@ const XLSX = zip({
   "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row r="2"><c r="A2" s="1"><v>46387</v></c><c r="B2" s="2"><v>0.15</v></c><c r="C2" s="3"><v>1234.5</v></c></row><row r="3"><c r="C3" s="3"><v>0.30000000000000004</v></c></row></sheetData></worksheet>`,
   "xl/worksheets/sheet2.xml": `${X}<worksheet ${S}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>only a remark</t></is></c></row></sheetData></worksheet>`,
   "xl/worksheets/sheet3.xml": `${X}<worksheet ${S}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>nobody sees this</t></is></c></row></sheetData></worksheet>`,
-});
+};
+const XLSX = zip(workbook);
 const P = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${R}"`,
   shape = (kind: string, ...lines: string[]) =>
     `<p:sp><p:nvSpPr><p:cNvPr id="2" name="x"/><p:cNvSpPr/><p:nvPr>${kind && `<p:ph type="${kind}"/>`}</p:nvPr></p:nvSpPr><p:txBody><a:bodyPr/>${lines.map((t) => `<a:p><a:r><a:t>${t}</a:t></a:r></a:p>`).join("")}</p:txBody></p:sp>`;
@@ -110,14 +111,15 @@ const PPTX = zip({
   "ppt/slides/slide1.xml": slide(shape("title", "The end"), shape("sldNum", "2")),
   "ppt/slides/slide2.xml": slide(shape("body", "one thing", "another thing"), shape("title", "The beginning")),
 });
-const EPUB = zip({
+const book = {
   "=mimetype": "application/epub+zip",
   "META-INF/container.xml": `${X}<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
   "OEBPS/book.opf": `${X}<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Ice &amp; Blood</dc:title></metadata><manifest><item id="b" href="second.xhtml"/><item id="a" href="Kapitel%201.xhtml"/><item id="c" href="cover.xhtml"/></manifest><spine><itemref idref="c" linear="no"/><itemref idref="a"/><itemref idref="b"/></spine></package>`,
   "OEBPS/Kapitel 1.xhtml": `${X}<html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title></head><body><h1>The first chapter</h1><p>It begins in the ice, see <a href="second.xhtml#x">the second one</a> and <a href="https://a.example/map">a map</a>.</p><img src="ice.png" alt="a glacier"/></body></html>`,
   "OEBPS/second.xhtml": `${X}<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>The second chapter</h1><p>And ends in blood.</p></body></html>`,
   "OEBPS/cover.xhtml": "<html><body><p>only the cover</p></body></html>",
-});
+};
+const EPUB = zip(book);
 const ODT = zip({
   "=mimetype": "application/vnd.oasis.opendocument.text",
   "content.xml": `${X}<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.2"><office:body><office:text><text:h text:outline-level="1">An open text</text:h><text:p>With <text:a xlink:href="https://a.example/z">a link</text:a><text:s text:c="3"/>in it.</text:p></office:text></office:body></office:document-content>`,
@@ -154,7 +156,7 @@ test("a Word document: headings in any language, marks that flow together, links
 });
 
 test("a workbook: days, shares and sums as its cells show them, sheets by name, a hidden one left out", () => {
-  const { markdown: md } = said(XLSX);
+  const { markdown: md, notes } = said(XLSX);
   assert.match(
     md,
     /## Sales\n\n\| Day \| Share \| Sum in euros \|\n\|(?: ?:?-+:? ?\|){3}\n\| 2026-12-31 \| 15% \| 1,234\.50 \|\n\| +\| +\| 0\.30 \|/,
@@ -162,6 +164,22 @@ test("a workbook: days, shares and sums as its cells show them, sheets by name, 
   assert.match(md, /## Notes\n\n(?:\| )?only a remark/);
   assert.deepEqual(md.match(/^## .*$/gm), ["## Sales", "## Notes"], "each name once");
   assert.ok(!md.includes("nobody sees this"));
+  assert.deepEqual(notes, ["1 hidden sheet was left out"]);
+});
+
+test("a workbook with shared text keeps every sheet and note when the answer needs a larger buffer", () => {
+  const label = "Ä".repeat(10_000),
+    rows = Array.from({ length: 60 }, (_, i) => `<row><c t="s"><v>0</v></c><c><v>${i + 1}</v></c></row>`).join(""),
+    file = zip({
+      ...workbook,
+      "xl/sharedStrings.xml": `${X}<sst ${S}><si><t>${label}</t></si></sst>`,
+      "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData>${rows}</sheetData></worksheet>`,
+    });
+  const { markdown, notes } = said(file);
+  assert.ok(Buffer.byteLength(markdown) > file.length * 8 + 1_048_576);
+  assert.equal(markdown.split(label).length - 1, 60);
+  assert.ok(markdown.endsWith("| 60 |\n\n## Notes\n\nonly a remark"));
+  assert.deepEqual(notes, ["1 hidden sheet was left out"]);
 });
 
 test("slides in the order of the talk, their title first, without their numbers", () => {
@@ -182,6 +200,16 @@ test("a book is its chapters in their order, read as pages; what leads to anothe
     md,
     "# The first chapter\n\nIt begins in the ice, see the second one and [a map](https://a.example/map).\n\n(picture: a glacier)\n\n# The second chapter\n\nAnd ends in blood.",
   );
+});
+
+test("a book can mix UTF-8 with UTF-16 chapters in either byte order", () => {
+  const chapter = '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>海と氷</h1><p>Glaciers à vélo 🧊.</p></body></html>',
+    expected = said(zip({ ...book, "OEBPS/second.xhtml": chapter }));
+  assert.match(expected.markdown, /# 海と氷\n\nGlaciers à vélo 🧊\.$/);
+  const utf16 = Buffer.from("\ufeff" + chapter, "utf16le");
+  for (const text of [utf16, Buffer.from(utf16).swap16()]) {
+    assert.deepEqual(said(zip({ ...book, "OEBPS/second.xhtml": text })), expected);
+  }
 });
 
 test("an open text, RTF and tables as text", () => {
