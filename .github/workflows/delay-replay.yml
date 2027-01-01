@@ -1,0 +1,91 @@
+name: delay replay
+on:
+  push: { branches: [try-pace-078a] }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - name: Build once and use the same saved site
+        run: |
+          npm ci --ignore-scripts && npm run build
+          git worktree add --detach old 1497b3dabac32fdce3ed18ea5ff8c5f44547d579
+          (cd old && npm ci --ignore-scripts && npm run build)
+          mkdir fresh
+          cp -a dist wasm package.json fresh/
+          cp -a bench/race-crawl race
+          for k in old fresh; do
+            sed -i '/function pace(most) {/a\    const bins = Array(17).fill(0);process.on("exit",()=>console.log("HIST", JSON.stringify(bins),Math.floor(room)));' "$k/dist/crawl.js"
+            sed -i '/heard(ms) {/a\            bins[Math.floor(room)]++;' "$k/dist/crawl.js"
+            grep 'bins' "$k/dist/crawl.js"
+          done
+          curl -fsSL -o docs.zip https://www.python.org/ftp/python/doc/3.15.0/python-3.15.0-docs-html.zip
+          echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
+          unzip -q docs.zip -d docs
+      - name: Sample only times to the first byte
+        run: |
+          cp -a dist probe
+          sed -i '/function pace(most) {/a\    globalThis.times = [];' probe/crawl.js
+          sed -i '/heard(ms) {/a\            globalThis.times.push(Math.round(ms));' probe/crawl.js
+          node --input-type=module <<'EOF'
+          import {crawl, closeConnections} from "./probe/index.js";
+          import {writeFileSync} from "node:fs";
+          const r = await crawl("https://docs.python.org/3/", {browser:"never", max:64, include:["/3/"], atOnce:4, delayMs:100});
+          closeConnections();
+          const base=globalThis.times;
+          if(r.stopped || base?.length<60 || !base) throw Error("No usable sample");
+          console.log("SAMPLE", JSON.stringify(base));
+          const order=base.map((n,i)=>i).sort((a,b)=>base[a]-base[b]);
+          const home=Array.from({length:200},(_,i)=>{
+            const rank=order.indexOf(i%base.length)/(base.length-1);
+            if(i===183)return null;
+            if(i%20===13)return 2000+Math.round(rank*2000);
+            return 150+Math.round(rank*250);
+          });
+          for(const [key,times] of Object.entries({base,home}))writeFileSync("race/"+key+".json",JSON.stringify(times));
+          console.log("HOME", JSON.stringify(home));
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: timings, path: "race/*.json", retention-days: 3 }
+      - name: Replay inside a closed network
+        run: |
+          set -eu
+          image=node:22-trixie-slim
+          docker pull "$image"
+          docker network create --internal trial
+          cat > race/check.mjs <<'EOF'
+          import {createHash} from 'node:crypto';
+          import {readdirSync,readFileSync} from 'node:fs';
+          const hash=createHash("sha256"), files=readdirSync('/tmp/out');
+          for(const s of files.map(f=>readFileSync('/tmp/out/'+f,'utf8')).sort())hash.update(s);
+          console.log(hash.digest("hex"));
+          EOF
+          cat > metrics.mjs <<'EOF'
+          import {readFileSync} from "node:fs";
+          const [report,hash]=readFileSync("output","utf8").trim().split("\n"), r=JSON.parse(report);
+          const area=r.log.reduce((n,p)=>n+p[0]-p[4],0), flight=area/r.log.at(-1)[0];
+          const drops=r.log.filter(p=>!p[3]).length;
+          console.log("RACE",process.argv[2],r.took_ms,r.processor_s,r.memory_mb,r.files,r.right.join("/"),r.obeys_robots,hash,flight.toFixed(1),r.at_once_seen,drops,r.said.match(/HIST .*/)?.[0]);
+          if(r.code||!r.obeys_robots||r.files<530||!hash||r.at_once_seen>16)throw Error(r.said);
+          EOF
+          modes=(old fresh)
+          for p in base home; do
+            docker run -d --rm --name docs --network trial --network-alias docs.race.test --cpuset-cpus 0 -v "$(realpath docs/*):/docs:ro" -v "$PWD/race:/race:ro" "$image" node /race/site.mjs /docs /race/$p.json
+            trap 'docker stop docs' EXIT
+            for i in $(seq 120); do docker logs docs 2>&1 | grep pages && break || sleep .25; done
+            for i in $(seq 0 4); do
+              for j in 0 1; do
+                k=${modes[$(((i+j)%2))]}
+                docker run --rm --network trial --cpuset-cpus 1-3 --memory 2g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=600m,mode=1777 -v "$PWD/race:/race:ro" -v "$PWD/$k/dist:/coldblood/dist:ro" -v "$PWD/$k/wasm:/coldblood/wasm:ro" -v "$PWD/$k/package.json:/coldblood/package.json:ro" "$image" sh -c 'node /race/one.mjs coldblood http://docs.race.test/3/ 1000 16 120 judge && node /race/check.mjs' > output
+                node metrics.mjs "$p-$k" | tee -a results
+              done
+            done
+            docker stop docs
+            trap - EXIT
+          done
+          test $(wc -l < results) -eq 20
