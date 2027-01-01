@@ -50,3 +50,20 @@ jobs:
               node -e 'const r=require("./current.json"); console.log("RACE",process.argv[1],r.code,r.took_ms,r.processor_s,r.memory_mb,r.files,r.bytes,r.right,r.obeys_robots); if(r.code||!r.obeys_robots||!r.files)throw Error(r.said);' "$label"
             done
           done
+      - name: Count work and output copies separately
+        run: |
+          for f in dist/engine.js before/dist/engine.js; do
+            sed -i '/const n = call(e,/i\            const credit = e.work_left.value;' "$f"
+            sed -i '/if (n <= size - arg)/i\            if (which === "page" \&\& arg) globalThis.measure?.(n, size - arg, credit - e.work_left.value, e.memory.buffer.byteLength);' "$f"
+            grep 'globalThis.measure' "$f"
+          done
+          sed '/^function same/,$d' bench/page-pairs.mjs > bench/page-cost.mjs
+          cat >> bench/page-cost.mjs <<'EOF'
+          for(const [label,inputs] of [["docs",docs],["large",big],["dev",dev]])for(const read of readers){
+            let calls=0,biggest=0,bytes=0,retry=0,work=0,high=0,huge=0;
+            globalThis.measure=(n,room,ticks,mem)=>{calls++;bytes+=n;biggest=Math.max(biggest,n);work+=Number(ticks);high=Math.max(high,mem);if(mem>64*1024*1024)huge++;if(n>room)retry++};
+            for(const p of inputs)read(p.html,p.url,{});
+            console.log("COST",label,read===old?"old":"new",JSON.stringify({calls,biggest,bytes,retry,work,high,huge}));
+          }
+          EOF
+          node --no-liftoff bench/page-cost.mjs
