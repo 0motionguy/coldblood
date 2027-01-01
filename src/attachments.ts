@@ -9,13 +9,13 @@ const most = 64;
 type Embedded = ["picture" | "pdf" | "file", string, string];
 type Found = Pick<Page, "attachments" | "attachmentNote">;
 
-/** Before page.url is restored to the address of the page it holds the resolved HTML base. */
-export function discover(page: Page & { embedded?: Embedded[] }): void {
+/** HTML pages and feeds share the same address checks, deduplication and limit. */
+export function attachmentList(page: Found) {
   const files: Link[] = (page.attachments = []),
     seen = new Set<string>();
-  function add(raw: string, text: string, how: "link" | Embedded[0]) {
+  return (raw: string, text: string, base: string, how: "link" | Embedded[0] = "link") => {
     if (!raw.trim() || raw.length > 4096 || raw.startsWith("#")) return;
-    const u = URL.parse(raw, page.url);
+    const u = URL.parse(raw, base);
     if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) return;
     if (how === "file" && !document.test(u.pathname)) return;
     if (how === "picture" && /\.(?:svg|avif|ico)$/i.test(u.pathname)) return;
@@ -27,16 +27,21 @@ export function discover(page: Page & { embedded?: Embedded[] }): void {
     }
     seen.add(u.href);
     files.push({ url: u.href, text: text.replace(/\s+/g, " ").trim().slice(0, 200) });
-  }
+  };
+}
+
+/** Before page.url is restored to the address of the page it holds the resolved HTML base. */
+export function discover(page: Page & { embedded?: Embedded[] }): void {
+  const add = attachmentList(page);
   if (page.embedded) {
-    for (const [kind, raw, text] of page.embedded) add(raw, text, kind);
+    for (const [kind, raw, text] of page.embedded) add(raw, text, page.url, kind);
     if (page.embedded.length === 256) page.attachmentNote ??= "checked the first 256 embedded references";
     delete page.embedded;
   }
   for (const link of page.links) {
-    if (files.length === most && page.attachmentNote) break;
+    if (page.attachments?.length === most && page.attachmentNote) break;
     const path = link.url.split(/[?#]/, 1)[0];
-    if (document.test(path) || image.test(path) || pdfAt.test(link.url) || pdfSaid.test(link.text.trim())) add(link.url, link.text, "link");
+    if (document.test(path) || image.test(path) || pdfAt.test(link.url) || pdfSaid.test(link.text.trim())) add(link.url, link.text, page.url);
   }
 }
 

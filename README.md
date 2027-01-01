@@ -218,6 +218,8 @@ It never signs in, buys, sends a message, writes anybody's details or leaves the
 
 Give a feed URL to `coldblood`, `read(url)` or `read_page`. Each entry keeps its source link, date and author when supplied. The reader prefers the entry's content and labels summaries. A feed may hold only the newest entries. Reading it makes no requests for the articles. To follow their links on the same site, start a crawl at the feed URL.
 
+With `--attachments` or `attachments: true`, a feed also lists files such as podcast episodes in `attachments`, labeled by entry title. Coldblood checks the first 256 RSS or Atom enclosures and lists up to 64 distinct HTTP or HTTPS addresses. Crawls leave these files alone.
+
 ### Public posts
 
 X previews show the text of short posts and may cut long ones short. Reddit previews show the title, author and community. Neither includes replies.

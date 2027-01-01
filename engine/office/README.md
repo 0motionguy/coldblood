@@ -1,6 +1,6 @@
 # The office engine
 
-`src/feed.blood` reads RSS 2.0 and Atom with the same XML scanner. With input kind 4, each output field begins with a one-byte tag and ends at a zero byte. An `i` starts an entry, and `!` marks a feed with more than 500 entries. The page engine reads HTML inside the entries.
+`src/feed.blood` reads RSS 2.0 and Atom with the same XML scanner. With input kind 4, each output field begins with a one-byte tag and ends at a zero byte. An `i` starts an entry, and `!` marks a feed with more than 500 entries. Kind 5 adds feed enclosures. Each `E` (element base) precedes one `e` (file address). A `?` marks more than 256 enclosures. The page engine reads HTML inside the entries.
 
 Word, Excel, PowerPoint, OpenDocument, RTF, the formats of 1997 (`.doc`, `.xls`, `.ppt`), books (EPUB) and tables as text (CSV, TSV): one file in, its Markdown out. Sealed like the others: no way to a file, the network or the clock, a limit on its work and its memory.
 

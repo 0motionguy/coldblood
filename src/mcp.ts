@@ -62,7 +62,7 @@ const reading = {
   links: { type: "boolean", description: "Keep link URLs", default: true },
   sharp: { type: "boolean", description: "Reduce article clutter", default: false },
   foot: { type: "boolean", description: "Include hours and contact details from headers and footers", default: false },
-  attachments: { type: "boolean", description: "List documents and content images. Crawls follow them", default: false },
+  attachments: { type: "boolean", description: "List documents, images and feed enclosures. Crawls follow only page files", default: false },
 } as const;
 
 /** What the tools are and take. What they do stands in work.ts, under the same names. */

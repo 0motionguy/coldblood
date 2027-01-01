@@ -14,11 +14,12 @@ priv struct OfficeText {
 /// Reads an Office file by its bytes: Word, Excel, PowerPoint, OpenDocument, RTF and the formats of 1997. `kind`: 0 for these, 1 for a table as text, 2 for one
 /// with tabs, 3 for the chapters of an EPUB. The answer: "+", remarks (one a line), a zero byte, the text; for an EPUB its title in the place of the remarks and
 /// its chapters as they lie in it, each behind a zero byte, for they are pages and the page engine reads them. Or "-" and why it cannot be read.
+/// Kinds 4 and 5 read a feed. Only 5 asks for enclosures.
 @export("office_open")
 pub fn office_open(data: [u8], kind: u32) -> u64 {
     let all = std.bytes.Bytes.new()
     try {
-        if kind == 4 { read_feed(data, mut all)? }
+        if kind == 4 || kind == 5 { read_feed(data, mut all, kind == 5)? }
         else if kind == 3 { read_epub(data, mut all)? } else {
             let options = OfficeOptions { max_pages: 5000 }
             return document_text(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? })

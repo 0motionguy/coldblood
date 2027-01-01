@@ -32,6 +32,17 @@ const hits: string[] = [];
 const site = http.createServer((req, res) => {
   const path = req.url!;
   hits.push(path);
+  if (path === "/podcast") return res.end(`<rss version="2.0"><channel>
+    <item><enclosure url="/media/river.mp3?a=1&amp;b=2#t=10" type="audio/mpeg" length="9000"/>
+      <title>River [live]</title><link>/rain</link><pubDate>2026-12-09</pubDate></item>
+    <item><title>Repeat</title><enclosure url="/media/river.mp3?a=1&amp;b=2"/></item>
+    <item><title>Slides</title><enclosure url="/notes.pdf"/></item>
+    </channel></rss>`);
+  if (path === "/limits" || path === "/duplicates") {
+    const links = Array.from({ length: 257 }, (_, i) =>
+      `<link rel="enclosure" href="/recording/${path === "/limits" ? i : 0}"/>`);
+    return res.end(`<feed><entry><title>Music</title>${links.join("")}</entry><entry><title>Last</title></entry></feed>`);
+  }
   if (path === "/page") return res.end("<html><main>See the example <code>&lt;feed&gt;</code> here.</main></html>");
   if (path === "/ice?a=1&b=2" || path === "/rain") return res.end(`<main>Complete report for ${path} from the river.</main>`);
   res.setHeader("content-type", "application/atom+xml");
@@ -46,6 +57,62 @@ before(async () => {
 after(() => {
   closeConnections();
   site.close();
+});
+
+test("podcast files are listed on request and stay outside the crawl queue", async () => {
+  const url = root + "/podcast";
+  hits.length = 0;
+  const plain = await read(url, options);
+  assert.equal(plain.attachments, undefined);
+  const result = await crawl(url, { ...options, depth: 1, attachments: true });
+  const feed = result.pages[0];
+  assert.equal(feed.markdown, plain.markdown);
+  assert.deepEqual(feed.links, [{ url: root + "/rain", text: "River [live]" }]);
+  assert.deepEqual(feed.attachments, [
+    { url: root + "/media/river.mp3?a=1&b=2", text: "River [live]" },
+    { url: root + "/notes.pdf", text: "Slides" },
+  ]);
+  const reply = await answer({
+    jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_page", arguments: { url, attachments: true } },
+  }, { here: { browser: false, private: true } }) as any;
+  const text = reply.result.content[0].text;
+  assert.match(text, /Attachments found/);
+  for (const file of feed.attachments!) assert.ok(text.includes(file.url), text);
+  assert.deepEqual(hits.sort(), ["/podcast", "/podcast", "/podcast", "/rain"]);
+});
+
+test("Atom enclosures keep their bases, skip unusable addresses and reach the CLI", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "episodes-")), file = join(dir, "radio.atom");
+  try {
+    writeFileSync(file, `<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.org/shows/">
+      <entry xml:base="winter/"><link rel="enclosure" xml:base="audio/" href="one.ogg"/>
+      <link rel="enclosure" href="two.mp3"/><link rel="alternate" href="story"/>
+      <link rel="enclosure" href="file:///tmp/file"/><link rel="enclosure" href="#part"/>
+      <link rel="enclosure" href="https://user@example.org/hidden"/><link rel="enclosure" href=""/>
+      <title>Snow</title></entry>
+      <entry><title>Night</title><link rel="enclosure" href="video"/></entry></feed>`);
+    const r = await read(file, { attachments: true });
+    assert.deepEqual(r.links, [{ url: "https://example.org/shows/winter/story", text: "Snow" }]);
+    assert.deepEqual(r.attachments, [
+      { url: "https://example.org/shows/winter/audio/one.ogg", text: "Snow" },
+      { url: "https://example.org/shows/winter/two.mp3", text: "Snow" },
+      { url: "https://example.org/shows/video", text: "Night" },
+    ]);
+    const cli = spawnSync(process.execPath, ["src/cli.ts", file, "--attachments", "--json"], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout).attachments, r.attachments);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("the enclosure limits bound distinct files and repeated references without losing later entries", async () => {
+  for (const [path, count, note] of [["/limits", 64, /first 64/], ["/duplicates", 1, /first 256/]] as const) {
+    const r = await read(root + path, { ...options, attachments: true });
+    assert.equal(r.attachments?.length, count);
+    assert.match(r.attachmentNote!, note);
+    assert.match(r.markdown, /Last/);
+  }
 });
 
 test("Atom keeps source links, authors, dates and content in a text-only agent too", async () => {

@@ -297,7 +297,9 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         if (known.size < 20_000) known.add(key);
         add(to, depth + 1);
       }
-      if (page.attachments) for (const file of page.attachments) add(file.url, depth + 1, false, true);
+      // A feed links to articles above. Its enclosures may be entire audio or video files.
+      if (page.kind !== "document" && page.attachments)
+        for (const file of page.attachments) add(file.url, depth + 1, false, true);
     }
   };
 
