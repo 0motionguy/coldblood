@@ -80,7 +80,7 @@ const races = all("#race .field").map((field) => {
       time: e.querySelector("time"),
     })),
     site = field.dataset.race === "site"; // (there the large number is the time: everybody brings all pages home)
-  return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r) => (site ? 0 : 1 - Number(r.right.textContent) / of)), home: runners.map((r) => (site ? Number(r.time.textContent) / of : 1)) };
+  return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r) => (site ? 0 : 1 - Number(r.right.textContent) / of)), home: [...field.children].map((e) => Number(e.dataset.home ?? of) / of) };
 });
 let race = races[0];
 let picture,
@@ -114,6 +114,11 @@ if (!picture)
     const red = `${(r.red[p] * 100).toFixed(1)}%`,
       home = `${(r.home[p] * 100).toFixed(1)}%`,
       cold = r.runners[p].tool === "HTML" ? "var(--color-blood)" : "var(--color-thaw)";
+    if (r.home[p] < 0.99) {
+      e.replaceChildren(made("small", { className: "tip", textContent: `${Math.round(r.home[p] * r.of)} at ${r.runners[0].right.textContent} s` }));
+      e.firstChild.style.left = home;
+      r.field.classList.add("home");
+    }
     e.style.background = `linear-gradient(90deg, var(--color-blood) ${red}, ${cold} ${red} ${home}, var(--color-veil) ${home})`;
   });
 if (picture) {
@@ -1120,16 +1125,16 @@ const KINDS = {
     file: "race-site.json",
     clock: (t) => t.toFixed(1),
     runs: "seconds, true speed",
-    ends: () => "seconds, the moment Coldblood was home",
+    ends: (_, n, there) => (there ? "seconds, the moment Coldblood was home" : "seconds, back to Coldblood’s finish"),
     back: true, // (all full, eleven lanes say nothing: when the last is home the field goes back to the moment at which ours was)
-    marks: (r, rows) => (r === rows[0] ? [] : [["tip", behind(r, rows[0].took), "pages"]].filter(([, n]) => n < r.when.length - 2)),
+    marks: (r, rows) => (r === rows[0] ? [] : [["tip", behind(r, rows[0].took), `at ${seconds(rows[0].took)}`]].filter(([, n]) => n < r.when.length - 2)),
     read({ pages, lanes, came }) {
       return {
         tour(rows, name) {
           const some = ["Firecrawl", "Scrapy", "Crawl4AI"].map((x) => [x, rows[name.indexOf(x)]]),
-            then = (n) => [`Page ${n}`, `: Coldblood after ${seconds(rows[0].when[n - 1])}, ${and(some.map(([x, r]) => `${x} ${seconds(r.when[n - 1])}`))}`];
+            then = (n) => [`Page ${n}`, `: Coldblood ${seconds(rows[0].when[n - 1])}, ${some.map(([x, r]) => `${x} ${seconds(r.when[n - 1])}`).join(", ")}`];
           return [
-            [seconds(rows[0].took), `: Coldblood has all ${pages.length} pages, ${and(some.map(([x, r]) => `${x} ${behind(r, rows[0].took)}`))}`],
+            [seconds(rows[0].took), `: Coldblood ${pages.length} pages, ${some.map(([x, r]) => `${x} ${behind(r, rows[0].took)}`).join(", ")}`],
             then(300),
             then(500),
           ];
@@ -1143,7 +1148,7 @@ const KINDS = {
         says(page, rows, name) {
           const t = (p) => (rows[p].at[page] < 1e8 ? seconds(rows[p].at[page]) : "never"),
             then = name.flatMap((x, p) => (["Firecrawl", "Scrapy", "Crawl4AI"].includes(x) && name.indexOf(x) === p ? [`${x} ${t(p)}`] : []));
-          return [short(pages[page]), ` is home after ${t(0)}, with ${and(then)}`];
+          return [short(pages[page]), `: Coldblood ${t(0)}, ${then.join(", ")}`];
         },
       };
     },
@@ -1176,7 +1181,8 @@ const KINDS = {
   },
 };
 const and = (list) => list.join(", ").replace(/, ([^,]*)$/, " and $1"),
-  short = (s) => (s.length > 60 ? `${s.slice(0, 58)}…` : s);
+  room = small ? 30 : 60, // (on a phone a caption has three lines)
+  short = (s) => (s.length > room ? `${s.slice(0, room - 2)}…` : s);
 /** What was measured in a race. The first is asked for one screen early, the others when somebody chooses them. */
 const book = (r) =>
   (r.asked ??= json(KINDS[r.id].file).then((file) => {
@@ -1237,11 +1243,8 @@ function homeward(now) {
     done = 1 - (1 - k) ** 3,
     t = kind.back ? rows[0].took * (last / rows[0].took) ** (1 - done) : last * (1 - done) + rows[0].took * done; // (back from 184 to 2.4 each part of the way takes as long as it took forward)
   say(clock, kind.clock(t, sites));
-  if (kind.back) {
-    dash.rest = t;
-    rows.forEach((r, p) => say(race.runners[p].time, String(behind(r, t))));
-  }
-  say(pacing, kind.ends(last, rows[0].right.length));
+  if (kind.back) dash.rest = t;
+  say(pacing, kind.ends(last, rows[0].right.length, k === 1));
   if (k === 1) dash.back = 0;
 }
 function raced(now) {
@@ -1290,7 +1293,7 @@ function raced(now) {
       first = Math.min(1, lasts / (slow * far));
     dash.clock = k ? slow * Math.exp(far * (first * k + (1 - first) * k * k * (3 - 2 * k))) : t;
     const speed = (dash.clock * far * (first + (1 - first) * 6 * k * (1 - k))) / lasts;
-    say(pacing, k && k < 1 && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : pagesOfRace.kind.runs);
+    say(pacing, k === 1 && last > slow ? "seconds, and all are home" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : pagesOfRace.kind.runs);
     if (dash.clock < us) {
       const n = behind(rows[0], dash.clock),
         a = rows[0].when[n - 1] ?? 0;
@@ -1341,6 +1344,7 @@ function choose_race(id) {
     title = race.field.dataset.title;
   h.setAttribute("aria-label", title);
   for (const half of picture ? h.children : [h]) half.textContent = title;
+  $("#again").textContent = id === "stack" ? "Count again" : "Race again";
   traced.page = -1;
   traced.hand = false;
   thread.setAttribute("points", "");

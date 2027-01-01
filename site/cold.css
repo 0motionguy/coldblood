@@ -227,8 +227,9 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .field time.on { color: var(--color-thaw); } /* (still running) */
 .field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
 .field[data-race="site"] i { aspect-ratio: 144 / 4; } /* (576) */
-.field[data-race="stack"] i { aspect-ratio: 125 / 7; } /* (875) */
-@media (min-height: 50.01rem) and (max-width: 96rem) { .field[data-race="stack"] i { aspect-ratio: 88 / 10; } } /* (880: where there is room, four lanes as high as the twelve) */
+.field[data-race="stack"] i { aspect-ratio: 88 / 10; width: min(100%, 8.8 * var(--lane, 100rem)); } /* (880: four lanes fill the height of the twelve, and no more than that) */
+@media (max-height: 50rem) and (min-width: 60.01rem) { .field { --lane: 4.625rem; } }
+@media (min-height: 60.01rem) and (min-width: 96.01rem) { .field { --lane: 7.875rem; } }
 /* the three races lie on one another, and so do their words: whichever is chosen, nothing on the screen moves */
 @media (min-width: 60.01rem) {
   .rows { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -439,7 +440,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .field .long > b { grid-column: 3; }
   .field .long > time { grid-column: 4; }
   .field .long > i { grid-row: 3; }
-  .which { height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
+  .which { height: calc(4.2em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
   .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
   .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
 }
@@ -478,7 +479,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .races :is(small, .all span) { display: none; }
   .races b { font-size: 1.5rem; }
   .races .all svg { width: 1.5rem; height: 1.5rem; }
-  .which { margin-bottom: -0.375rem; }
+  .which { margin-bottom: -0.25rem; }
   #race .wide { gap: 0.5rem; }
   #race { padding-bottom: 0.25rem; }
 }

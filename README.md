@@ -36,7 +36,7 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
-| 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
+| 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** (`--sharp`) | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
 | and all 511 take | **0.70 s** | bleedability 2.5 s · Defuddle 53 s · trafilatura 7.5 s · Readability (Firefox) 56 s · Firecrawl 0.62 s |
 | [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 37 s · Crawl4AI 60 s |
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
@@ -48,7 +48,7 @@ Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl
 
 [Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
 
-- **It is fast.** One core turns 967 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 91, Microsoft's MarkItDown 22 and Firefox's Readability 6. The four quickest of the sixteen readers in the race are all written in Blood.
+- **It is fast.** One core turns 967 web pages of 155 KB into Markdown in a second, 711 with `--sharp`. On the same core and the same pages Beautiful Soup does 91, Microsoft's MarkItDown 22 and Firefox's Readability 6. The four quickest of the sixteen readers in the race are all written in Blood.
 - **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. `npx coldblood proof` prints the empty list.
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
