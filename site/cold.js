@@ -1113,7 +1113,7 @@ const KINDS = {
     clock: tenths,
     runs: "seconds, real time",
     ends: (last) => `seconds; the slowest took ${figure(last)}`,
-    marks: (r) => [["", r.right.length - r.sum.at(-1), "lost"]],
+    marks: () => [], // (a label on a lane this low would cover the beginning of its red, and the shortest would look shorter still)
     read({ pages, readers, show, took }) {
       const order = [...pages.keys()];
       return {
