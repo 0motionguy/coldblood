@@ -40,21 +40,21 @@ One core of a Ryzen 9 5950X, best of seven runs, without the time it takes to fe
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 82 ms |
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 79 ms |
 
-**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53095696712) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
+**A whole website:** docs.python.org over a line at home, 400 pages, in 3.5 s. And beside others, [in the open](https://github.com/0motionguy/coldblood/actions/runs/53110951751) on one of GitHub's own machines: a copy of Python's documentation, 575 pages, 50 ms an answer, each crawler alone in a box, from the start of the program to its end. 518 pages hold a sentence that stands nowhere else, and by it each page is known again.
 
 | Crawler | Hands over | As it comes | At most 16 at once | Right of 518 |
 |---|---|---:|---:|---:|
 | Spider | HTML | 2.1 s |  | 515 |
 | **Coldblood** | Markdown | 2.6 s | 2.6 s | 515 |
 | Firecrawl, `fcb crawl` | Markdown | 3.9 s | 2.1 s | 512 |
-| Katana (ProjectDiscovery) | HTML | 5.1 s | 4.2 s | 515 |
-| Scrapy (Zyte) | HTML | 33 s | 35 s | 515 |
-| Colly | HTML | 35 s | 3.7 s | 514 |
+| Katana (ProjectDiscovery) | HTML | 4.7 s | 3.7 s | 515 |
+| Scrapy (Zyte) | HTML | 24 s | 24 s | 515 |
+| Colly | HTML | 34 s | 3.3 s | 514 |
 | wget, recursive | HTML | 41 s |  | 515 |
-| Scrapy with html2text | Markdown | 57 s | 54 s | 515 |
-| Crawlee (Apify) | HTML | 60 s | 61 s | 515 |
-| Crawl4AI, without a browser | Markdown | 78 s | 63 s | 515 |
-| Crawl4AI, with its browser | Markdown | 226 s | 198 s | 514 |
+| Scrapy with html2text | Markdown | 42 s | 44 s | 515 |
+| Crawlee (Apify) | HTML | 59 s | 59 s | 515 |
+| Crawl4AI, without a browser | Markdown | 66 s | 51 s | 515 |
+| Crawl4AI, with its browser | Markdown | 216 s | 184 s | 514 |
 
 Of those that hand over clean text, Coldblood is the first as they come, and Firecrawl's with 16 requests at once. [bench/](bench/#bringing-a-whole-website-home) has their processor time and memory as well.
 
