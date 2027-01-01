@@ -54,7 +54,7 @@ const ALL = LINES.map(([t]) => t).join(" ");
 
 /** A page with so many lines that it is worth more than one thread. */
 const MANY = Array.from({ length: 18 }, (_, i): [string, number, number] => [LINES[i % 3][0], 50 + i * 38, 16]);
-type Kind = "text" | "shapes" | "many" | "nothing" | "stamped" | "titled" | "twice";
+type Kind = "text" | "shapes" | "many" | "nothing" | "stamped" | "titled" | "twice" | "figure";
 /** A page as one picture, two points wide and high for one of the page: the lines above, black on `paper`. */
 function photograph(paper: number): string {
   const [w, h] = [1224, 1584],
@@ -78,6 +78,7 @@ function pdf(...pages: Kind[]): Buffer {
     nothing: "",
     stamped: "q 612 0 0 792 0 0 cm /Paper Do Q BT /F 9 Tf 60 775 Td (Case 12, page 3 of 10) Tj ET",
     titled: "q 612 0 0 792 0 0 cm /Dark Do Q BT /F 30 Tf 60 400 Td (The North) Tj ET",
+    figure: "BT /F 12 Tf 60 700 Td (Above it, and a little more.) Tj ET q 306 0 0 396 0 0 cm /Paper Do Q",
     twice: "q 612 0 0 792 0 0 cm /Paper Do Q BT /F 9 Tf 60 500 Td (TILE THE HILL) Tj ET",
   };
   const held = `/Font<</F 3 0 R>>/XObject<</Paper ${4 + pages.length * 2} 0 R/Dark ${5 + pages.length * 2} 0 R>>`;
@@ -89,7 +90,7 @@ function pdf(...pages: Kind[]): Buffer {
       `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<${held}>>/Contents ${5 + i * 2} 0 R>>`,
       `<</Length ${draw[p].length}>>stream\n${draw[p]}\nendstream`,
     ]),
-    ...(pages.some((p) => p === "stamped" || p === "titled" || p === "twice") ? [photograph(255), photograph(60)] : []),
+    ...(pages.some((p) => p === "stamped" || p === "titled" || p === "twice" || p === "figure") ? [photograph(255), photograph(60)] : []),
   ];
   let out = "%PDF-1.4\n";
   const at = objects.map((o, i) => {
@@ -140,7 +141,8 @@ test("letters drawn as shapes are read off the page; one that holds text is read
   const got = readPdf(pdf("text", "shapes", "nothing"));
   assert.equal(got.text.split("\n")[0], "Every word of this page is set in a font.");
   assert.equal(words(got.text.slice(got.text.indexOf("\n"))), ALL);
-  assert.deepEqual({ ...got, text: "" }, { text: "", pages: 3, read: 3, seen: 1 });
+  assert.ok(got.lookedMs! > 0);
+  assert.deepEqual({ ...got, text: "", lookedMs: 1 }, { text: "", pages: 3, read: 3, seen: 1, lookedMs: 1 });
   assert.deepEqual(readPdf(pdf("text")), { text: "Every word of this page is set in a font.", pages: 1, read: 1 });
 });
 
@@ -150,6 +152,34 @@ test("a scanned sheet with a line of letters stamped on it is read as well; a ti
   assert.deepEqual([got.seen, got.unseen], [1, undefined]);
   assert.match(got.text, /^(?:# )?Case 12, page 3 of 10\n\n/);
   assert.equal(words(readPdf(pdf("twice")).text), ALL, "what a program wrote over the scan, out of the scan, is told once");
+});
+
+test("a picture among the text is read when somebody asks for it, and what it says stands in its place", () => {
+  const Real = WebAssembly.Instance;
+  try {
+    // (the first reader says where the picture is when it is asked for that, and else nothing of it)
+    (WebAssembly as { Instance: unknown }).Instance = function (mod: WebAssembly.Module, given: WebAssembly.Imports) {
+      const { exports } = new Real(mod, given) as { exports: Record<string, any> };
+      const paper_read = (_file: number, _bytes: number, out: number, _room: number, _first: number, _most: number, pictures: number) => {
+        const said = Buffer.from(`+1\0Above it, and a little more.\n\n${pictures ? "\uE0000 396 306 792\n\n" : ""}Below it.`);
+        new Uint8Array(exports.memory.buffer, out, said.length).set(said);
+        return said.length;
+      };
+      return { exports: "paper_read" in exports ? { ...exports, paper_read } : exports };
+    };
+    const file = pdf("figure");
+    assert.deepEqual(readPdf(file), { text: "Above it, and a little more.\n\nBelow it.", pages: 1, read: 1 });
+    const looked = readPdf(file, undefined, true);
+    assert.equal(words(looked.text), `ABOVE IT AND A LITTLE MORE ${ALL} BELOW IT`);
+    assert.deepEqual([looked.pictures, looked.seen, looked.unseen], [1, undefined, undefined]);
+    assert.equal(
+      readPdf(file, 0, true).text,
+      "Above it, and a little more.\n\n\n\nBelow it.",
+      "no time: the line that stood for it is gone",
+    );
+  } finally {
+    WebAssembly.Instance = Real;
+  }
 });
 
 test("what is written on a picture file; one that is damaged, or none at all, says so", () => {
@@ -200,9 +230,10 @@ const open = { private: true, browser: "never" } as const;
 test("a PDF of which one page is a picture comes whole and says what was read off it; so does a picture, and one that cannot be read says why", async () => {
   const both = await read(`${at}/both.pdf`, open);
   assert.equal(words(both.markdown), `EVERY WORD OF THIS PAGE IS SET IN A FONT ${ALL}`);
-  assert.deepEqual(
-    [both.kind, both.pages, both.notes],
-    ["pdf", 2, ["1 of 2 pages is a picture and was read off it, so a letter or a figure here and there may be wrong"]],
+  assert.deepEqual([both.kind, both.pages, both.notes.length], ["pdf", 2, 1]);
+  assert.match(
+    both.notes[0],
+    /^1 of 2 pages is a picture and was read off it, in \d+\.\d s, so a letter or a figure here and there may be wrong$/,
   );
   const sheet = await read(`${at}/sheet.png`, open);
   assert.deepEqual([words(sheet.markdown), sheet.kind, sheet.title, sheet.notes.length], [ALL, "picture", "sheet.png", 1]);
@@ -258,7 +289,7 @@ test("whoever waits is told how far it is, and the next part of a long text come
       [3, 3],
     ],
   );
-  assert.match(told[1][2], /^1 of 3 pages that are pictures are read/);
+  assert.match(told[1][2], /^1 of 3 pictures are read/);
   assert.match(first, /\[\d+ more letters: ask again with from=40\]$/);
   await ask(40);
   assert.deepEqual([asked.filter((u) => u === "/three.pdf").length, told.length], [1, 4]);

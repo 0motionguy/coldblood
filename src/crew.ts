@@ -141,6 +141,8 @@ const ill = (reason: Error): never => {
 export type Looking = {
   /** Calls it off. */
   signal?: AbortSignal;
+  /** Also what is written in the pictures among the text, and every scan anew. */
+  look?: boolean;
   /** How long its pictures are looked at, when that is longer than the time for all of it. */
   lookMs?: number;
   /** Told before the first of its pictures and after each: how many are read, and of how many. */
@@ -156,21 +158,26 @@ const TWO_MINUTES = 120_000;
 export async function pdfAside(
   file: Uint8Array,
   ms: number,
-  { signal: off, lookMs, onLook }: Looking = {},
+  { signal: off, look: every = false, lookMs, onLook }: Looking = {},
   home = file.length < SHORT,
 ): Promise<Pdf> {
   const ends = performance.now() + Math.max(ms < Infinity ? ms : 0, lookMs ?? (ms < Infinity ? 0 : TWO_MINUTES));
   let letters: Pages;
-  if (home) letters = readLetters(file, ms);
+  if (home) letters = readLetters(file, ms, every);
   else
     await forLetters(() =>
-      onThread({ file, ms, paper: compiled("paper"), pdf: compiled("pdf") }, async (ask) => void (letters = await ask<Pages>()), off),
+      onThread(
+        { file, ms, every, paper: compiled("paper"), pdf: compiled("pdf") },
+        async (ask) => void (letters = await ask<Pages>()),
+        off,
+      ),
     );
   const bare = bareOf(letters!),
     seen: (string | undefined)[] = bare.map(() => undefined);
   if (!bare.length) return together(letters!, bare, seen);
   const shared = new Uint8Array(new SharedArrayBuffer(file.length)); // one copy for all of them
   shared.set(file);
+  const began = performance.now();
   let next = 0,
     done = 0;
   onLook?.(0, bare.length);
@@ -188,7 +195,7 @@ export async function pdfAside(
       }),
     ),
   );
-  return together(letters!, bare, seen);
+  return together(letters!, bare, seen, performance.now() - began);
 }
 /** What is written on a picture, as Markdown. */
 export async function pictureAside(picture: Uint8Array, ms: number, { signal, lookMs = 0 }: Looking = {}): Promise<string> {

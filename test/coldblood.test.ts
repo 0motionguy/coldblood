@@ -316,6 +316,35 @@ test("a PDF of old is read: the bitmap fonts of TeX, and fonts whose letters are
   );
 });
 
+/** The program of a font with three signs, called "C0", "onequarter" and "C14". */
+const SIGNS = Buffer.from(
+  "AQAEAQABAQELQWR2UDRDNEU3NAABAQET+B0CvYv4uvlQBc0Pi/caEtQRAAMBAQMGEEMwQzE0QWR2UDRDNEU3NAAAAAGHAJ4BiAAEAQENGig2+Oy9FviI+VD8iAYO+Oy994QV+Ii9/IgGDvjsvfdIFfiI9z78iAYO+Ozv+CQV91z3XPtcBg4=",
+  "base64",
+).toString("latin1");
+test("the signs of journals: a minus, an equals sign and a degree out of a font that calls them by numbers, whatever its map says", () => {
+  const map =
+      "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n3 beginbfchar\n<02> <0000>\n<03> <00BC>\n<04> <000E>\nendbfchar\nendcmap\nend\nend",
+    stream = (s: string) => `<</Length ${s.length}>>stream\n${s}\nendstream`,
+    say = (font: string, s: string) => `/${font} 12 Tf ${s} Tj`;
+  const { text } = readPdf(
+    pdfFile(
+      [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Count 1/Kids[4 0 R]>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R/S 6 0 R>>>>/Contents 5 0 R>>",
+        stream(
+          `BT 72 700 Td ${say("F", "(The slope x ) ")} ${say("S", "<03>")} ${say("F", "( ) ")} ${say("S", "<02>")} ${say("F", "(0.34 was found in water of 20 ) ")} ${say("S", "<04>")} ${say("F", "(C by everybody.) ")} ET`,
+        ),
+        "<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+AdvP4C4E74/FirstChar 2/LastChar 4/Widths[600 600 400]/Encoding<</Type/Encoding/Differences[2/C0/onequarter/C14]>>/ToUnicode 7 0 R/FontDescriptor<</Type/FontDescriptor/FontName/ABCDEF+AdvP4C4E74/Flags 4/FontBBox[0 0 600 700]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80/FontFile3 8 0 R>>>>",
+        stream(map),
+        `<</Subtype/Type1C/Length ${SIGNS.length}>>stream\n${SIGNS}\nendstream`,
+      ].map((o) => `\n${o}\n`),
+    ),
+  );
+  assert.equal(text, "The slope x = −0.34 was found in water of 20 °C by everybody.");
+});
+
 test("a PDF: what stands in columns is a table, a paragraph is one line again, and the title is a heading", () => {
   const rows = [
     ["Station", "Depth", "Ice", "Water"],

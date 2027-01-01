@@ -23,10 +23,7 @@ pub fn Eyes.read_some(e: Eyes, mut fields: Vec<Field>, f: Found, from: u64, step
     if fields.is_empty() { fields.push(Field { h: 0, w: 0, c: 0, d: [] }) } // (one that has found no lines itself)
     let i = from
     while i < f.boxes.len() {
-        if cut(f.pic, f.boxes[i], mut fields) is .Some(n) {
-            e.read.run(mut fields)
-            push_line(mut out, i, spell(e, fields[e.read.out], n, f.boxes[i]))
-        }
+        if e.said_at(mut fields, f.pic, f.boxes[i]) is .Some(l) { push_line(mut out, i, l) }
         i += std.num.max(step, 1)
     }
     out
@@ -35,6 +32,7 @@ pub fn Eyes.read_some(e: Eyes, mut fields: Vec<Field>, f: Found, from: u64, step
 priv fn push_line(mut out: Vec<u8>, i: u64, l: Line) {
     out.push_u32_le(i.to_u32())
     out.push_u64_le(std.f64.to_bits(l.sure))
+    out.push_u32_le(if l.standing { 1 } else { 0 })
     out.push_u32_le(l.words.len().to_u32())
     for w in l.words {
         out.push_u64_le(std.f64.to_bits(w.from))
@@ -62,6 +60,7 @@ priv fn lines_of(f: Found, read: [u8]) -> Vec<Line> {
 priv fn line_from(mut r: std.bytes.Reader, f: Found) -> Option<(u64, Line)> {
     let i = r.u32_le()?.to_u64()
     let sure = std.f64.from_bits(r.u64_le()?)
+    let standing = r.u32_le()? == 1
     let n = r.u32_le()?
     if i >= f.boxes.len() { return .None }
     let words: Vec<Said> = []
@@ -71,7 +70,7 @@ priv fn line_from(mut r: std.bytes.Reader, f: Found) -> Option<(u64, Line)> {
         let size = r.u32_le()?
         words.push(Said { s: std.text.from_utf8_lossy(r.take(size.to_u64())?), from, to })
     }
-    .Some((i, Line { at: f.boxes[i], words, sure }))
+    .Some((i, Line { at: f.boxes[i], words, sure, standing }))
 }
 
 /// Every line of the picture, out of what was read, without those that the second network is less sure of than `least`. One that stands on its head reads badly: it is turned, and found and read anew.
@@ -141,10 +140,11 @@ priv fn Eyes.reads_turned(e: Eyes, mut fields: Vec<Field>, pic: image.Image, box
     let wins: u64 = 0
     let n = std.num.min(TRIED, order.len())
     for i in 0..n {
-        let .Some(k) = cut(pic, order[i], mut fields) else { continue }
+        let upright = tallness(order[i]) >= TALL
+        let .Some(k) = cut(pic, order[i], upright, mut fields) else { continue }
         e.read.run(mut fields)
         let a = spell(e, fields[e.read.out], k, order[i]).sure
-        let .Some(_) = cut(pic, order[i], mut fields) else { continue }
+        let .Some(_) = cut(pic, order[i], upright, mut fields) else { continue }
         round(mut fields[0], k)
         e.read.run(mut fields)
         let b = spell(e, fields[e.read.out], k, order[i]).sure

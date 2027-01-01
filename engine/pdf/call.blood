@@ -1,4 +1,4 @@
-/// Coldblood's two calls beside those of pdfsheaf.
+/// Coldblood's three calls beside those of pdfsheaf.
 namespace bpypdf.cabi
 
 /// The pages of the document as Markdown (package `paper`), a zero byte behind each; after `most` letters no further page is read.
@@ -8,10 +8,14 @@ pub fn c_markdown(h: u64, most: u64) -> i64 {
 }
 
 /// Of the pages that two readers told, a zero byte behind each, the better ones in the same form (package `paper`, choose.blood). Tells how long that is; when it is more than `out` holds, nothing
-/// is written.
+/// is written. `every`: each page that holds a large picture is marked.
 @export("bpdf_choose")
-pub fn c_choose(theirs: [u8], mine: [u8], mut out: [u8]) -> u32 {
-    let all = paper.chosen(theirs, mine)
+pub fn c_choose(theirs: [u8], mine: [u8], mut out: [u8], every: u32) -> u32 {
+    let all = paper.chosen(theirs, mine, every != 0)
     if all.len() <= out.len() { let _ = out.copy_bytes(all.view_range(0, all.len())) }
     all.len().to_u32()
 }
+
+/// 1 when what was read off a scan is better than the letters that lie under it, 2 when it is not and says something else (choose.blood).
+@export("bpdf_better")
+pub fn c_better(seen: [u8], layer: [u8]) -> u32 { if paper.is_better(seen, layer) { 1 } else if paper.says_more(seen, layer) { 2 } else { 0 } }

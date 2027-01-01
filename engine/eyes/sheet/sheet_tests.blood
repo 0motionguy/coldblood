@@ -66,6 +66,16 @@ test "prices on the left stay with what stands beside them, and a table stays a 
     assert told(v).starts_with("10.50 Chart0 / 11.50 Chart1 / ")
 }
 
+test "the two halves of a wide table stay side by side" {
+    let v: Vec<Item> = []
+    for k in 0..6 {
+        let y = 700.0 - k.to_f64() * 20.0
+        v.push(item("VAN$k", 50.0, 90.0, y)); v.push(item("Northern", 110.0, 160.0, y)); v.push(item("TFR16F97$k", 200.0, 270.0, y))
+        v.push(item("200$k", 300.0, 330.0, y)); v.push(item("GOOD", 360.0, 400.0, y)); v.push(item("NORTH", 430.0, 480.0, y)); v.push(item("Harbour", 485.0, 530.0, y))
+    }
+    assert told(v).starts_with("VAN0 Northern TFR16F970 2000 GOOD NORTH Harbour / VAN1 ")
+}
+
 test "figures that were taken for letters, only where nothing but figures can stand" {
     assert mended("£ll.50", false) == "£11.50" && mended("$$l5+", false) == "$$15+" && mended("l2,5O€", false) == "12,50€"
     assert mended("E4.95", true) == "£4.95" && mended("E4.95", false) == "E4.95" && mended("East", true) == "East" && mended("$$limit", false) == "$$limit" && mended("ill", false) == "ill" && mended("€", false) == "€"

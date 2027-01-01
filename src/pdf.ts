@@ -6,7 +6,7 @@ import { start, type Common, type PdfEngine } from "./engine.ts";
 import { hasEyes, pictured, type Bare } from "./eyes.ts";
 
 type PaperEngine = Common & {
-  paper_read(file: number, fileBytes: number, out: number, outBytes: number, first: number, most: number): number;
+  paper_read(file: number, fileBytes: number, out: number, outBytes: number, first: number, most: number, pictures: number): number;
 };
 
 const MB = 1_048_576,
@@ -24,6 +24,10 @@ export type Pdf = {
   seen?: number;
   /** So many more may be, and there was no time to look at them. */
   unseen?: number;
+  /** So many pictures among the text held print, and it stands in their place. */
+  pictures?: number;
+  /** How long all of these took, in milliseconds. */
+  lookedMs?: number;
 };
 /** A word: its box in points from the page's lower left corner, the line it is in, and the direction it runs. */
 export type PdfWord = { text: string; x0: number; y0: number; x1: number; y1: number; size: number; line: number; ux: number };
@@ -79,7 +83,7 @@ const joined = (a: Uint8Array, b: Uint8Array): Uint8Array => {
 /** Pages in one go: enough to see what the headings of a document look like and what stands at the head of every page, and few enough for the work of one go. */
 const AT_ONCE = 250;
 /** The pages by `paper`. `done`: nobody has to look for further ones. It ends early when it leaves the file, or when a page takes it too much work. */
-function byPaper(file: Uint8Array, until: number): Said & { done: boolean } {
+function byPaper(file: Uint8Array, until: number, look: boolean): Said & { done: boolean } {
   let { text, left, pages } = NOTHING,
     read = 0,
     work = 3n * WORK;
@@ -96,7 +100,7 @@ function byPaper(file: Uint8Array, until: number): Said & { done: boolean } {
     try {
       const at = put(e, file),
         answer = room(e, 2 * MAX_TEXT),
-        n = e.paper_read(at, file.length, answer, 2 * MAX_TEXT, read, AT_ONCE) >>> 0;
+        n = e.paper_read(at, file.length, answer, 2 * MAX_TEXT, read, AT_ONCE, Number(look)) >>> 0;
       if (n <= 2 * MAX_TEXT) said = new Uint8Array(e.memory.buffer, answer, n);
     } catch (reason) {
       if (reason instanceof WebAssembly.CompileError) throw reason;
@@ -117,28 +121,44 @@ function byPaper(file: Uint8Array, until: number): Said & { done: boolean } {
 
 /** How long the pages of a scan are looked at when nobody says for how long. */
 const PATIENCE = 20_000;
-/** Throws with the reason when the file cannot be read. `ms`: about how long it may take. A page with letters takes a few thousandths of a second; one that is a picture a second or two, and of those as many are read as the time allows, 20 seconds when none is given. */
-export function readPdf(file: Uint8Array, ms?: number): Pdf {
+/** Throws with the reason when the file cannot be read. `ms`: about how long it may take. A page with letters takes a few thousandths of a second; one that is a picture a second or two, and of those as many are read as the time allows, 20 seconds when none is given. `look`: also what is written in the pictures among the text, and every scan anew, for the letters that somebody has laid under it may be bad. */
+export function readPdf(file: Uint8Array, ms?: number, look = false): Pdf {
   const ends = performance.now() + (ms ?? PATIENCE),
-    letters = readLetters(file, ms),
+    letters = readLetters(file, ms, look),
     bare = bareOf(letters),
     seen: string[] = [];
-  const look = bare.length ? pictured(file) : () => "";
-  while (seen.length < bare.length && performance.now() < ends) seen.push(look(bare[seen.length]));
-  return together(letters, bare, seen);
+  const at = bare.length ? pictured(file) : () => "",
+    began = performance.now();
+  while (seen.length < bare.length && performance.now() < ends) seen.push(at(bare[seen.length]));
+  return together(letters, bare, seen, performance.now() - began);
 }
 
 /** The pages by their letters, undefined in the place of one that nobody came to; and those that are to be looked at. */
 export type Pages = { out: (string | undefined)[]; bare: Bare[]; pages: number };
 /** Which pages are to be looked at, when there is somebody to do it. */
 export const bareOf = ({ bare }: Pages): Bare[] => (bare.length && hasEyes() ? bare : []);
-/** The whole of it. `seen`: what stands on the pages `bare`, one after the other, undefined where nobody looked. */
-export function together({ out, pages }: Pages, bare: Bare[], seen: (string | undefined)[]): Pdf {
+/** The whole of it. `seen`: what stands on the pages `bare`, one after the other, undefined where nobody looked; `ms`: how long that took. */
+export function together({ out, pages }: Pages, bare: Bare[], seen: (string | undefined)[], ms = 0): Pdf {
   const all = [...out];
-  for (const [k, { page, stamped }] of bare.entries())
-    if (seen[k]) all[page] = stamped && !isIn(all[page]!, seen[k]) ? `${all[page]}\n\n${seen[k]}` : seen[k];
-  const read = all.filter((page) => page !== undefined),
-    found = seen.filter(Boolean).length,
+  let found = 0,
+    pictures = 0;
+  for (const [k, { page, stamped, part }] of bare.entries()) {
+    const text = seen[k],
+      was = all[page]!;
+    if (!text) continue;
+    if (part) {
+      const line = `\uE000${part.join(" ")}`;
+      if (!was.includes(line)) continue; // (the whole page was read)
+      all[page] = was.replace(line, () => text);
+      pictures++;
+    } else {
+      const now = stamped ? withScan(was, text) : text;
+      if (now !== was && hasText(was) && now.startsWith(was)) pictures++;
+      else if (now !== was) found++;
+      all[page] = now;
+    }
+  }
+  const read = all.filter((page) => page !== undefined).map((page) => page.replace(PICTURE, "").trim()),
     left = bare.length - seen.filter((page) => page !== undefined).length;
   return {
     text: read.filter(Boolean).join("\n\n"),
@@ -146,18 +166,29 @@ export function together({ out, pages }: Pages, bare: Bare[], seen: (string | un
     read: read.length,
     ...(found && { seen: found }),
     ...(left && { unseen: left }),
+    ...(pictures && { pictures }),
+    ...((found || pictures) && { lookedMs: Math.round(ms) }),
   };
 }
+/** The line that stands for a picture (engine/paper/pictures.blood). */
+const PICTURE = /^\uE000(\d+) (\d+) (\d+) (\d+)$/gm;
 
-/** Whether most words of a stamp were read off the sheet as well: some programs write over a scan what they have read in it. */
-function isIn(stamp: string, seen: string): boolean {
-  const words = stamp.match(/[\p{L}\p{N}]{3,}/gu) ?? [];
-  return words.filter((word) => seen.includes(word)).length > words.length * 0.6;
+const wordsOf = (page: string): string[] => page.replace(PICTURE, "").match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+/** More than a stamp, a title or a page number. */
+const hasText = (page: string): boolean => wordsOf(page).length > 60;
+/** A page that holds letters, and what was read off the scan on it. A stamp stays above that, unless it was read off the sheet as well. Many letters are those that somebody has read in the scan before: then the better of the two is told. Or they are the text, and the picture has print of its own: that comes behind it, unless it has a place among the text already. */
+function withScan(page: string, seen: string): string {
+  const both = `${page}\n\n${seen}`;
+  if (!hasText(page)) return wordsOf(page).filter((word) => seen.includes(word)).length > wordsOf(page).length * 0.6 ? seen : both;
+  const e = start<PdfEngine>("pdf", MEMORY, WORK),
+    [a, b] = [new TextEncoder().encode(seen), new TextEncoder().encode(page)],
+    told = e.bpdf_better(put(e, a), a.length, put(e, b), b.length);
+  return told === 1 ? seen : told === 2 && !page.includes("\uE000") ? both : page;
 }
 
 /** Throws with the reason when the file cannot be read. The slower of the two readers leaves off after half of the time. */
-export function readLetters(file: Uint8Array, ms = Infinity): Pages {
-  const theirs = byPaper(file, performance.now() + ms / 2);
+export function readLetters(file: Uint8Array, ms = Infinity, look = false): Pages {
+  const theirs = byPaper(file, performance.now() + ms / 2, look);
   let mine = NOTHING;
   try {
     mine = byPdf(file);
@@ -167,17 +198,20 @@ export function readLetters(file: Uint8Array, ms = Infinity): Pages {
   // (nothing by one of them, or the two count the pages of a damaged file in two ways)
   const one = mine.pages && (!theirs.done || theirs.left) ? mine : theirs,
     alike = theirs.pages === mine.pages,
-    out = alike ? chosen(theirs.text, mine.text) : chosen(NOTHING.text, one.text),
-    bare = out.flatMap((page, i) => (/^[\x02\x03]/.test(page) ? [{ page: i, stamped: page[0] === "\x03" }] : []));
+    out = alike ? chosen(theirs.text, mine.text, look) : chosen(NOTHING.text, one.text, look),
+    bare = out.flatMap((text, page): Bare[] => [
+      ...(/^[\x02\x03]/.test(text) ? [{ page, stamped: text[0] === "\x03" }] : []),
+      ...(look ? [...text.matchAll(PICTURE)].map(([, ...part]) => ({ page, part: part.map(Number) })) : []),
+    ]);
   return { out: out.map((page) => (page === "\x01" ? undefined : page.replace(/^[\x02\x03]/, ""))), bare, pages: one.pages };
 }
 
 /** Of each page what the better of the two says, in the form in which the engine tells it: "\x01" for one that nobody read, "\x02" before one that holds no letter, "\x03" before one that holds few and a large picture. */
-function chosen(theirs: Uint8Array, mine: Uint8Array): string[] {
+function chosen(theirs: Uint8Array, mine: Uint8Array, every: boolean): string[] {
   const e = start<PdfEngine>("pdf", MEMORY, WORK),
     size = theirs.length + mine.length + 65_536,
     [a, b, out] = [put(e, theirs), put(e, mine), room(e, size)],
-    n = e.bpdf_choose(a, theirs.length, b, mine.length, out, size) >>> 0;
+    n = e.bpdf_choose(a, theirs.length, b, mine.length, out, size, Number(every)) >>> 0;
   return dec
     .decode(new Uint8Array(e.memory.buffer, out, n))
     .split("\0")

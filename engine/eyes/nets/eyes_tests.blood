@@ -113,7 +113,7 @@ test "a picture turned four times is itself again, and once clockwise its first 
 }
 
 priv fn box_at(x: f64) -> Box { Box { x: [x, x + 1.5, x + 1.5, x], y: [0.25, 0.25, 7.0, 7.0] } }
-priv fn line_of_words(words: [str]) -> Line { Line { at: box_at(0.0), words: [Said { s: w.clone(), from: 0.125, to: 0.75 } for w in words], sure: 0.9 } }
+priv fn line_of_words(words: [str]) -> Line { Line { at: box_at(0.0), words: [Said { s: w.clone(), from: 0.125, to: 0.75 } for w in words], sure: 0.9, standing: false } }
 
 test "what two threads read of a page comes together in the order of its lines, and a page that is handed over is the same" {
     let pic = image.Image { w: 2, h: 1, pixels: [1, 2, 3, 4, 5, 6, 7, 8] }

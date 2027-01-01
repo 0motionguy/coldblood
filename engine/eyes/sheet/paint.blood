@@ -5,7 +5,7 @@ namespace sheet
 /// Points of a picture; a page has as many as its own photographs ask for, up to this.
 priv const MOST_POINTS: f64 = 6.0e6
 /// Points of the picture for a point of the page, when no photograph asks for more: small print is some fifteen of them high.
-priv const FINE: f64 = 2.5
+const FINE: f64 = 2.5
 priv const FINEST: f64 = 6.0
 /// Drawing orders and pieces of outlines of one page.
 priv const MOST_ORDERS: u64 = 3_000_000
@@ -32,15 +32,15 @@ priv struct Edge { x0: f64, y0: f64, x1: f64, y1: f64, drawn: bool }
 
 priv struct Path { edges: Vec<Edge>, x: f64, y: f64, sx: f64, sy: f64, open: bool }
 
-/// The page `num` as it is shown, turned the way it is meant to be read; and how many points of the picture one point of the page is.
-pub fn sheet_of(d: bpypdf.Doc, num: u32) -> (Sheet, f64) fails { bpypdf.Error } {
+/// The page `num` as it is shown, turned the way it is meant to be read; and how many points of the picture one point of the page is, `fine` of them at the least.
+pub fn sheet_of(d: bpypdf.Doc, num: u32, fine: f64) -> (Sheet, f64) fails { bpypdf.Error } {
     let b = d.page_box(num, "CropBox")
     let (wide, high) = (b.x1 - b.x0, b.y1 - b.y0)
     let turn = d.rotation(num)
     let page = d.page_dict(num)?
     let none = bpypdf.Dict.new()
     let res = d.get_dict(page, "Resources") ?? none
-    let wish = std.f64.clamp(finest(d, res, wide, high, 0), FINE, FINEST)
+    let wish = std.f64.clamp(finest(d, res, wide, high, 0), fine, FINEST)
     let k = std.f64.max(0.01, std.f64.min(wish, (MOST_POINTS / std.f64.max(1.0, wide * high)).sqrt()))
     let (pw, ph) = if turn == 90 || turn == 270 { (high, wide) } else { (wide, high) }
     let w = std.f64.max(1.0, std.f64.round(pw * k)).to_u32()
