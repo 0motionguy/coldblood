@@ -1,7 +1,7 @@
 {
   "name": "coldblood",
   "displayName": "Coldblood",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Web pages, PDFs, Office files and whole websites as clean Markdown, what a site is built with and who stands behind it. On your own computer, no key.",
   "author": { "name": "Coldblood", "url": "https://github.com/0motionguy/coldblood" },
   "homepage": "https://coldblood.dev",
