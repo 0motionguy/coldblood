@@ -871,6 +871,8 @@ const PAGES: Record<string, () => string> = {
     `<title>Goes on</title><div id="l"></div><p>The foot</p><script>let n = 0, busy = false; const more = async () => { if (busy || n >= (new URLSearchParams(location.search).get('n') ?? 7)) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; addEventListener("scroll", () => innerHeight + scrollY > document.body.scrollHeight - 50 && more()); more();</script>`,
   "/in-a-box": () =>
     `<title>In a box</title><style>html,body{margin:0;height:100%}</style><nav style="position:absolute;left:0;top:0;width:250px;height:100%;overflow:auto"><p style="height:4000px">The menu</p></nav><main id="b" style="position:absolute;right:0;top:0;width:45%;height:100%;overflow-y:auto"><div id="l"></div></main><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; b.addEventListener("scroll", () => b.clientHeight + b.scrollTop > b.scrollHeight - 50 && more()); more();</script>`,
+  "/window": () =>
+    `<title>Window</title><h1>Sixty rows</h1><div id="b" style="height:400px;width:600px;overflow-y:auto"><div id="l" style="position:relative;height:2400px"></div></div><script>const draw = () => { const from = Math.floor(b.scrollTop / 40); l.innerHTML = Array.from({ length: 11 }, (_, i) => from + i).filter((i) => i < 60).map((i) => "<p style='position:absolute;margin:0;height:40px;top:" + i * 40 + "px'>Row number " + (i + 1) + "</p>").join(""); }; b.addEventListener("scroll", () => requestAnimationFrame(draw)); draw();</script>`,
   "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
   "/heavy": () => `<title>Heavy</title>${words}<button>Go on</button><img src="/slow.png" width="9" height="9">`,
   "/blank": () => "<title>Blank</title><p>The page behind the link</p>",
@@ -1213,6 +1215,36 @@ test("a search: written letter by letter, sent with Enter, the result on another
   );
   assert.match(shown[2], /pressed "Open the first"[^]*The page now: "Odd"/, "a window of its own opens in this one");
   assert.match(shown[1], /wrote "timeout" into "Search the docs" and pressed Enter[^]*The page now: "Results"/);
+});
+
+test("a list that draws only the rows in its window is gone through a window at a time, and no row is passed over", opts, async () => {
+  await inHands("/window", async ({ by, view }) => {
+    const rows = new Set<number>(),
+      look = async () => {
+        for (const [, n] of (await view()).matchAll(/Row number (\d+)/g)) rows.add(Number(n));
+      };
+    await look();
+    let said = await by("scroll", undefined, "down");
+    assert.match(
+      said,
+      /^scrolled down in a list that shows only the rows in its window \(scroll again for the others\): the page goes on for \d+ more screens?$/,
+    );
+    for (let n = 0; n < 12; n++) {
+      await look();
+      if (said.endsWith("this is its end")) break;
+      said = await by("scroll", undefined, "down");
+    }
+    assert.deepEqual(
+      [...rows].sort((a, b) => a - b),
+      Array.from({ length: 60 }, (_, i) => i + 1),
+    );
+    assert.match(await by("scroll", undefined, "up"), /^scrolled up in a list/);
+    assert.match(await view(), /Row number 43\b/);
+    assert.match(
+      await by("scroll", undefined, "end"),
+      /^scrolled to the end in a list that shows only the rows in its window .*: this is its end$/,
+    );
+  });
 });
 
 test(

@@ -117,6 +117,7 @@ function eyes() {
       bottom: Math.min(innerHeight, r.bottom),
     };
   };
+  let stood: { list: Element; top: number; rows: [Element, string][]; swaps: boolean } | undefined;
   /** What moves when one scrolls: the page, or where that stands still (as in most apps) the largest box in it that does. */
   const scroller = (): Element | undefined => {
     const page = document.scrollingElement,
@@ -563,6 +564,31 @@ function eyes() {
       const left = e.scrollHeight - high - e.scrollTop;
       return left < 2 ? 0 : left / high;
     },
+    /** Notes what stands in the window of the list and where it is; true where it is known already that the list draws only the rows in its window. */
+    note(): boolean {
+      const e = scroller(),
+        r = e && onScreen(e);
+      if (!e || !r) return false;
+      stood = { list: e, top: e.scrollTop, rows: [], swaps: stood?.list === e && stood.swaps };
+      for (const x of (e === document.scrollingElement ? document.body : e).querySelectorAll("*")) {
+        if (stood.rows.length >= 60) break;
+        const at = x.childElementCount || (x.textContent ?? "").trim().length < 2 ? undefined : x.getBoundingClientRect();
+        if (at?.height && at.top >= r.top - 1 && at.bottom <= r.bottom + 1) stood.rows.push([x, x.textContent!]);
+      }
+      return stood.swaps;
+    },
+    /** Whether most of what was noted is gone or says something else: then the list exchanges its rows as one scrolls. */
+    swapped(): boolean {
+      if (!stood || stood.swaps) return !!stood;
+      const gone = stood.rows.filter(([x, was]) => !x.isConnected || x.textContent !== was).length;
+      return (stood.swaps = stood.rows.length > 2 && gone * 2 > stood.rows.length);
+    },
+    /** From where the list was noted one window on, a little less, so that no row is passed over. */
+    onward: (by: number) =>
+      stood?.list.scrollTo({
+        top: stood.top + by * 0.85 * (stood.list === document.scrollingElement ? innerHeight : stood.list.clientHeight),
+        behavior: "instant",
+      }),
     /** Where the wheel is turned: over the box that scrolls, else over the middle of the page. */
     wheel(): [number, number] {
       const e = scroller(),
@@ -892,8 +918,10 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
           const way = /up/i.test(text) ? "up" : /end|bottom/i.test(text) ? "end" : "down";
           const at = await look("wheel");
           await mouse("mouseMoved", at);
-          let grew = 0;
-          if (way !== "up" && (await look("below", true)) !== undefined)
+          let grew = 0,
+            few = await look("note");
+          if (few && way !== "end") await look("onward", way === "up" ? -1 : 1);
+          else if (way !== "up" && (await look("below", true)) !== undefined) {
             // The whole page is seen without scrolling, so whoever scrolls wants what only comes then: to the end again and again, until nothing more comes, twelve times at the most
             // unless the end was asked for
             for (const most = way === "end" ? 60 : 12; grew < most && o.left() > 6_000; grew++) {
@@ -901,7 +929,10 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
               if (!(await look("below", false))) break;
               await look("below", true);
             }
-          else {
+            // (but a list that draws only the rows in its window is seen a window at a time: back to where it stood, and one further)
+            few = await look("swapped");
+            if (few && way === "down") await look("onward", 1);
+          } else {
             await mouse("mouseWheel", at, { deltaX: 0, deltaY: way === "up" ? -1_400 : 1_400 });
             await rest(300);
           }
@@ -909,7 +940,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
           const more = way === "up" ? undefined : await look("below", false);
           did = {
             ok: true,
-            said: `scrolled ${way === "end" ? "to the end" : way}${grew ? `, where more came ${grew} time${grew === 1 ? "" : "s"}` : ""}${more === undefined ? "" : more ? `: the page goes on for ${Math.max(1, Math.round(more))} more screen${more < 1.5 ? "" : "s"}` : ": this is its end"}`,
+            said: `scrolled ${way === "end" ? "to the end" : way}${few ? " in a list that shows only the rows in its window (scroll again for the others)" : grew ? `, where more came ${grew} time${grew === 1 ? "" : "s"}` : ""}${more === undefined ? "" : more ? `: the page goes on for ${Math.max(1, Math.round(more))} more screen${more < 1.5 ? "" : "s"}` : ": this is its end"}`,
             learned: { do: "scroll", text: way },
           };
           break;
