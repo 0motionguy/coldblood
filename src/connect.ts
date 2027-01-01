@@ -192,8 +192,20 @@ function placed(text: string, at = 0): Place {
   return all;
 }
 
-/** What becomes of a settings file: its new text, where it changes, and what there is to say. */
-function planned(path: string, key: string[], entry: Record<string, unknown>, enter: boolean): { says: string; at: string; text?: string } {
+/** A settings file that holds this entry and nothing else. */
+const alone = (key: string[], entry: unknown): string =>
+  `${ascii(
+    JSON.stringify(
+      [...key, NAME].reduceRight((x, k) => ({ [k]: x }), entry),
+      null,
+      2,
+    ),
+  )}\n`;
+const ascii = (s: string) => s.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+/** `text`: what the file says then, where it changes; null for one that came with this entry and goes with it. `first`: until now it knew nothing of this program. */
+type Plan = { says: string; at: string; text?: string | null; first?: boolean };
+/** What becomes of a settings file. */
+function planned(path: string, key: string[], entry: Record<string, unknown>, enter: boolean): Plan {
   const there = existsSync(path);
   if (!there && lstatSync(path, { throwIfNoEntry: false })) return { says: "a link that leads nowhere: it stays as it is", at: path };
   // (byte by byte, so that whatever else stands in it comes out as it went in)
@@ -225,6 +237,7 @@ function planned(path: string, key: string[], entry: Record<string, unknown>, en
   if (!enter) {
     if (!own) return { at, says: "was not there" };
     const copy = existsSync(at + COPY) && readFileSync(at + COPY, "latin1"); // the place for such programs goes too when it came with this one
+    if (copy === false && before === alone(key, own.is)) return { at, says: "done", text: null };
     return { at, says: "done", text: way.map((place) => without(before, place)).find((text) => text === copy) ?? without(before, own) };
   }
   if (own && isDeepStrictEqual({ ...own.is }, plain(entry))) return { at, says: "is there already" };
@@ -234,20 +247,18 @@ function planned(path: string, key: string[], entry: Record<string, unknown>, en
     flat = all.to > all.from && !before.trim().includes("\n") && all.members!.size > 0,
     end = flat ? "" : before.includes("\r\n") ? "\r\n" : "\n";
   const words = (depth: number) =>
-    (flat ? JSON.stringify(entry) : JSON.stringify(entry, null, step).replaceAll("\n", end + step.repeat(depth))).replace(
-      /[\u0080-\uffff]/g,
-      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-    );
+    ascii(flat ? JSON.stringify(entry) : JSON.stringify(entry, null, step).replaceAll("\n", end + step.repeat(depth)));
   const gap = (depth: number) => (flat ? "" : end + step.repeat(depth)),
     colon = flat ? ":" : ": ";
   if (own) return { at, says: "done", text: before.slice(0, own.from) + words(key.length + 1) + before.slice(own.to) };
   /** What is missing of the way there, and the entry at its end. */
   const rest = (d: number): string =>
     d === key.length ? `"${NAME}"${colon}${words(d + 1)}` : `"${key[d]}"${colon}{${gap(d + 2)}${rest(d + 1)}${gap(d + 1)}}`;
-  if (!before.slice(mark).trim()) return { at, says: "done", text: `${before.slice(0, mark)}{${gap(1)}${rest(0)}${gap(0)}}${end}` };
+  if (!before.slice(mark).trim()) return { at, says: "done", first: true, text: before.slice(0, mark) + alone(key, entry) };
   return {
     at,
     says: "done",
+    first: true,
     text: `${before.slice(0, group.from + 1)}${gap(depth + 1)}${rest(depth)}${group.members.size ? "," : gap(depth)}${before.slice(group.from + 1)}`,
   };
 }
@@ -267,12 +278,14 @@ function without(text: string, own: Place & { name: number }): string {
   return text.slice(0, first ? from : from - 1) + (first ? rest.trimStart() : rest);
 }
 /** Whole or not at all, and as closed to others as it was. The file as it was before the first time stays beside it, until it is that way again. */
-function write(at: string, text: string): void {
+function write({ at, text, first }: Plan): void {
+  if (text === undefined) return;
+  if (text === null) return rmSync(at);
   const there = existsSync(at),
     copy = at + COPY,
     next = `${at}.${process.pid}.tmp`;
   mkdirSync(dirname(at), { recursive: true });
-  if (there && !existsSync(copy)) copyFileSync(at, copy);
+  if (first && there && !existsSync(copy)) copyFileSync(at, copy);
   try {
     writeFileSync(next, text, { encoding: "latin1", ...(there && { mode: statSync(at).mode }) });
     renameSync(next, at);
@@ -315,7 +328,7 @@ export async function connect(enter: boolean, yes: boolean, only: string[] = [])
     show(a, "file" in a ? near(a.file) + stays : `${word(a)} ${line(enter ? a.add : a.remove).replace(own, "...")}${stays}`);
   });
   if (all.some((a) => "file" in a))
-    console.log(`\nIn a settings file only its own entry is touched; the file as it was stays beside it, as ...${COPY}`);
+    console.log(`\nIn a settings file only its own entry is touched${enter ? `; the file as it was stays beside it, as ...${COPY}` : ""}.`);
   if (from.borrowed && enter)
     console.log(
       `\nInstalled, it answers many times sooner and takes a fifth of the memory:  npm install -g ${NAME}  and then  ${NAME} connect`,
@@ -333,7 +346,7 @@ export async function connect(enter: boolean, yes: boolean, only: string[] = [])
     let what: string;
     try {
       if (plan) {
-        if ("at" in plan && plan.text !== undefined) write(plan.at, plan.text);
+        if ("at" in plan) write(plan);
         what = plan.says;
       } else {
         const no = "program" in a ? ask(a.program, enter ? a.add : a.remove) : undefined;
