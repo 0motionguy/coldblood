@@ -116,8 +116,8 @@ class Browser {
 let running: Promise<Browser> | undefined, open: Browser | undefined, gate: ReturnType<typeof openGate> | undefined;
 const MARK = "coldblood-",
   RESTS_MS = 300_000;
-export async function launch(retry = true): Promise<Browser> {
-  const measure = process.env.MEASURE_START === "1", start = performance.now();
+async function launch(retry = true): Promise<Browser> {
+  const measure = process.env.MEASURE_START === "1" && !process.env.STAND_IN_LOG, start = performance.now();
   const chrome = findChrome();
   if (!chrome)
     throw new Problem(

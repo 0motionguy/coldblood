@@ -19,7 +19,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: "${{ matrix.node }}" }
-      - run: node --input-type=module -e 'import { launch, closeChrome } from "./src/chrome.ts"; for (let n = 0; n < 4; ++n) { try { await launch(false); } finally { await closeChrome(); } }'
+      - run: npm ci --ignore-scripts && npm run build
+      - run: node --test --test-concurrency=1 "test/*.test.ts"
         env: { MEASURE_START: "1" }
 
   # The tests need no internet: every page they read stands on the same machine
@@ -37,6 +38,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+        env: { MEASURE_START: "${{ runner.os == 'Linux' && '1' || '0' }}" }
       - run: node dist/cli.js proof
 
   # The oldest Node it promises to run on knows no TypeScript: there the built program reads a file. (Node 22.1 and 22.6 wait at their end for ever for WebAssembly that they still make quicker; 22.11 does not.)
