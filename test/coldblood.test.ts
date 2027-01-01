@@ -960,15 +960,16 @@ test("depth zero asks only for the first page", async () => {
   assert.deepEqual(asked, ["/"]);
 });
 
-test("a root crawl uses prompt sitemap hints without waiting for robots.txt or applying its rules", async () => {
-  let slow = false;
+test("a root crawl waits for a late sitemap hint only when the ordinary maps give no addresses", async () => {
+  let ordinary = false;
   const own = http.createServer((q, a) => {
     if (q.url === "/robots.txt") {
-      if (slow) return;
-      return void a.end(`User-agent: *\nDisallow: /\nCrawl-delay: 30\nSitemap: ${base}/named.xml\n`);
+      if (ordinary) return;
+      return void setTimeout(() => a.end(`User-agent: *\nDisallow: /\nCrawl-delay: 30\nSitemap: ${base}/named.xml\n`), 300);
     }
     if (q.url === "/named.xml") return void a.end(`<urlset><url><loc>${base}/entry</loc></url></urlset>`);
-    if (q.url?.endsWith(".xml")) return void setTimeout(() => a.writeHead(404).end(), 200);
+    if (ordinary && q.url === "/sitemap.xml") return void a.end(`<urlset><url><loc>${base}/other</loc></url></urlset>`);
+    if (q.url?.endsWith(".xml")) return void a.writeHead(404).end();
     a.writeHead(200, { "content-type": "text/html" }).end(`<main><p>${("This is the article for " + q.url + ". ").repeat(16)}</p></main>`);
   });
   await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
@@ -976,10 +977,10 @@ test("a root crawl uses prompt sitemap hints without waiting for robots.txt or a
   try {
     const first = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
     assert.deepEqual(first.pages.map((p) => new URL(p.url).pathname), ["/", "/entry"]);
-    slow = true;
+    ordinary = true;
     const next = await crawl(base, { ...open, signal: AbortSignal.timeout(5_000) });
     assert.equal(next.stopped, undefined);
-    assert.equal(next.pages.length, 1);
+    assert.deepEqual(next.pages.map((p) => new URL(p.url).pathname), ["/", "/other"]);
   } finally {
     own.closeAllConnections();
     own.close();

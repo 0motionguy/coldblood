@@ -152,7 +152,7 @@ coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does
 coldblood proof                               # what the sealed part could reach: nothing
 ```
 
-A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and can pick up extra sitemap locations from `robots.txt` while those files load. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
+A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and asks for sitemap locations in `robots.txt` alongside them. It waits for late hints only if the standard maps yield no addresses. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
 
 ### Deeper: `drill`
 

@@ -75,11 +75,12 @@ export async function sitemap(origin: string, named: string[] | undefined, most:
   const include = (file: string) => {
     if (files.length < 25 && !files.includes(file)) files.push(file);
   };
-  // An optional hint can join the queue while the ordinary maps load. Never wait for it.
+  // Give a late hint a chance when the ordinary maps had no addresses.
   const hints = named ? undefined : new AbortController();
+  let locations: Promise<void> | undefined;
   if (hints) {
     const signal = o.signal ? AbortSignal.any([o.signal, hints.signal]) : hints.signal;
-    void robotsOf(origin, { private: o.private, signal }).then(({ sitemaps }) => {
+    locations = robotsOf(origin, { private: o.private, signal }).then(({ sitemaps }) => {
       if (!signal.aborted) for (const file of sitemaps) include(file);
     });
   }
@@ -106,6 +107,7 @@ export async function sitemap(origin: string, named: string[] | undefined, most:
         }
       }
     }
+    if (!out.size && i === files.length && !o.signal?.aborted) await locations;
   }
   hints?.abort();
   return [...out];
