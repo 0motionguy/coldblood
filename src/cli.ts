@@ -24,6 +24,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   ${NAME} proof                        what the engines in this package could reach: nothing
 
   --json                 everything that is known about a page, as JSON
+  --embed                public X post preview or Reddit title and attribution, without replies
   --no-links             leave the addresses of links out
   --sharp                less clutter: a small model, taught on pages marked by hand, goes over the content once more
   --look                 of a PDF also what is written in its pictures (tables that are one), and scans anew; a second or more for each
@@ -53,6 +54,7 @@ const {
       allowPositionals: true,
       options: {
         json: { type: "boolean" },
+        embed: { type: "boolean" },
         "no-links": { type: "boolean" },
         foot: { type: "boolean" },
         sharp: { type: "boolean" },
@@ -128,6 +130,8 @@ function onEnd(clear: () => Promise<void>): void {
 async function main(): Promise<void> {
   if (v.version) return console.log(VERSION);
   if (v.help || !first) return console.log(HELP);
+  if (v.embed && ["mcp", "connect", "disconnect", "proof", "autopsy", "drill", "do", "contacts", "crawl"].includes(first))
+    bad("--embed takes an X or Reddit post URL");
   if (first === "mcp") {
     const [{ serve, stop }] = await Promise.all([import("./mcp.ts"), import("./engines.ts")]);
     onEnd(stop);
@@ -252,7 +256,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
   for (const [i, target] of [what, ...rest].entries()) {
     try {
       let looked = false;
-      const r = await read(target, { ...options, onLook: (done, of) => ((looked = true), looking(done, of)) }).finally(
+      const r = await read(target, { ...options, embed: v.embed, onLook: (done, of) => ((looked = true), looking(done, of)) }).finally(
         () => looked && process.stderr.isTTY && process.stderr.write("\n"),
       );
       if (i) console.log("\n---\n");

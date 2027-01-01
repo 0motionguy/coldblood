@@ -21,6 +21,8 @@ Are `read_page`, `crawl_site`, `inspect_site`, `drill_site`, `find_contacts`, `o
 
 The text goes to standard output, remarks go to standard error, and the exit code is 1 when a page could not be read.
 
+For a public post preview, give `read_page` the post URL and `embed: true`, or run `npx -y coldblood <post-url> --embed`. X may shorten the post. Reddit gives a title, author and community only. Neither includes replies. Keep these limits with the answer.
+
 ## Without filling your context
 
 - A long page: write it to a file and search it. `npx -y coldblood https://example.com/spec > spec.md`, then look for the words you need.

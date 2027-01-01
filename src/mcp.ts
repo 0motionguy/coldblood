@@ -75,6 +75,7 @@ const toolsOf = (here: Here): Tool[] => [
       from: { type: "integer", description: "Starting character offset", default: 0, minimum: 0 },
       max_chars: num("Maximum characters", 40_000, 400_000),
       ...reading,
+      embed: { type: "boolean", description: "Public preview only. X post text or Reddit title and attribution, without replies" },
       look: {
         type: "boolean",
         description: "PDFs only: also read the pictures in the text. Use when a table or figure is missing or words are garbled; 1+ s per picture",

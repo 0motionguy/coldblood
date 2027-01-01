@@ -5,7 +5,7 @@ import { read, type ReadOptions, type Result } from "./read.ts";
 import { delayOf, listed, mayRead, parseRobots, type Robots } from "./robots.ts";
 import { NAME } from "./version.ts";
 
-export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard"> & {
+export type CrawlOptions = Omit<ReadOptions, "headers" | "see" | "pdf" | "heard" | "embed"> & {
   /** How many pages at most (200). */
   max?: number;
   /** How many links away from the first page (3). */
@@ -207,6 +207,7 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
       try {
         page = await read(url, {
           browser: o.browser,
+          embed: false,
           timeoutMs: o.timeoutMs,
           private: o.private,
           foot: o.foot,
