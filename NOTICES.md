@@ -34,7 +34,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/judge.wasm.br`**, which blocks of a page are its content, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly. The source in `engine/judge` is ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/judge` is ours.
 - The numbers of its model were learned from the 1,497 development pages of [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark), © 2026 Murrough Foley, CC BY 4.0. No page and no text of it is in this repository.
 
 **`wasm/office.wasm.br`**, Office files, books and tables as text to Markdown, written in Blood

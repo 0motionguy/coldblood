@@ -1,7 +1,7 @@
 /// Which blocks of a page are its content: two exports, Markdown in, traits or the kept Markdown out. No capabilities: it cannot open files or the network.
 Package {
     name: "judge"
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     caps: []
     ffi: Ffi { symbols: ["judge_traits", "judge_keep"] }
 }
