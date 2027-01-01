@@ -59,8 +59,13 @@ priv enum Flat { No, Heading, Cell }
 /// Prefixes deeper than this are left out: their size would grow with the square of the input.
 priv const MAX_BOXES: u64 = 32
 
+/// From the newline after the opening fence through the closing backticks, in the writer's output.
+@derive(Copy)
+priv struct Fence { start: u64, end: u64 }
+
 priv struct Out {
     out: std.bytes.Bytes
+    fences: Vec<Fence> = []
     base: Base
     want: Vec<Want> = []
     open: Vec<Open> = []

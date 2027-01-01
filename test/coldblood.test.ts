@@ -139,6 +139,18 @@ test("a page: its numbers stay, its menu and cookie notice go, hidden words do n
   assert.ok(p.links.some((l) => l.url === "https://frostline.example/contact" && l.text === "Contact"));
 });
 
+test("a code sample keeps its spaces, empty lines, headings and example links", () => {
+  const own = "https://reader.example/guide",
+    body = "first  \n\n\n# comment\n```\n[example](https://reader.example/guide#)\nlast",
+    html = `<main><p><a href="#">Start</a></p><pre><code class="language-js">${body}</code></pre><p><a href="#">End</a></p><pre>a\t\n\n\nb</pre></main>`;
+  const md = readPage(html, own).markdown;
+  assert.ok(md.includes("````js\n" + body + "\n````"), md);
+  assert.ok(md.includes("```\na\t\n\n\nb\n```"), md);
+  assert.ok(md.includes("Start") && md.includes("End") && !md.includes("[End]("), md);
+  const article = readPage(`<main><p>${"This guide keeps the example as written. ".repeat(9)}</p>${html}</main>`, own);
+  assert.ok(article.markdown.includes(body), article.markdown);
+});
+
 test("the notice above every page of an American authority is no text of the page", () => {
   const seal =
     '<section  class="usa-banner" aria-label="Official government website"><div class="usa-accordion"><header class="usa-banner__header"><p>An official website of the United States government</p><button aria-expanded="false" aria-controls="gov-banner">Here’s how you know</button></header><div class="usa-banner__content" id="gov-banner"><div><p><strong>Official websites use .gov</strong><br> A <strong>.gov</strong> website belongs to an official government organization in the United States.</p></div><div><p><strong>Secure .gov websites use HTTPS</strong><br> A <strong>lock</strong> (<span><svg></svg></span>) or <strong>https://</strong> means you’ve safely connected to the .gov website. Share sensitive information only on official, secure websites.</p></div></div></div></section>';
