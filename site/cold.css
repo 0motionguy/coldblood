@@ -211,6 +211,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .clock { display: grid; grid-template-columns: auto auto; align-items: end; column-gap: var(--space-2); }
 .clock b { font: 900 clamp(3.25rem, 9.5svh, 5.5rem) / 0.86 var(--font-display); font-variant-numeric: tabular-nums; }
 .clock b { grid-column: 2; }
+#race .clock { text-shadow: 0 0 0.25rem var(--color-black), 0 0 0.75rem var(--color-black); } /* (the blade passes behind it) */
 .clock span { grid-row: 1; width: 23ch; font-size: var(--text-small); line-height: 1.4; text-align: end; } /* (two lines at the most, and always as wide: the headline beside it must not move) */
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(0.375rem, 0.7svh, 1rem); margin-top: var(--space-1); }
 .field li { display: grid; grid-template-columns: 10rem 10.75rem minmax(0, 1fr) 4rem 3.75rem; align-items: center; column-gap: var(--space-2); }
@@ -227,9 +228,8 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .field time.on { color: var(--color-thaw); } /* (still running) */
 .field i { display: block; position: relative; aspect-ratio: 128 / 4; pointer-events: auto; font-style: normal; } /* 512 places for cells; how many stand beside each other follows from the shape of this box (plates.js) */
 .field[data-race="site"] i { aspect-ratio: 144 / 4; } /* (576) */
-.field[data-race="stack"] i { aspect-ratio: 88 / 10; width: min(100%, 8.8 * var(--lane, 100rem)); } /* (880: four lanes fill the height of the twelve, and no more than that) */
-@media (max-height: 50rem) and (min-width: 60.01rem) { .field { --lane: 4.625rem; } }
-@media (min-height: 60.01rem) and (min-width: 96.01rem) { .field { --lane: 7.875rem; } }
+.field[data-race="stack"] i { aspect-ratio: 88 / 10; } /* (880: four lanes fill the height of the twelve, and no more than that) */
+@media (min-width: 60.01rem) and (max-height: 50rem), (min-width: 96.01rem) and (min-height: 60.01rem) { .field[data-race="stack"] i { aspect-ratio: 98 / 9; } }
 /* the three races lie on one another, and so do their words: whichever is chosen, nothing on the screen moves */
 @media (min-width: 60.01rem) {
   .rows { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -243,21 +243,24 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 @media (max-width: 60rem) { #race [data-race][hidden] { display: none; } }
 #races span { white-space: pre; }
 #races { margin-bottom: 0.125rem; } /* (the heads of the columns stand at the end of the same line) */
-.field small { position: absolute; top: 50%; translate: calc(-100% - 3px) -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; z-index: 1; } /* (the thread passes behind it) */
-.field small.tip { translate: 3px -50%; color: var(--color-thaw); } /* (it stands behind the place it speaks of) */
-.field small.white { color: var(--color-ice); }
+.field small { position: absolute; top: 50%; left: 0; translate: 3px -50%; padding: 0.25rem 0.375rem; font-size: 0.8125rem; line-height: 1; white-space: nowrap; background: var(--color-black); color: var(--color-vein); opacity: 0; pointer-events: none; transition: opacity 120ms linear; z-index: 3; } /* (the thread passes behind it) */
+.field[data-race="stack"] small { box-shadow: 0 0 0.25rem 0.1875rem var(--color-black); } /* (no half cells at its edges) */
+@media (min-width: 60.01rem) { .field[data-race="pages"] small { top: 0; height: 100%; translate: 0; display: flex; align-items: center; padding-block: 0; background: linear-gradient(90deg, var(--color-black) calc(100% - 0.375rem), var(--color-clear)); } }
+.field small.white { color: var(--color-ice); } /* (it stands behind the place it speaks of) */
 /* those that bring HTML run in a class of their own: a line of words above them, and a step back */
 .field .raw > :is(strong, span, b, time) { opacity: 0.72; }
-.field li:not(.raw) + .raw { position: relative; margin-top: 1.375rem; }
-.field li:not(.raw) + .raw::before { content: "Raw HTML, nobody has cut it yet"; position: absolute; left: 0; bottom: 100%; font-size: 0.8125rem; line-height: 1.5; color: var(--color-vein); }
-.wide-gap { word-spacing: 0.2em; } /* (the blade gives way to the hand by a few pixels, and shall not take a splinter of a letter with it) */
+.field li:not(.raw) + .raw { position: relative; margin-top: 1.625rem; }
+.field li:not(.raw) + .raw::before { content: "Raw HTML, not cleaned"; position: absolute; left: 0; bottom: calc(100% + 0.125rem); font-size: 0.8125rem; line-height: 1.5; color: var(--color-vein); }
+@media (min-width: 60.01rem) { #race { --text-head: clamp(3.5rem, min(8.4vw, 15.5svh), 9rem); } #h-race { white-space: nowrap; } } /* (as large as the one that gives way to the blade: cold.js, stands) */
 .field.home small { opacity: 1; transition-duration: 320ms; }
+.field .us > :is(b, time) { transform-origin: 100% 50%; }
 .field.home.traced small { opacity: 0; transition-duration: 120ms; } /* (under a hand the cells themselves are looked at) */
 /* the race is over: one page through all readers, a thread from cell to cell, and at its end which page it is */
 .rows { position: relative; }
 .heads { position: absolute; right: 0; bottom: 100%; display: flex; gap: var(--space-2); font-size: var(--text-small); line-height: 1; color: var(--color-thaw); }
 .heads span:last-child { min-width: 3.75rem; text-align: end; }
-#thread { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-ice); stroke-width: 1.5; stroke-dasharray: 1; }
+#thread { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-ice); stroke-width: 1.5; stroke-dasharray: 1; z-index: 2; pointer-events: none; }
+#thread circle { fill: var(--color-black); stroke: var(--color-ice); stroke-width: 2; stroke-dasharray: none; } /* (each place of the one page or product) */
 .which { align-content: center; width: max-content; max-width: 100%; min-height: calc(1.4em + 0.5rem); padding: 0.25rem var(--space-1); font-size: var(--text-small); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--color-ice); color: var(--color-black); }
 .which:empty { visibility: hidden; }
 .which b { font-weight: 700; }
@@ -267,10 +270,11 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .after { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: var(--space-2) var(--space-5); }
 /* the other races: our number, what it is, and the one most people know beside it */
 .races { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: clamp(var(--space-2), 2.4vw, var(--space-4)); padding-top: 0.75rem; box-shadow: inset 0 1px var(--color-line); }
-.races ul { display: flex; flex-wrap: wrap; gap: var(--space-1) clamp(var(--space-3), 6vw, 7rem); }
+.races ul { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .races li a { grid-template-columns: auto auto minmax(0, 1fr); } /* (two lines each: the rivals stand beside each other) */
 .races li span { grid-column: 2 / -1; }
 .races small + small { margin-inline-start: 0.5rem; }
+@media (max-width: 105rem) { .races small:has(+ small) { display: none; } .races small + small { margin: 0; } } /* (one rival each, where there is no room for two) */
 .races a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; column-gap: 0.75rem; font-size: var(--text-small); line-height: 1.4; }
 .races b { grid-row: 1 / 3; font: 900 2.25rem / 1 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .races a span { text-decoration: underline; text-decoration-color: var(--color-line); text-underline-offset: 0.3em; }
@@ -383,6 +387,9 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .proof { position: sticky; bottom: 0; z-index: 1; width: 100%; padding-block: var(--space-1); background: var(--color-black); }
 }
 @media (max-width: 60rem) {
+  #thread polyline { stroke: none; } /* (here names stand between the lanes: the places alone, no line through the words) */
+  .rows:not(:has(.traced)) #thread { visibility: hidden; } /* (and only for a finger that asks: then the answer stands at the foot of the window, for the lanes are longer than it) */
+  #race:has(.field.traced) .which { position: sticky; bottom: max(0.5rem, env(safe-area-inset-bottom)); z-index: 4; }
   .row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .rate { padding: 0; }
   :is(.lines, .wired) { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
@@ -400,7 +407,9 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .clock b { justify-self: start; }
   .clock b { grid-column: 1; }
   .clock span { grid-column: 1 / -1; grid-row: 3; width: auto; margin-top: calc(-0.5 * var(--space-1)); text-align: start; }
-  .field li { grid-template-columns: auto 1fr auto auto; row-gap: 0.25rem; }
+  .field li { grid-template-columns: auto 1fr auto 2.875rem; row-gap: 0.25rem; }
+  .heads { gap: 0.875rem; }
+  .heads span:last-child { min-width: 2.875rem; }
   .field i { grid-row: 2; grid-column: 1 / -1; }
   .field li > :is(strong, span, b, time) { position: relative; z-index: 1; text-shadow: 0 0 0.25rem var(--color-black), 0 0 0.75rem var(--color-black); } /* (the thread and the vessel pass behind the words) */
   .op { grid-template-columns: 3.5rem repeat(3, minmax(0, 1fr)); align-items: baseline; row-gap: 0; column-gap: var(--space-2); min-height: 0; }
@@ -435,6 +444,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   #races { margin-inline-end: 0; }
   #races button { flex: auto; padding-inline: 0.5rem; }
   #races span { display: none; }
+  #h-race { word-spacing: 0.25em; } /* (the blade stands in that gap, and goes past the word above it) */
   .field[data-race="site"] i { aspect-ratio: 72 / 8; }
   .field[data-race="stack"] i { aspect-ratio: 44 / 20; }
   .rivals dt { flex-wrap: wrap; row-gap: 0; padding-top: 0.375rem; line-height: 1.3; }
@@ -445,7 +455,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .field .long > b { grid-column: 3; }
   .field .long > time { grid-column: 4; }
   .field .long > i { grid-row: 3; }
-  .which { height: calc(4.2em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
+  .which { min-height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
   .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
   .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
 }
@@ -484,7 +494,6 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .races :is(small, .all span) { display: none; }
   .races b { font-size: 1.5rem; }
   .races .all svg { width: 1.5rem; height: 1.5rem; }
-  .which { margin-bottom: -0.25rem; }
   #race .wide { gap: 0.5rem; }
   #race { padding-bottom: 0.25rem; }
 }
