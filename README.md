@@ -32,7 +32,7 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 <!-- glance -->
 ## At a glance
 
-[![A moving picture: eleven crawlers bring the same website home, at true speed. Coldblood has all 575 pages as clean text after 2.4 s](site/race.svg)](https://coldblood.dev/#race)
+[![A moving picture: nine crawlers, run in eleven ways, bring the same website home at true speed. Coldblood has all 575 pages as clean text after 2.4 s](site/race.svg)](https://coldblood.dev/#race)
 
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
@@ -42,13 +42,13 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
 | [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
 
-Where somebody else is ahead: bloodstream reads faster and loses more, Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.62 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.4 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
 
 ## Why Blood
 
 [Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
 
-- **It is fast.** One core turns 967 web pages of 155 KB into Markdown in a second. On the same core Beautiful Soup is 11 times slower, Microsoft's MarkItDown 44 times, Firefox's Readability 159 times. The four quickest of the sixteen readers in the race are all written in Blood; the first that is not, Beautiful Soup, needs 4.8 s where Coldblood needs 0.57 s.
+- **It is fast.** One core turns 967 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 91, Microsoft's MarkItDown 22 and Firefox's Readability 6. The four quickest of the sixteen readers in the race are all written in Blood.
 - **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. `npx coldblood proof` prints the empty list.
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
