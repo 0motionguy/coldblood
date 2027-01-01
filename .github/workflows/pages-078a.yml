@@ -1,0 +1,22 @@
+name: page reader trials
+on:
+  push: { branches: [try-pages-078a] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "22" }
+      - run: |
+          docker build --target build -t reader -f engine/page/Dockerfile engine
+          cid=$(docker create reader)
+          docker cp "$cid:/plain.wasm" /tmp/plain.wasm
+          docker cp "$cid:/page.wasm.br" /tmp/page.wasm.br
+          docker rm "$cid"
+          cmp /tmp/page.wasm.br wasm/page.wasm.br
+          docker run --rm reader blood build --help | grep -E 'debug|strip|name|sym|llvm|arg' || true
+          node bench/names-078a.mjs
