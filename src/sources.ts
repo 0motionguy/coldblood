@@ -166,8 +166,9 @@ async function quote(id: string, method: string, signal: AbortSignal) {
   if (e.id !== id || e.method !== method || cost.unit !== "call" || cost.per !== 1 ||
       (cost.type !== "per_call" && cost.type !== "per_success") || catalog.price_varies || e.price_varies || e.platform_blocked)
     throw new Error("No fixed price for this request");
-  const price = money(cost.usd);
-  if (!price || !Number.isSafeInteger(price * 1e6)) throw new Error("No exact price in millionths of a dollar");
+  const price = money(cost.usd), micro = Math.round(price * 1e6);
+  if (micro < 1 || !Number.isSafeInteger(micro) || micro / 1e6 !== price)
+    throw new Error("No exact price in millionths of a dollar");
   return price;
 }
 

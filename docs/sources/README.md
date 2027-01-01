@@ -43,13 +43,10 @@ The optional library export accepts an abort signal. A priced Treg request requi
 
 `coldblood mcp --sources monid,treg` enables `query_source` for those two providers. You can enable either one alone. The tool accepts `source`, `job` and `subject`. It cannot spend money, supply a key or open a local file. Send only public material. Long answers are JSON in text parts. Continue with the same arguments and the indicated `from` offset. The latest long answer is kept briefly for this session. An expired continuation fails without a new request.
 
-## What we checked
+## Coverage and limits
 
-| Date | Observation | Practical limit |
-| --- | --- | --- |
-| 28–29 Dec 2026 | Earlier Monid Reddit searches took 15–19 seconds. Some failed runs also carried a completed status. | Check the outcome as well. A complete thread is never assumed. |
-| 28–29 Dec 2026 | Seven of ten simultaneous Treg requests hit a limit in one trial. Eight sequential calls in another trial went through. | Free capacity can vary by time and tool. Avoid bursts. |
-| 1 Jan 2027 | A Treg free web search through its MCP service returned 10 rows at $0. The public price catalog identified all four routes. | This did not test paid settlement or guarantee coverage of any site. |
-| 1 Jan 2027 | The [Monid Reddit catalog](https://monid.ai/free-reddit-api) lists up to 1,000 characters of post text, up to 25 comments and 50 free requests per hour with a daily limit of 200. | Actual availability can be lower. A preview or a missing post can never establish what was in the complete thread. |
+Ask one question at a time. Free capacity varies by service and time of day. Treat every page of replies as a partial view of the thread.
+
+As of 1 January 2027 the [Monid Reddit catalog](https://monid.ai/free-reddit-api) lists up to 1,000 characters of post text, up to 25 comments and 50 free requests per hour with a daily limit of 200. Check [Treg's catalog](https://treg.to/catalog) for the current price and free allowance for a particular tool.
 
 Tests of the client use invented records and mocked transport. See [Monid runs](https://docs.monid.ai/api/run.html), [Monid transcripts](https://monid.ai/free-youtube-transcript-api), [Treg free calls](https://treg.to/free) and the [Treg REST catalog](https://treg.to/docs) for current terms and availability.

@@ -196,9 +196,19 @@ test("an empty provider page and an hourly or daily limit are different answers"
   assert.equal(seen.length, 2);
 });
 
-const price = (unit = "call") => Response.json({ endpoint: {
-  id: "crawl4ai.web.search", method: "GET", cost: { type: "per_call", usd: 0.00089, per: 1, unit },
+const price = (unit = "call", usd = 0.00089) => Response.json({ endpoint: {
+  id: "crawl4ai.web.search", method: "GET", cost: { type: "per_call", usd, per: 1, unit },
 } });
+
+test("quotes round-trip through whole millionths without rounding down a fraction", async (t) => {
+  const seen = offline(t, price("call", 0.0001235), price("call", 0.000123),
+    Response.json(hits, { headers: { "x-treg-cost-micro": "123" } }));
+  const paid = { maxCostUsd: 0.001, accept: (usd: number) => usd === 0.000123 };
+  await assert.rejects(querySource(search, { paid }), /No exact price/);
+  assert.equal(seen.length, 1);
+  assert.equal((await querySource(search, { paid })).costUsd, 0.000123);
+  assert.equal(seen[2].headers.get("x-treg-route-max-cost"), "0.000123");
+});
 
 test("a quote is public, fixed, within the limit and accepted before any priced request", async (t) => {
   const seen = offline(t, price("word"), price(), price(), price(), Response.json(hits, { headers: { "x-treg-cost-micro": "890" } }));
