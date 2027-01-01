@@ -27,6 +27,7 @@ pdf/pdf_save.blood
 -is_weight_switch
 -weight_pieces
 -page_chrome
+-is_soft_hyphen_break
 +LoadedTesseract
 +padded
 +FileWriter
