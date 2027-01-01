@@ -2,7 +2,7 @@ name: browser and crawler comparison
 on:
   push:
     branches: [try-browser-crawl-078a]
-    paths: ["src/**", "test/**", "bench/compare-browser.mjs"]
+    paths: ["src/**", "test/**", "bench/compare-*.mjs"]
 permissions: { contents: read }
 jobs:
   compare:
@@ -22,3 +22,4 @@ jobs:
           (cd ../before && npm ci --ignore-scripts && npm run build)
           node bench/compare-browser.mjs ../before
       - run: node --test test/browser.test.ts test/coldblood.test.ts test/gate.test.ts
+      - run: node bench/compare-pool.mjs
