@@ -37,18 +37,18 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
 | 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
-| and all 511 take | **0.70 s** | bleedability 2.5 s · Defuddle 53 s · trafilatura 7.5 s · Readability (Firefox) 56 s · Firecrawl 0.62 s |
+| and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
 | [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 37 s · Crawl4AI 60 s |
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
 | [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
 
-Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.62 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.4 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.4 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
 
 ## Why Blood
 
 [Blood](https://blood-lang.org) is a young language that compiles to machine code and to WebAssembly. Two things come out of that here:
 
-- **It is fast.** One core turns 967 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 91, Microsoft's MarkItDown 22 and Firefox's Readability 6. The four quickest of the sixteen readers in the race are all written in Blood.
+- **It is fast.** One core turns 764 web pages of 155 KB into Markdown in a second. On the same core and the same pages Beautiful Soup does 72, Microsoft's MarkItDown 18 and Firefox's Readability 5. The four quickest of the sixteen readers in the race are all written in Blood.
 - **It is sealed.** Whoever reads a stranger's page reads a stranger's bytes. Each of the nine engines is a WebAssembly file that asks its host for nothing: no file, no network, no clock. A hostile page can spoil its own text, and that is all it can reach. `npx coldblood proof` prints the empty list.
 
 Blood reads the pages, the PDFs, the scans and the Office files, finds the technologies and speaks with your agent. TypeScript asks the network, steers the browser and writes the files. There is nothing else: no dependency, no Python, no service.
@@ -89,24 +89,24 @@ The public benchmark [WCXB](https://github.com/Murrough-Foley/web-content-extrac
 
 | Reader | F1 | Pages with 0.8 or more | All 511 in |
 |---|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.888 | 425 | 0.70 s |
-| bleedability | 0.886 | 422 | 2.5 s |
-| **Coldblood** | 0.881 | 418 | 0.57 s |
-| trafilatura | 0.867 | 401 | 7.5 s |
-| Defuddle (Obsidian) | 0.863 | 409 | 53 s |
-| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.62 s |
-| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 56 s |
-| bloodstream | 0.817 | 363 | 0.12 s |
-| Crawl4AI | 0.795 | 346 | 34 s |
-| Docling (IBM) | 0.756 | 306 | 31 s |
-| MarkItDown (Microsoft) | 0.721 | 251 | 16 s |
-| LangChain | 0.720 | 253 | 6.6 s |
-| Beautiful Soup | 0.714 | 247 | 4.8 s |
+| **Coldblood, `--sharp`** | 0.888 | 425 | 0.96 s |
+| bleedability | 0.886 | 422 | 3.1 s |
+| **Coldblood** | 0.881 | 418 | 0.65 s |
+| trafilatura | 0.867 | 401 | 9.3 s |
+| Defuddle (Obsidian) | 0.863 | 409 | 63 s |
+| firecrawl-blood (Firecrawl) | 0.842 | 383 | 0.64 s |
+| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 59 s |
+| bloodstream | 0.817 | 363 | 0.14 s |
+| Crawl4AI | 0.795 | 346 | 42 s |
+| Docling (IBM) | 0.756 | 306 | 39 s |
+| MarkItDown (Microsoft) | 0.721 | 251 | 23 s |
+| LangChain | 0.720 | 253 | 8.6 s |
+| Beautiful Soup | 0.714 | 247 | 5.9 s |
 | Jina Reader, a cloud | 0.712 | 253 | 189 s |
 
 With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura and Defuddle in more than 99 of a hundred draws and of all below them in every one. With bleedability it is level (60 to 40); Coldblood as it comes is a little behind that one (24 to 76). As plain text, without Markdown, rs-trafilatura reaches 0.891.
 
-The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53119746542) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
+The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
 **PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables, and whether the running heads stay out. These are 256 of its 1,403 pages that nobody here has looked at, 20 of them scans, from its parts on heads and feet, small print, columns and tables (formulas and old scans are left out), in per cent of 1,059 questions answered right. [The run](https://github.com/0motionguy/coldblood/actions/runs/53119749625) is in the open as well:
 
