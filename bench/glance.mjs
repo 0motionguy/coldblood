@@ -55,7 +55,7 @@ const block = /<!-- glance -->[^]*?<!-- \/glance -->/,
     const n = Math.floor(reader(name).seconds / ours);
     return words[n] ?? String(n);
   },
-  line = `<!-- speed -->\n\n**511 real web pages in ${s(ours)}, on one core.** That is ${times("Beautiful Soup")} times as fast as Beautiful Soup, ${times("Microsoft")} times as fast as Microsoft's MarkItDown and ${times("Firefox")} times as fast as Firefox's Readability, [all in the same public run](${race.run}). Only ${race.quicker.join(" and ")} are faster. They are written in Blood too, and get fewer pages right.\n\n<!-- /speed -->`, // (the marks on lines of their own, else the stars stay stars)
+  line = `<!-- speed -->\n\n**511 real web pages in ${s(ours)}, on one core.** That is ${times("Beautiful Soup")} times as fast as Beautiful Soup, ${times("Microsoft")} times as fast as Microsoft's MarkItDown and ${times("Firefox")} times as fast as Firefox's Readability, [all in the same public run](${race.run}). In that run only firecrawl-blood and bloodstream are faster, and both get fewer pages right. All three are written in [Blood](https://blood-lang.org).\n\n<!-- /speed -->`, // (the marks on lines of their own, else the stars stay stars)
   first = /<!-- speed -->[^]*?<!-- \/speed -->/;
 if (race.quicker.join() !== "Firecrawl,bloodstream" || reader("Firecrawl").seconds > ours) throw new Error("the first line does not know who is faster now");
 for (const place of [block, first]) if (!place.test(readme)) throw new Error("README.md has no place for it: <!-- glance --><!-- /glance --> and <!-- speed --><!-- /speed -->");

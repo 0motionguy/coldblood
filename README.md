@@ -6,7 +6,7 @@ Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Mar
 
 <!-- speed -->
 
-**511 real web pages in 0.65 s, on one core.** That is nine times as fast as Beautiful Soup, 35 times as fast as Microsoft's MarkItDown and 91 times as fast as Firefox's Readability, [all in the same public run](https://github.com/0motionguy/coldblood/actions/runs/53130514715). Only Firecrawl and bloodstream are faster. They are written in Blood too, and get fewer pages right.
+**511 real web pages in 0.65 s, on one core.** That is nine times as fast as Beautiful Soup, 35 times as fast as Microsoft's MarkItDown and 91 times as fast as Firefox's Readability, [all in the same public run](https://github.com/0motionguy/coldblood/actions/runs/53130514715). In that run only firecrawl-blood and bloodstream are faster, and both get fewer pages right. All three are written in [Blood](https://blood-lang.org).
 
 <!-- /speed -->
 

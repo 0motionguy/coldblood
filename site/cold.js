@@ -270,8 +270,8 @@ function gives(h, x) {
   return true;
 }
 /**
- * Where the blade stands in the race. Of the web pages everybody loses some, and there it stays at the end of our own red, through all lanes. In the other two it runs with our front as long as
- * the race is on, and then goes back up into the gap of the headline, which is as large in all three.
+ * Where the blade stands in the race. Of the web pages everybody loses some, and there it stays at the end of our own red, through all lanes. In the other two it runs with our front until
+ * we are done, and then goes back up into the gap of the headline, which is as large in all three.
  */
 function stands() {
   const h = $("#h-race"),
@@ -290,7 +290,7 @@ function stands() {
   else {
     gives(h);
     const at = inside(h);
-    pass("plates", h, at.left + gapOf(h), at.top + at.height / 2, dash.state === "line" || dash.state === "runs" ? foot : at.top + at.height + 6);
+    pass("plates", h, at.left + gapOf(h), at.top + at.height / 2, dash.state === "line" || (dash.state === "runs" && dash.clock < pagesOfRace.rows[0].took) ? foot : at.top + at.height + 6);
   }
 }
 /** Where things stand on the page, and where the blade has to rest: beside what came out, and where the blood of our own row ends. It never goes through small text. */
@@ -1321,6 +1321,8 @@ function raced(now) {
     if (home && before < us) {
       const { right, time } = race.runners[0];
       for (const e of [right, time]) e.animate([{ scale: 1.5 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+      stands();
+      scrolled();
     } // (the one moment the race is about)
     say(pacing, k === 1 && last > slow ? "seconds, and everybody is done" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : home ? "seconds: Coldblood is done" : pagesOfRace.kind.runs);
     if (dash.clock < us) {
