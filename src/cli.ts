@@ -92,6 +92,7 @@ const looking = (done: number, of: number) => {
   if (process.stderr.isTTY) process.stderr.write(`\r${NAME}: ${done} of ${of} pages that are pictures are read, letter by letter`);
   else if (!done) console.error(`${NAME}: ${of} pages are pictures and are read letter by letter, which takes a while`);
 };
+const json = (value: unknown) => JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined);
 const report = (a: Autopsy) => {
   const wide = Math.max(4, ...a.found.map((f) => f.name.length)),
     kinds = [...new Set(a.found.map((f) => f.kind))];
@@ -146,7 +147,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
         ),
       ),
       found = all.filter((a) => a !== undefined);
-    return console.log(v.json ? JSON.stringify(rest.length > 1 ? found : (found[0] ?? null), null, 2) : found.map(report).join("\n\n"));
+    return console.log(v.json ? json(rest.length > 1 ? found : (found[0] ?? null)) : found.map(report).join("\n\n"));
   }
   if (what === "drill") {
     if (!rest.length) bad("which website?");
@@ -154,7 +155,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     for (const [i, site] of rest.entries())
       try {
         const d = await drill(site, { ...options, live: v.live, twice: v.twice, files: number(v.files) });
-        console.log(`${i ? "\n" : ""}${v.json ? JSON.stringify(d, null, 2) : drillText(d)}`);
+        console.log(`${i ? "\n" : ""}${v.json ? json(d) : drillText(d)}`);
       } catch (e) {
         console.error(`${NAME}: ${(e as Error).message}`);
         process.exitCode = 1;
@@ -197,13 +198,14 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     }
     return;
   }
-  if (what === "contacts") return console.log(JSON.stringify(await contacts(rest[0] ?? bad("which website?"), options), null, 2));
+  if (what === "contacts") return console.log(json(await contacts(rest[0] ?? bad("which website?"), options)));
   if (what === "crawl") {
     if (v.out) mkdirSync(v.out, { recursive: true });
     // (written beside the crawl: one after the other, they held up what the site had answered meanwhile)
     const files: Promise<void>[] = [];
     let broke: Error | undefined;
-    const c = await crawl(rest[0] ?? bad("which website?"), {
+    const run = v.out ? (await import("./crawl.ts")).walk : crawl;
+    const c = await run(rest[0] ?? bad("which website?"), {
       ...options,
       max: number(v.max),
       depth: number(v.depth),
@@ -225,12 +227,13 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
     });
     await Promise.all(files);
     if (broke) throw broke;
-    if (!v.out)
-      console.log(v.json ? JSON.stringify(c, null, 2) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
+    const total = "pages" in c ? c.pages.length : c.count;
+    if ("pages" in c)
+      console.log(v.json ? json(c) : c.pages.map((p) => `<!-- ${p.url} -->\n\n${text(p)}`).join("\n\n---\n\n"));
     console.error(
-      `${c.pages.length} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
+      `${total} pages read${c.skipped.length ? `, ${c.skipped.length} not (${count(c.skipped.map((s) => s.why))})` : ""}${c.stopped ? `; stopped: ${c.stopped}` : ""}${c.left ? `; ${c.left} more addresses are known (--max)` : ""}`,
     );
-    if (!c.pages.length) process.exitCode = 1;
+    if (!total) process.exitCode = 1;
     return;
   }
   for (const [i, target] of [what, ...rest].entries()) {
@@ -240,7 +243,7 @@ async function use({ autopsy, contacts, crawl, drill, read, task }: typeof impor
         () => looked && process.stderr.isTTY && process.stderr.write("\n"),
       );
       if (i) console.log("\n---\n");
-      console.log(v.json ? JSON.stringify(r, null, 2) : text(r));
+      console.log(v.json ? json(r) : text(r));
       for (const n of r.notes) console.error(`${NAME}: ${n}`);
     } catch (e) {
       console.error(`${NAME}: ${(e as Error).message}`);

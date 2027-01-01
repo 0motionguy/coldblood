@@ -4,7 +4,7 @@ import { autopsy } from "./autopsy.ts";
 import { closeChrome, render, type Heard } from "./chrome.ts";
 import { contacts } from "./contacts.ts";
 import { drill, drillText } from "./drill.ts";
-import { crawl, type Crawl } from "./crawl.ts";
+import { walk, type Crawl } from "./crawl.ts";
 import { hands, part, type Hands, type View } from "./drive.ts";
 import { pdfAside } from "./crew.ts";
 import type { Args, Around, Here } from "./mcp.ts";
@@ -17,18 +17,31 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${url}`,
-      before = a.from > 0 ? pages.get(key) : undefined, // (the next part is one of the same text, and a scan is not read twice)
-      r =
-        before ??
-        (await read(url, {
-          ...reach(o, here),
-          pdf: pdfAside,
-          lookMs: here.soonMs,
-          onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
-        }));
-    if (!before && here.goesOn) keep(key, r, a.from + a.max_chars);
-    return `${headOf(r)}\n\n${cut(a.links ? r.markdown : unlinked(r.markdown), a.from, a.max_chars, "ask again")}`;
+      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${url}`,
+      before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
+    let page: Saved;
+    if (before) page = before;
+    else {
+      const r = await read(url, {
+        ...reach(o, here),
+        sharp: a.sharp,
+        foot: a.foot,
+        pdf: pdfAside,
+        lookMs: here.soonMs,
+        onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
+      });
+      page = { head: headOf(r), markdown: r.markdown };
+    }
+    const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
+    if (!before && here.goesOn) {
+      forget(key);
+      if (text.length > a.from + a.max_chars) {
+        if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
+        page.timer = setTimeout(forget, KEPT_MS, key).unref();
+        pages.set(key, page);
+      }
+    }
+    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again")}`;
   },
   crawl_site: crawled,
   inspect_site: (a, o, here) => autopsy(web(a.url), { signal: o.signal, private: here.private }),
@@ -39,14 +52,12 @@ export const WORK: Record<string, Work> = {
   use_page: usedPage,
 };
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
-const pages = new Map<string, Result>(),
+type Saved = { head: string; markdown: string; plain?: string; timer?: ReturnType<typeof setTimeout> };
+const pages = new Map<string, Saved>(),
   MOST_PAGES = 4;
-function keep(key: string, r: Result, told: number): void {
+function forget(key: string): void {
+  clearTimeout(pages.get(key)?.timer);
   pages.delete(key);
-  if (r.markdown.length <= told) return;
-  pages.set(key, r);
-  if (pages.size > MOST_PAGES) pages.delete(pages.keys().next().value!);
-  setTimeout(() => pages.get(key) === r && pages.delete(key), KEPT_MS).unref();
 }
 const reach = (o: Around, here: Here) => ({ signal: o.signal, private: here.private, browser: here.browser ? "auto" : "never" }) as const;
 
@@ -67,7 +78,7 @@ const headOf = (r: Result) =>
     ...r.notes.map((n) => `Note: ${n}.`),
   ].join("\n");
 /** A part of a text. (A letter beyond U+FFFF takes two places and stays whole.) */
-function cut(md: string, from: number, most: number, how: string): string {
+function cut(md: string, from: number, most: number, how: string, flags = ""): string {
   const inside = (at: number) => at > 0 && /[\udc00-\udfff]/.test(md[at] ?? "") && /[\ud800-\udbff]/.test(md[at - 1]);
   if (inside(from)) from--;
   let to = Math.min(md.length, from + most);
@@ -75,17 +86,18 @@ function cut(md: string, from: number, most: number, how: string): string {
   const part = md.slice(from, to),
     left = md.length - to;
   if (from <= 0 && !left) return md || "(no text)";
-  return `${part || "(nothing here: the text is shorter)"}${left > 0 ? `\n\n[${left} more letters: ${how} with from=${to}]` : ""}`;
+  return `${part || "(nothing here: the text is shorter)"}${left > 0 ? `\n\n[${left} more letters: ${how} with from=${to}${flags}]` : ""}`;
 }
 
 /** A crawl that goes on while the agent reads what came first: kept under a word of its own until all of it is told, or nobody asked for ten minutes. */
 type Run = {
   /** Each page as the agent gets it. */
   texts: string[];
+  unread: number;
   told: number;
   max: number;
   at: string;
-  over?: Crawl;
+  over?: Pick<Crawl, "left" | "skipped" | "stopped">;
   broke?: Error;
   stop: AbortController;
   news: () => void;
@@ -104,8 +116,10 @@ function drop(word: string): void {
   runs.delete(word);
 }
 function begun(a: Args, o: Around, here: Here): Run {
+  const flags = `${a.links === false ? " links=false" : ""}${a.sharp ? " sharp=true" : ""}${a.foot ? " foot=true" : ""}`;
   const run: Run = {
     texts: [],
+    unread: 0,
     told: 0,
     max: a.max_pages,
     at: "",
@@ -114,20 +128,28 @@ function begun(a: Args, o: Around, here: Here): Run {
     turn: Promise.resolve(),
     asking: 0,
   };
-  crawl(web(a.url), {
+  walk(web(a.url), {
     ...reach(o, here),
     max: a.max_pages,
+    depth: a.depth,
+    sharp: a.sharp,
+    foot: a.foot,
     include: a.include,
     exclude: a.exclude,
     signal: run.stop.signal,
     onPage: (p) => {
-      run.texts.push(`---\n${headOf(p)}\n\n${cut(p.markdown, 0, a.max_chars_per_page, "read_page")}`);
+      const head = `---\n${headOf(p)}\n\n`,
+        body = a.links === false ? unlinked(p.markdown) : p.markdown,
+        room = here.goesOn ? Math.max(1, here.letters - head.length - 256) : Infinity,
+        text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page", flags);
+      run.texts.push(text);
+      run.unread += text.length;
       run.at = p.url;
       run.news();
     },
   })
     .then(
-      (c) => void (run.over = c),
+      ({ left, skipped, stopped }) => void (run.over = { left, skipped, stopped }),
       (e: Error) => void (run.broke = e),
     )
     .finally(() => run.news());
@@ -151,19 +173,21 @@ async function crawled(a: Args, o: Around, here: Here): Promise<string> {
 async function told(run: Run, word: string | undefined, o: Around, here: Here): Promise<string> {
   const first = run.told,
     late = AbortSignal.timeout(here.soonMs),
-    full = () => here.goesOn && (late.aborted || run.texts.slice(first).reduce((n, t) => n + t.length, 0) >= here.letters);
+    full = () => here.goesOn && (late.aborted || run.unread >= here.letters);
   // time is up: the rest comes with the next question, or, where none can follow, the crawl ends with what it has
-  AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]).addEventListener(
-    "abort",
-    () => {
-      if (!here.goesOn) run.stop.abort("there is no more time for one question");
-      run.news();
-    },
-    { once: true },
-  );
-  while (!run.over && !run.broke && !o.signal?.aborted && !full()) {
-    o.tell?.(run.texts.length, run.max, run.at);
-    await new Promise<void>((done) => (run.news = done));
+  const until = o.signal ? AbortSignal.any([late, o.signal]) : late;
+  const wake = () => {
+    if (!here.goesOn) run.stop.abort("there is no more time for one question");
+    run.news();
+  };
+  until.addEventListener("abort", wake, { once: true });
+  try {
+    while (!run.over && !run.broke && !o.signal?.aborted && !full()) {
+      o.tell?.(run.texts.length, run.max, run.at);
+      await new Promise<void>((done) => (run.news = done));
+    }
+  } finally {
+    until.removeEventListener("abort", wake);
   }
   if (o.signal?.aborted) {
     if (!word) run.stop.abort(); // nobody knows a word for it; one that has a word keeps what it has for the next question
@@ -172,15 +196,18 @@ async function told(run: Run, word: string | undefined, o: Around, here: Here): 
   if (run.broke) throw run.broke;
   // as many pages as fit, one at the least
   for (
-    let room = here.goesOn ? here.letters : Infinity;
+    let room = here.goesOn ? here.letters - 256 : Infinity;
     run.told < run.texts.length && (run.told === first || room >= run.texts[run.told].length);
     run.told++
-  )
-    room -= run.texts[run.told].length;
+  ) {
+    room -= run.texts[run.told].length + 2; // blank line between pages
+    run.unread -= run.texts[run.told].length;
+  }
   const c = run.over,
     all = run.texts.length,
     part = run.texts.slice(first, run.told),
     last = c !== undefined && run.told === all;
+  run.texts.fill("", first, run.told);
   if (last) drop(word ?? "");
   else {
     if (!word) {
@@ -370,6 +397,7 @@ async function done(h: Held, word: string, steps: string[], o: Around): Promise<
 
 /** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
+  for (const key of pages.keys()) forget(key);
   for (const word of [...runs.keys()]) drop(word);
   for (const h of held.values()) h.close();
   await closeChrome(true);
