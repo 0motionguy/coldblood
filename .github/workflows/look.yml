@@ -8,7 +8,7 @@ concurrency: { group: "look-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { what: [run, sizes, phone, mouse, walk] } }
+    strategy: { fail-fast: false, matrix: { what: [run, sizes, phone, mouse, walk, film] } }
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -18,7 +18,7 @@ jobs:
       - run: |
           npm ci --ignore-scripts && npm run build && npm i --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
           ${{ contains(github.ref, 'now') && 'true' || 'node site/look-data.mjs' }} && node site/build.mjs
-          node site/look.mjs ${{ matrix.what }}
+          ${{ matrix.what == 'film' && 'npx playwright-core install ffmpeg' || 'true' }} && node site/look.mjs ${{ matrix.what }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: "shots-${{ matrix.what }}", path: shots, retention-days: 3, if-no-files-found: ignore }
