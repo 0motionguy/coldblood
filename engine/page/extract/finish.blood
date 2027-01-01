@@ -827,7 +827,7 @@ priv fn words_units(s: [u8], most: u64) -> u64 {
         // Stay inside the label of a link. Leave its opening bracket, Unicode and the exact cutoff to the loop below.
         if n > 0 && most > n + 16 && i + 16 <= words && c < 128 && c != '[' {
             let v = std.simd.u8x16.load(s, i)
-            let stop = v.bitmask() | (v == std.simd.u8x16.splat('[')).bitmask() | 0x10000
+            let stop = ((v >= std.simd.u8x16.splat(128)) | (v == std.simd.u8x16.splat('['))).bitmask() | 0x10000
             let k = stop.trailing_zeros()
             let blanks = (std.simd.u8x16.in_range(v, 9, 13) | (v == std.simd.u8x16.splat(' ')) | (v == std.simd.u8x16.swizzle(marks, v & 15))).bitmask()
             let ink = ~blanks & ((1u32 << k) - 1)
