@@ -3,5 +3,5 @@ Package {
     name: "pagetext"
     caps: []
     deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "html" }, Dep { name: "css" }, Dep { name: "extract" }]
-    ffi: Ffi { symbols: ["page_read", "page_open", "page_utf8", "page_select", "page_look", "page_shown"] }
+    ffi: Ffi { symbols: ["page_read", "page_open", "page_utf8", "page_select", "page_look", "page_check", "page_shown"] }
 }

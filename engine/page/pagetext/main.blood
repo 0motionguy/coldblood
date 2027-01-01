@@ -39,6 +39,14 @@ pub fn page_look(mut page: [u8], bytes: u32, letters: u32) -> u32 {
     1
 }
 
+/// Whether it is a check that a browser passes by running it, by its title and the text that a person sees (extract.passes). The answer is one digit as well.
+@export("page_check")
+pub fn page_check(mut text: [u8], bytes: u32, title: [u8]) -> u32 {
+    if text.len() == 0 { return 1 }
+    text[0] = if extract.passes(title, text[..bytes]) { '1' } else { '0' }
+    1
+}
+
 /// Its title, a zero byte, and roughly what a person sees of it (extract.shown).
 @export("page_shown")
 pub fn page_shown(mut page: [u8], bytes: u32) -> u32 {

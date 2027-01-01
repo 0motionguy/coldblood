@@ -12,6 +12,7 @@ import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from 
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
 import { pace } from "../src/crawl.ts";
+import { isCheck, isWall } from "../src/look.ts";
 import { answer } from "../src/mcp.ts";
 import { decode, get, isPrivate, Problem } from "../src/net.ts";
 import { delayOf, mayRead, parseRobots } from "../src/robots.ts";
@@ -683,6 +684,23 @@ after(() => {
 });
 const open = { private: true, browser: "never" } as const;
 const fails = (code: Problem["code"]) => (e: unknown) => e instanceof Problem && e.code === code;
+
+test("a check that passes by itself is told from a wall, and both from an article that only speaks of them", () => {
+  for (const [title, text] of [
+    ["Vercel Security Checkpoint", "We're verifying your browser"],
+    ["Making sure you're not a bot!", "Loading..."],
+    ["Just a moment...", ""],
+    ["", "Your request is being verified. One moment please."],
+  ])
+    assert.ok(isCheck(title, text) && isWall(200, `<title>${title}</title><p>${text}</p>`), title + text);
+  for (const [title, text] of [
+    ["Access denied", "You have no permission to see this page"],
+    ["Sign in", "Solve the captcha to go on"],
+    ["How checks work", `Just a moment... ${"is what it says. ".repeat(300)}`],
+  ])
+    assert.ok(!isCheck(title, text), title);
+  assert.ok(!isWall(200, `<title>How it works</title>${"<p>It says: making sure you are not a bot, and then it counts.</p>".repeat(80)}`));
+});
 
 test("nothing inside a network is read unless it is allowed, neither by its number, by a name, nor by way of a redirect", async () => {
   await assert.rejects(read(at + "/", { browser: "never" }), fails("private"));

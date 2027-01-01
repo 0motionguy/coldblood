@@ -18,6 +18,7 @@ type PageEngine = Common & {
   page_utf8(buffer: number, bufferBytes: number, from: number, letters: number): number;
   page_select(buffer: number, bufferBytes: number, pageBytes: number, question: number, questionBytes: number): number;
   page_look(buffer: number, bufferBytes: number, pageBytes: number, letters: number): number;
+  page_check(buffer: number, bufferBytes: number, textBytes: number, title: number, titleBytes: number): number;
   page_shown(buffer: number, bufferBytes: number, pageBytes: number): number;
 };
 type PlacesEngine = Common & {
@@ -219,6 +220,9 @@ export const opened = (html: string, what: number): string =>
 /** A look at the raw page, beside reading it: 1, the site turned a reader away; 2, its scripts have to run before there is anything to read (engine/page/extract/look.blood). */
 export const pageLook = (html: string | Uint8Array, letters: number): number =>
   page<number>((e, at, room, bytes) => e.page_look(at, room, bytes, letters), html, "", LARGE_WORK);
+/** 1 when a page with this title and this text is a check that a browser passes by itself. */
+export const pageCheck = (title: string, seen: string): number =>
+  page<number>((e, at, room, bytes, name, nameBytes) => e.page_check(at, room, bytes, name, nameBytes), seen, title);
 /** Its title, and roughly what a person sees of it. */
 export const pageShown = (html: string): string[] =>
   page((e, at, room, bytes) => e.page_shown(at, room, bytes), html, "", LARGE_WORK, text).split("\0");
