@@ -1,0 +1,21 @@
+name: legacy tool compatibility
+on:
+  push:
+    branches: [try-compact-078a]
+    paths: [".github/workflows/legacy-reads.yml", "bench/legacy-reads.mjs"]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: |
+          git worktree add --detach ../legacy 1497b3dabac32fdce3ed18ea5ff8c5f44547d579
+          for dir in . ../legacy; do
+            (cd "$dir" && npm ci --ignore-scripts && npm run build)
+          done
+          node bench/legacy-reads.mjs
