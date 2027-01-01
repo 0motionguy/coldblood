@@ -1133,7 +1133,7 @@ test(
     assert.deepEqual([v.data, v.done, v.asked.length], [{ plan: "Pro", price: 29 }, true, 5]);
     assert.match(
       shown[2],
-      /Your thoughts so far:\n- monthly: Pro is 29\n\nDone so far:\n- looked for "Starter": on line \d+\n- looked for "nowhere to be found": nowhere on this page\n- looked at lines 2 to \d+ of \d+\n/,
+      /Your thoughts so far:\n- monthly: Pro is 29\n\nDone so far:\n- looked for "Starter": 1 line, \d+\n- looked for "nowhere to be found": nowhere on this page\n- looked at lines 2 to \d+ of \d+\n/,
     );
     assert.match(
       shown[3],
@@ -1214,6 +1214,24 @@ test("a search: written letter by letter, sent with Enter, the result on another
   assert.match(shown[2], /pressed "Open the first"[^]*The page now: "Odd"/, "a window of its own opens in this one");
   assert.match(shown[1], /wrote "timeout" into "Search the docs" and pressed Enter[^]*The page now: "Results"/);
 });
+
+test(
+  "an answer before the end of a list is asked back once; the lines with some words are counted here and not by the model",
+  opts,
+  async () => {
+    const shown = play(
+      () => ({ steps: [{ do: "scroll", text: "down" }] }),
+      () => ({ done: true, answer: "Two.", data: [{ parts: 2 }] }),
+      () => ({ steps: [{ do: "scroll", text: "end" }] }),
+      () => ({ steps: [{ do: "find", text: "Part " }] }),
+      () => ({ done: true, answer: "Seven.", data: [{ parts: 7 }] }),
+    );
+    const v = await run("/goes-on", "How many parts does the whole list hold?", { want: '{ "parts": number }' });
+    assert.deepEqual([v.data, v.notSeen, v.asked.length], [{ parts: 7 }, [], 5]);
+    assert.match(shown[2], /Mind: your last scroll did not reach the end, the page goes on/);
+    assert.match(shown[4], /looked for "Part ": 7 lines, 1, 2, 3, 4, 5, 6 and further down/);
+  },
+);
 
 test(
   "a value that stands nowhere is asked about once, and named if it stays; a model that talks gets another chance and then none",
