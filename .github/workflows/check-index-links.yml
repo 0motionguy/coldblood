@@ -1,0 +1,24 @@
+name: Check index links against the previous reader
+on:
+  push:
+    branches: [try-index-pages-078a]
+permissions: { contents: read }
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, path: old, ref: 018736320570d125601aac97cec09d80c862d372 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Compare whole reads in alternating order
+        run: node --expose-gc check-index-links.mjs
+      - name: Compare every field of the 511 benchmark pages
+        run: |
+          git init -q wcxb
+          git -C wcxb fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark c039d5ee9f5a3a984a0e167e63aacd04e76e78a9
+          git -C wcxb checkout -q FETCH_HEAD
+          node check-index-links.mjs wcxb
