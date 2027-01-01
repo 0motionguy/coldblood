@@ -160,6 +160,8 @@ coldblood proof                               # what the sealed part could reach
 
 A crawl starts at the URL you give it. When you start at the site root, it looks for `/sitemap.xml` and `/sitemap_index.xml` and asks for sitemap locations in `robots.txt` alongside them. It waits for late hints only if the standard maps yield no addresses. To follow the site’s rules and crawl delay, add `--robots` to `coldblood crawl` or pass `robots: true` to `crawl()` or `crawl_site`.
 
+With `--attachments`, a page lists linked files, embedded documents and images in its main text and figures. A PDF without a file ending, as on arXiv, is known by its URL or the words of its link. For example, `coldblood crawl https://example.org/reports --attachments --max 10 --json` follows those files on the same site within the crawl's page, path and depth limits. Reading a picture for text can take several seconds. Use `attachments: true` with `read`, `crawl`, `read_page` or `crawl_site`. Each page lists up to 64 files it found in `attachments`. Only files read have a result of their own.
+
 ### Deeper: `drill`
 
 The autopsy looks at the page. The drill also reads the scripts the page loads and reports what they talk to, each finding with the file and the exact text it came from. Part of its report on `discord.com/login`:
@@ -211,6 +213,12 @@ coldblood do scrapethissite.com/pages "Open the page about Oscar winning films, 
 The answer comes as data, and every value in it is checked against the pages that were seen: whatever appeared on none of them is pointed out. `--recipe <file>` saves the steps of a task that worked. Next time it starts with them, and the model only has to read the answer. If the website has changed, it carries on from there.
 
 It never signs in, buys, sends a message, enters anybody's details or leaves the website it was given, whoever steers it. This is checked before every step, by what a control is (the form it belongs to, what its fields ask for, where it leads) and by its wording in sixteen languages. It is a precaution, not a wall. What protects you is that this browser has no name, no login and no cookies of yours.
+
+### RSS and Atom
+
+Give a feed URL to `coldblood`, `read(url)` or `read_page`. Each entry keeps its source link, date and author when supplied. The reader prefers the entry's content and labels summaries. A feed may hold only the newest entries. Reading it makes no requests for the articles. To follow their links on the same site, start a crawl at the feed URL.
+
+With `--attachments` or `attachments: true`, a feed also lists files such as podcast episodes in `attachments`, labeled by entry title. Coldblood checks the first 256 RSS or Atom enclosures and lists up to 64 distinct HTTP or HTTPS addresses. Crawls leave these files alone.
 
 ### Public posts
 

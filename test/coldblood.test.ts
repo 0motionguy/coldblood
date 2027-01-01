@@ -960,6 +960,94 @@ test("depth zero asks only for the first page", async () => {
   assert.deepEqual(asked, ["/"]);
 });
 
+test("duplicate articles contribute their different links, whichever arrives first", async () => {
+  const asked: string[] = [];
+  let reverse = false;
+  const copy = (to: string) =>
+    `<main><h1>Crossing the lake</h1><p>${"Two ferries run from the pier on weekdays. ".repeat(16)}</p></main><nav><a href="/${to}">Next</a></nav>`;
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    asked.push(path);
+    a.setHeader("content-type", "text/html");
+    if (path === "/start") {
+      const links = ['<a href="/a">West</a>', '<a href="/b">East</a>'];
+      return void a.end((reverse ? links.reverse() : links).join(" "));
+    }
+    if (path === "/a" || path === "/b") return void a.end(copy(path === "/a" ? "west" : "east"));
+    a.end(`<p>The ferry leaves from the ${path.slice(1)} pier.</p>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    const [west, east] = ["west", "east"].map((to) => readPage(copy(to), base));
+    assert.equal(west.markdown, east.markdown);
+    assert.notDeepEqual(west.links, east.links);
+    for (const depth of [2, 2, 1]) {
+      asked.length = 0;
+      const c = await crawl(base + "/start", { ...open, atOnce: 1, depth });
+      assert.equal(c.pages.length, depth === 2 ? 4 : 2);
+      assert.deepEqual(c.skipped, [{ url: base + (reverse ? "/a" : "/b"), why: "the same text as another page" }]);
+      assert.deepEqual(asked.sort(), depth === 2 ? ["/a", "/b", "/east", "/start", "/west"] : ["/a", "/b", "/start"]);
+      reverse = !reverse;
+    }
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("an endless calendar of copies stops even when every copy adds a fresh address", async () => {
+  const max = 6;
+  let requests = 0;
+  const own = http.createServer((q, a) => {
+    const day = Number(q.url!.slice(1));
+    requests++;
+    a.setHeader("content-type", "text/html");
+    a.end(`<main><p>${("Map for pier " + Math.min(day, max - 1) + " and the weekday ferry times. ").repeat(16)}</p></main>
+      <nav><a href="/${day + 1}">Tomorrow</a></nav>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    const c = await crawl(`http://127.0.0.1:${(own.address() as AddressInfo).port}/1`, { ...open, depth: 100, max });
+    assert.equal(c.pages.length, max - 1);
+    assert.equal(c.skipped.length, max);
+    assert.equal(requests, 2 * max - 1);
+    assert.match(c.skipped.at(-1)!.why, /limit for following copies/);
+    assert.equal(c.stopped, undefined);
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("a queue of ordinary and print editions still yields the requested number of distinct pages", async () => {
+  const max = 20;
+  let copies = false;
+  const own = http.createServer((q, a) => {
+    a.setHeader("content-type", "text/html");
+    if (q.url === "/list") {
+      const links = Array.from({ length: 30 }, (_, i) =>
+        `<a href="/read/${i}">Edition ${i}</a> <a href="/print/${i}">Print</a>`);
+      if (copies) links.unshift(...Array.from({ length: max + 1 }, (_, i) => `<a href="/copy${i}/0">Edition 0</a>`));
+      return void a.end(links.join(" "));
+    }
+    const id = q.url!.split("/").pop();
+    a.end(`<main><p>${("Route " + id + " leaves the pier every evening. ").repeat(12)}</p></main>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  try {
+    for (copies of [false, true]) {
+      const c = await crawl(`http://127.0.0.1:${(own.address() as AddressInfo).port}/list`, { ...open, atOnce: 1, max });
+      assert.equal(c.stopped, undefined);
+      assert.equal(c.skipped.length >= max, copies);
+      assert.equal(new Set(c.pages.map((p) => p.markdown)).size, max);
+    }
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
 test("a root crawl waits for a late sitemap hint only when the ordinary maps give no addresses", async () => {
   let ordinary = false;
   const own = http.createServer((q, a) => {

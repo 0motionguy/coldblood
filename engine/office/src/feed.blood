@@ -1,0 +1,172 @@
+/// RSS 2.0 and Atom. One byte names each field, zero ends it. The page reader takes the HTML fields.
+namespace bloodparse;
+
+priv fn feed_field(mut out: std.bytes.Bytes, key: u8, value: [u8]) {
+    out.push_byte(key)
+    push_field_text(mut out, value)
+    out.push_byte(0)
+}
+
+/// The text of one element. XML escapes are resolved once, except inside CDATA.
+priv fn feed_value(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, key: u8) fails { OfficeError } {
+    let text = std.bytes.Bytes.new()
+    let start = x.from
+    let end = x.to
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Done => fail .Unreadable("the feed ends inside a field")
+            .Start => { depth += 1 }
+            .End => {
+                depth -= 1
+                if depth > 0 { text.push_byte(' ') }
+            }
+            .Text => push_xml_text(mut text, s[x.from..x.to], x.raw)
+        }
+    }
+    if s[start..end] != s[x.from..x.to] { fail .Unreadable("mismatched fields in the feed") }
+    feed_field(mut out, key, text)
+}
+
+priv fn feed_author(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => { if x.is(s, "name") { feed_value(s, mut x, mut out, 'a')? } else { x.skip(s) } }
+            .End => return
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside an author")
+        }
+    }
+}
+
+/// XHTML is markup already. Keep the inner tags so their links and line breaks survive.
+priv fn atom_body(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    let summary = x.is(s, "summary")
+    let form = x.text_of(s, "type")
+    let html = form == "html" || form == "xhtml" || form == "text/html"
+    let key: u8 = if summary { if html { 's' } else { 'b' } } else if html { 'h' } else { 'p' }
+    if html { feed_field(mut out, if summary { 'S' } else { 'H' }, x.text_of(s, "base")) }
+    if form != "xhtml" { feed_value(s, mut x, mut out, key)?; return }
+    let start = x.at
+    x.skip(s)
+    if x.at == start { return }
+    if x.broken || x.from <= start || !x.is(s, if summary { "summary" } else { "content" }) {
+        fail .Unreadable("incomplete XHTML in the feed")
+    }
+    let end = x.from
+    while end > start && s[end] != '<' { end -= 1 }
+    feed_field(mut out, key, s[start..end])
+}
+
+/// Add a plain summary last. The reader keeps the first nonempty summary and prefers the article itself.
+priv fn media_summary(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "description") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    feed_value(s, mut x, mut out, 'b')?
+                    return
+                }
+                x.skip(s)
+            }
+            .End => return
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside a media group")
+        }
+    }
+}
+
+/// Each enclosure carries its own base. A separate field keeps it out of the article links.
+priv fn feed_enclosure(s: [u8], x: XmlScan, mut out: std.bytes.Bytes, mut checked: u64, attr: str) {
+    if checked > 256 { return }
+    checked += 1
+    if checked > 256 { feed_field(mut out, '?', b""); return }
+    let url = x.text_of(s, attr)
+    if url.is_empty() || url.len() > 4096 { return }
+    let base = x.text_of(s, "base")
+    if base.len() > 4096 { return }
+    feed_field(mut out, 'E', base)
+    feed_field(mut out, 'e', url)
+}
+
+priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool, files: bool, mut checked: u64) fails { OfficeError } {
+    feed_field(mut out, 'i', x.text_of(s, "base"))
+    let media = XmlScan {}
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "link") && atom {
+                    let rel = x.text_of(s, "rel")
+                    if rel == "alternate" || rel.is_empty() {
+                        feed_field(mut out, 'L', x.text_of(s, "base"))
+                        feed_field(mut out, 'l', x.text_of(s, "href"))
+                    } else if files && rel == "enclosure" {
+                        feed_enclosure(s, x, mut out, mut checked, "href")
+                    }
+                    x.skip(s)
+                } else if files && !atom && x.is(s, "enclosure") {
+                    feed_enclosure(s, x, mut out, mut checked, "url")
+                    x.skip(s)
+                } else if x.is(s, "link") && x.attribute(s, "href").is_none() {
+                    feed_value(s, mut x, mut out, 'l')?
+                } else if x.is(s, "title") { feed_value(s, mut x, mut out, 't')? }
+                else if x.is(s, "author") && atom { feed_author(s, mut x, mut out)? }
+                else if x.is(s, "author") || x.is(s, "creator") { feed_value(s, mut x, mut out, 'a')? }
+                else if x.is(s, "published") || x.is(s, "pubDate") || x.is(s, "date") { feed_value(s, mut x, mut out, 'd')? }
+                else if x.is(s, "updated") { feed_value(s, mut x, mut out, 'u')? }
+                else if !atom && x.is(s, "guid") {
+                    let link = x.text_of(s, "isPermaLink")
+                    if link.is_empty() || link == "true" { feed_value(s, mut x, mut out, 'g')? } else { x.skip(s) }
+                }
+                else if x.is(s, "encoded") { feed_value(s, mut x, mut out, 'h')? }
+                else if x.is(s, "description") { feed_value(s, mut x, mut out, 's')? }
+                else if atom && x.is(s, "group") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    media = x
+                    x.skip(s)
+                }
+                else if atom && (x.is(s, "content") || x.is(s, "summary")) && x.text_of(s, "url").is_empty() {
+                    atom_body(s, mut x, mut out)?
+                } else { x.skip(s) }
+            }
+            .End => {
+                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
+                    if media.at != 0 { media_summary(s, mut media, mut out)? }
+                    return
+                }
+                fail .Unreadable("mismatched entry in the feed")
+            }
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside an entry")
+        }
+    }
+}
+
+fn read_feed(s: [u8], mut out: std.bytes.Bytes, files: bool) fails { OfficeError } {
+    let x = XmlScan {}
+    if !x.next_element(s) { fail .Unreadable("no feed was found") }
+    let atom = x.is(s, "feed")
+    if !atom && (!x.is(s, "rss") || !x.next_element(s) || !x.is(s, "channel")) { fail .Unreadable("no RSS channel was found") }
+    out.push_byte('+')
+    feed_field(mut out, 'B', x.text_of(s, "base"))
+    let count: u64 = 0
+    let checked: u64 = 0
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "title") { feed_value(s, mut x, mut out, 'T')? }
+                else if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
+                    if count == 500 { feed_field(mut out, '!', b""); return }
+                    feed_entry(s, mut x, mut out, atom, files, mut checked)?
+                    count += 1
+                } else { x.skip(s) }
+            }
+            .End => {
+                if (atom && x.is(s, "feed")) || (!atom && x.is(s, "channel")) { return }
+                fail .Unreadable("mismatched end of the feed")
+            }
+            .Text => {}
+            .Done => fail .Unreadable("the feed is incomplete")
+        }
+        if out.len() > 8 * 1024 * 1024 { fail .TooLarge("more than 8 MB of feed text") }
+    }
+}

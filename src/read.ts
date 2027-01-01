@@ -2,11 +2,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { addFiles } from "./attachments.ts";
 import { findChrome, render } from "./chrome.ts";
 import { pdfAside, pictureAside, places, type Looking } from "./crew.ts";
 import { isPicture } from "./eyes.ts";
+import { readFeed } from "./feed.ts";
 import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
-import { officeKind, readOffice, type OfficeKind } from "./office.ts";
+import { documentKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
 import { isPdf, type Pdf } from "./pdf.ts";
 import { checkPost, checkText, postAt, previewOf } from "./post.ts";
@@ -24,6 +26,8 @@ export type ReadOptions = {
   headers?: Record<string, string>;
   /** Hand over the page's HTML as well. */
   html?: boolean;
+  /** List files. Crawls follow page attachments and only list feed enclosures. */
+  attachments?: boolean;
   /** Also what stands only in the page's head and foot: hours, phone, mail, address. */
   foot?: boolean;
   /** Less clutter: goes over the content once more with a small model taught on pages marked by hand. */
@@ -63,7 +67,7 @@ export type Result = Omit<Page, "kind"> & {
 const visits = places(20);
 /** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
 const A_PATH =
-  /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|jpe?g|png|gif|webp|bmp|tiff?)$/i;
+  /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|rss|atom|xml|jpe?g|png|gif|webp|bmp|tiff?)$/i;
 /** Reads an address, or a file on this computer. Throws a `Problem` when there is nothing to read. */
 export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
   const t0 = performance.now(),
@@ -72,8 +76,8 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     const body = readFileSync(target),
       url = pathToFileURL(resolve(target)).href;
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
-    const what = officeKind(body, "", target);
-    if (what) return { ...office(body, what, url, 200, false), via: "file", ms: took() };
+    const what = documentKind(body, "", target);
+    if (what) return { ...office(body, what, url, 200, false, o.attachments), via: "file", ms: took() };
     if (isPicture(body)) return { ...(await picture(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const text = decode(body, ""),
       as = readPage(text, url, o),
@@ -117,8 +121,12 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       }
       if (post) checkPost(post, got);
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
-      const what = officeKind(got.body, got.type, new URL(got.url).pathname);
-      if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
+      const what = documentKind(got.body, got.type, new URL(got.url).pathname);
+      if ((what === "rss" || what === "atom") && got.status >= 400) {
+        if (got.status === 403 || got.status === 401) throw refused(got.url, got.status);
+        throw new Problem(got.status === 404 || got.status === 410 ? "not-found" : "site-error", `${u.hostname} answers HTTP ${got.status}`, got.status);
+      }
+      if (what) return { ...office(got.body, what, got.url, got.status, got.cut, o.attachments, got.type), via: "plain", ms: took() };
       if (isPicture(got.body)) return { ...(await picture(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       html = pageOf(got);
       s = await (o.see ?? seen)(html, got.url, got.status, o);
@@ -152,11 +160,14 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (!s?.letters || s.wall) throw issue;
         if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
-      } else if (!s || s.wall || shown.letters > s.letters) {
+      } else if (!s || s.wall || shown.letters > s.letters || (!s.letters && shown.page.attachments?.length && !s.page.attachments?.length)) {
         if (post && !o.html) checkText(post, shown.page, r.html);
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
-      } else tried = "the browser showed no more of it";
+      } else {
+        if (shown.page.attachments?.length && r.url === s.page.url) addFiles(s.page, shown.page);
+        tried = "the browser showed no more of it";
+      }
     }
   }
   if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
@@ -272,10 +283,14 @@ const bare = (url: string, markdown: string, status: number, notes: string[]) =>
   notes,
 });
 const MOST_LETTERS = 4_000_000;
-function office(body: Uint8Array, what: OfficeKind, url: string, status: number, cut: boolean): Omit<Result, "via" | "ms"> {
+function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string, status: number, cut: boolean, attachments = false, type = ""): Omit<Result, "via" | "ms"> {
   let got;
   try {
     if (cut && what !== "csv" && what !== "tsv") throw new Error("it is larger than 25 MB");
+    if (what === "rss" || what === "atom") {
+      const xml = isUtf8(body, type) ? body : new TextEncoder().encode(decode(body, type));
+      return readFeed(xml, what, url, status, attachments);
+    }
     got = readOffice(body, what);
   } catch (e) {
     throw new Problem("unreadable", `this document cannot be read: ${(e as Error).message}`);

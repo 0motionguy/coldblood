@@ -13,7 +13,7 @@ node.enableCompileCache?.();
 
 const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websites as clean Markdown, on your own computer
 
-  ${NAME} <address or file> ...        read a page, a PDF, an Office file, a book, a scan or a saved page
+  ${NAME} <address or file> ...        read a page, an RSS or Atom feed, a PDF, an Office file, a book, a scan or a saved page
   ${NAME} crawl <address>              read a website, page by page
   ${NAME} autopsy <address> ...        what a website is built with, and what its domain gives away
   ${NAME} drill <address> ...          deeper: its data doors, open lines (WebSockets), libraries, routes, how it loads and what is kept
@@ -38,6 +38,7 @@ const HELP = `${NAME} ${VERSION}: web pages, PDFs, Office files and whole websit
   crawl: --max <pages> (200)  --depth <links> (3)  --include <part of a path>  --exclude <part of a path>  --out <folder> one file a page
          --at-once <requests> at the most (16; it begins with eight and goes up while the site stays quick)  --delay <ms> between two requests (0)
          --robots             follow robots.txt rules and delays (off by default)
+         --attachments        list documents, images and feed enclosures. Crawls follow only page files
   drill: --live          also open the page in the browser on this computer and listen to what it asks for
          --twice         and open it a second time: what does the browser's cache save?   --files <programs> to read (200)
   do:    --want <shape>  how the data shall look: '[{ "plan": text, "price": number }]'   --turns <questions> to the model at the most (15)
@@ -68,6 +69,7 @@ const {
         depth: { type: "string" },
         delay: { type: "string" },
         robots: { type: "boolean" },
+        attachments: { type: "boolean" },
         "at-once": { type: "string" },
         live: { type: "boolean" },
         twice: { type: "boolean" },
@@ -100,6 +102,7 @@ function inPath(part: string): string {
 const options = {
   browser: v.browser ? "always" : v["no-browser"] ? "never" : "auto",
   private: v.private,
+  attachments: v.attachments,
   foot: v.foot,
   sharp: v.sharp,
   look: v.look,
@@ -154,7 +157,8 @@ async function main(): Promise<void> {
 
 async function use({ autopsy, contacts, crawl, drill, read, task }: typeof import("./index.ts"), what: string): Promise<void> {
   const { unlinked } = await import("./page.ts"),
-    text = (r: Result) => (v["no-links"] ? unlinked(r.markdown) : r.markdown);
+    { withAttachments } = await import("./attachments.ts"),
+    text = (r: Result) => (v["no-links"] ? unlinked(withAttachments(r)) : withAttachments(r));
   if (what === "autopsy") {
     if (!rest.length) bad("which website?");
     const all = await Promise.all(

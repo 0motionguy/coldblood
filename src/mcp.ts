@@ -62,6 +62,7 @@ const reading = {
   links: { type: "boolean", description: "Keep link URLs", default: true },
   sharp: { type: "boolean", description: "Reduce article clutter", default: false },
   foot: { type: "boolean", description: "Include hours and contact details from headers and footers", default: false },
+  attachments: { type: "boolean", description: "List documents, images and feed enclosures. Crawls follow only page files", default: false },
 } as const;
 
 /** What the tools are and take. What they do stands in work.ts, under the same names. */
@@ -69,7 +70,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "read_page",
     title: "Read a web page or document",
-    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
+    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, RSS, Atom, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
     fields: {
       url: str("Page or document URL"),
       from: { type: "integer", description: "Starting character offset", default: 0, minimum: 0 },
@@ -152,7 +153,7 @@ const toolsOf = (here: Here): Tool[] => [
           acts: true,
           title: "Use an open page",
           description:
-            "Use a page that open_page has opened: up to five steps in one go, done in this order until one fails or another page opens. `press 12`; `type 5 words`, then `key Enter` to send a search; `choose 7 Price` in a list; `key Escape`; `scroll down`, or `scroll end` for a list that goes on as one scrolls: down until nothing more comes; `wait words that will appear`; `open 12` or `open /path` on this website; `back`; `read 80` shows the page from line 80 on; `find words` shows the lines with these words; `rows 80 Price` puts the table from line 80 on in order by that column, the largest or newest first (`-Price`: the smallest). Gives back what was done and what is new on the page. It never signs in, buys, sends a message or writes anybody's details: such steps are refused. The page closes two minutes after the last step.",
+            "Use a page that open_page has opened: up to five steps in one go, done in this order until one fails or another page opens. `press 12`; `type 5 words`, then `key Enter` to send a search; `choose 7 Price` in a list; `key Escape`; `scroll down` brings what only comes as one scrolls, for a list that goes on (what stands on the page you see without it), `scroll end` until nothing more comes; `wait words that will appear`; `open 12` or `open /path` on this website; `back`; `read 80` shows the page from line 80 on; `find words` shows the lines with these words; `rows 80 Price` puts the table from line 80 on in order by that column, the largest or newest first (`-Price`: the smallest). Gives back what was done and what is new on the page. It never signs in, buys, sends a message or writes anybody's details: such steps are refused. The page closes two minutes after the last step.",
           fields: {
             page: str("The word that open_page gave"),
             steps: list('The steps, for example ["press 12", "type 5 blue shoes", "key Enter"]'),
