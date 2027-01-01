@@ -1,0 +1,21 @@
+name: Saved discussion check
+on:
+  push:
+    branches: [try-saved-thread-078a]
+permissions: { contents: read }
+jobs:
+  saved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: candidate, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: released, ref: 8e1fd6515fa0b069fad5b8db0290c048ad463b09, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24 }
+      - run: |
+          for tree in released candidate; do
+            echo "READER $tree"
+            (cd "$tree" && npm ci --ignore-scripts && npm run build && node ../candidate/bench/saved-discussion.mjs) || exit 1
+          done
