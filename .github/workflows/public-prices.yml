@@ -1,0 +1,26 @@
+name: Check public catalog fields
+on:
+  push:
+    branches: [try-public-prices-078a]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - name: Check pricing metadata without supplying a token or running a tool
+        run: |
+          node --input-type=module <<'JS'
+          const ids = ["crawl4ai.web.search","crawl4ai.reddit.subreddit.posts","crawl4ai.reddit.post.comments","crawl4ai.youtube.video.captions"];
+          for (const id of ids) {
+            const r = await fetch("https://treg.to/catalog/endpoints/" + id, { redirect: "error", signal: AbortSignal.timeout(8000) });
+            if (!r.ok) { console.log("Catalog",id,r.status); continue; }
+            const body = await r.json();
+            const e = body.endpoint ?? body;
+            console.log("Catalog",JSON.stringify({id:e.id, price: body.usd_per_call, unit:e.cost?.unit, usd:e.cost?.usd, type:e.cost?.type, free:!!body.daily_free, method:e.method, varies:body.price_varies, keys:Object.keys(body).slice(0,12)}));
+          }
+          JS
