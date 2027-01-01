@@ -3,7 +3,11 @@
 import { start, type Common } from "./engine.ts";
 import { readPage } from "./page.ts";
 
-type OfficeEngine = Common & { office_read(file: number, fileBytes: number, kind: number, out: number, outBytes: number): number };
+type OfficeEngine = Common & {
+  office_open(file: number, fileBytes: number, kind: number): bigint;
+  office_size(text: bigint): number;
+  office_write(text: bigint, out: number, outBytes: number): number;
+};
 const MB = 1_048_576,
   MEMORY = 512 * MB,
   MAX_TEXT = 64 * MB;
@@ -45,18 +49,16 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
     }; // one instance a file: nothing stays behind
   const at = hold(file.length || 1);
   new Uint8Array(e.memory.buffer, at, file.length).set(file);
-  let said: string;
-  for (let room = Math.min(MAX_TEXT, file.length * 8 + MB); ; ) {
-    const out = hold(room),
-      n = e.office_read(at, file.length, KINDS.indexOf(kind), out, room) >>> 0;
-    if (n <= room) {
-      said = new TextDecoder().decode(new Uint8Array(e.memory.buffer, out, n));
-      break;
-    }
-    if (n > MAX_TEXT) throw new Error("the text of this file is too long");
-    e.blood_free(out, room);
-    room = n;
+  const text = e.office_open(at, file.length, KINDS.indexOf(kind)),
+    n = e.office_size(text) >>> 0;
+  if (n > MAX_TEXT) throw new Error("the text of this file is too long");
+  let out = at;
+  if (n > file.length) {
+    e.blood_free(at, file.length || 1);
+    out = hold(n);
   }
+  if (e.office_write(text, out, n) !== n) throw new Error("the text of this file is incomplete");
+  const said = new TextDecoder().decode(new Uint8Array(e.memory.buffer, out, n));
   if (!said.startsWith("+")) throw new Error(said.slice(1) || "this file cannot be read");
   const [first, ...texts] = said.slice(1).split("\0");
   if (kind === "epub")

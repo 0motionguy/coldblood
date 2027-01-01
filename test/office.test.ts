@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { closeConnections, crawl, officeKind, read, readOffice } from "../src/index.ts";
+import { useEngines } from "../src/web.ts";
 
 const TABLE = Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -167,7 +168,7 @@ test("a workbook: days, shares and sums as its cells show them, sheets by name, 
   assert.deepEqual(notes, ["1 hidden sheet was left out"]);
 });
 
-test("a workbook with shared text keeps every sheet and note when the answer needs a larger buffer", () => {
+test("a tiny workbook can yield over a megabyte of shared text with every sheet and note intact", () => {
   const label = "Ä".repeat(10_000),
     rows = Array.from({ length: 60 }, (_, i) => `<row><c t="s"><v>0</v></c><c><v>${i + 1}</v></c></row>`).join(""),
     file = zip({
@@ -176,7 +177,7 @@ test("a workbook with shared text keeps every sheet and note when the answer nee
       "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData>${rows}</sheetData></worksheet>`,
     });
   const { markdown, notes } = said(file);
-  assert.ok(Buffer.byteLength(markdown) > file.length * 8 + 1_048_576);
+  assert.ok(file.length < 8_192 && Buffer.byteLength(markdown) > 1_048_576);
   assert.equal(markdown.split(label).length - 1, 60);
   assert.ok(markdown.endsWith("| 60 |\n\n## Notes\n\nonly a remark"));
   assert.deepEqual(notes, ["1 hidden sheet was left out"]);
@@ -218,6 +219,18 @@ test("an open text, RTF and tables as text", () => {
   assert.equal(officeKind(CSV), undefined, "its bytes do not say what it is");
   const md = readOffice(CSV, officeKind(CSV, "text/csv; charset=utf-8")!).markdown;
   assert.match(md, /^\| name \| price \|\n\|[^\n]+\|\n\| Tea, green \| 3,50 \|\n\| a "quoted" one \| 4,00 \|$/);
+});
+
+test("a 50,000-row table fits in six MiB of engine memory", () => {
+  const file = Buffer.from("code,price\n" + "AT2,1337.45\n".repeat(50_000));
+  useEngines({}, { memoryMB: 6 });
+  try {
+    const { markdown } = readOffice(file, "csv");
+    assert.equal(markdown.split("\n").length, 50_002);
+    assert.ok(markdown.endsWith("| AT2 | 1337.45 |"));
+  } finally {
+    useEngines({}, { memoryMB: 512 });
+  }
 });
 
 test("what is none of these is left to the others; a damaged file says so, and none of two thousand broken ones hangs", () => {
