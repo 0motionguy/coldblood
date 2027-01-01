@@ -2,7 +2,7 @@
 
 ![A stream of blood, cut by a blade of light, comes out of it as ice with rows of data in it: scrape in cold blood](site/card.jpg)
 
-Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker.
+Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker. It needs Node.js 22.11 or newer.
 
 ```sh
 npx coldblood https://www.cisa.gov/known-exploited-vulnerabilities-catalog

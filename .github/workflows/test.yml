@@ -23,14 +23,14 @@ jobs:
       - run: npm test
       - run: node dist/cli.js proof
 
-  # The oldest Node it promises to run on knows no TypeScript: there the built program reads a file
+  # The oldest Node it promises to run on knows no TypeScript: there the built program reads a file. (Node 22.1 and 22.6 wait at their end for ever for WebAssembly that they still make quicker; 22.11 does not.)
   oldest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "22.1.0" }
+        with: { node-version: "22.11.0" }
       - run: npm ci --ignore-scripts && npm run build
       - run: node dist/cli.js site/sample/grids.html | grep -q eGRID
       - run: node dist/cli.js proof

@@ -2,7 +2,7 @@
 name: coldblood
 description: Read web pages, online PDFs, Office files and whole websites as clean Markdown, find out what a website is built with (framework, hosting, CDN, analytics, payments, DNS, mail) and who stands behind it (e-mail, phone, address, people), free and without an API key. Use it when a task needs the text of a URL, the documentation of a library, a crawl of a site, a site's tech stack or its contacts. Not for searching the web, logging in or clicking through a page.
 license: MIT
-compatibility: Needs Node.js 22.1 or newer and the internet. Pages built by scripts are opened in the Chrome, Edge, Brave or Chromium that is installed.
+compatibility: Needs Node.js 22.11 or newer and the internet. Pages built by scripts are opened in the Chrome, Edge, Brave or Chromium that is installed.
 ---
 
 # Coldblood
