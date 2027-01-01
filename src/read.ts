@@ -95,7 +95,9 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       if (way === "never" || o.signal?.aborted || !["connection", "time"].includes(why.code)) throw e;
     }
   }
-  if (way === "always" || (chrome && got?.status !== 429 && (!s || s.wall || s.empty) && left() > 2_000)) {
+  // (429 is "too many", and then nobody asks again; but Vercel says it too when it wants to see a browser first)
+  const enough = got?.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge";
+  if (way === "always" || (chrome && !enough && (!s || s.wall || s.empty) && left() > 2_000)) {
     try {
       const r = await render(got ? new URL(got.url) : u, { ...o, timeoutMs: left() }),
         shown = seen(r.html, r.url, r.status, o);
