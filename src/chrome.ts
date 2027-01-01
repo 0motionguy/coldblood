@@ -224,6 +224,7 @@ export type Tab = {
   ask(method: string, params?: object, mostMs?: number): Promise<any>;
   hear?: (method: string, params: any) => void;
   readonly frame: string;
+  /** What it has asked for and not yet got, by its number: the browser's own words about it. */ readonly flying: Map<string, any>;
 };
 const PAINTED = `new Promise((done) => { let largest = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) largest = e.startTime; }).observe({ type: "largest-contentful-paint", buffered: true }); } catch {}
   setTimeout(() => done([performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0, largest, performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0, document.getElementsByTagName("*").length]), 60); })`;
@@ -236,7 +237,9 @@ export async function render(
     talk?: Heard[];
     opened?: Partial<Opened>;
     /** Open it a second time and measure that as well. */ twice?: boolean;
-    /** Once it stands it is in these hands, and told as they leave it. */ act?: (page: Tab) => Promise<void>;
+    /** From its first words on it is in these hands, and told as they leave it. They wait for it in their own way. */ act?: (
+      page: Tab,
+    ) => Promise<void>;
   } = {},
 ): Promise<{ url: string; status: number; html: string }> {
   const timeout = o.timeoutMs ?? 20_000,
@@ -271,8 +274,9 @@ export async function render(
     const { targetId } = await b.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true }),
       ask = (method: string, params?: object, mostMs?: number) => b.send(method, params, sessionId, mostMs),
-      tab: Tab = { ask, frame: targetId };
+      tab: Tab = { ask, frame: targetId, flying: new Map() };
     let status = 0,
+      ready = false,
       loaded = 0,
       asked = 0,
       requests = 0,
@@ -295,6 +299,9 @@ export async function render(
     };
     b.heard.set(sessionId, (method, p) => {
       tab.hear?.(method, p);
+      if (o.act && method === "Network.requestWillBeSent") tab.flying.set(p.requestId, p);
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") tab.flying.delete(p.requestId);
+      else if (method === "Page.domContentEventFired") ready = true;
       if (method === "Network.requestWillBeSent" && !/^(?:data|blob):/.test(p.request.url)) requests++;
       if (method === "Network.requestServedFromCache" || (method === "Network.responseReceived" && p.response.fromDiskCache)) requests--; // (nobody was asked)
       if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
@@ -355,8 +362,10 @@ export async function render(
         if (loaded && now === 0 && performance.now() - loaded > 5_000) break; // it stays empty
       }
     };
-    await settled(ends);
-    await o.act?.(tab);
+    if (o.act) {
+      while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
+      await o.act(tab);
+    } else await settled(ends);
     const seen = await within(
       ask(
         "Runtime.evaluate",
