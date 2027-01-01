@@ -19,9 +19,10 @@ before(async () => {
 });
 after(() => void (site.closeAllConnections(), site.close()));
 /** What the gate answers to a plain question, and to one for a line that stays open (with a question over that line when it does). */
-const plain = (gate: string, url: string) =>
+const plain = (gate: string, url: string, mark?: string) =>
   new Promise<string>((done) =>
     http.get(gate, { path: url, headers: { host: new URL(url).host }, agent: false }, (r) => {
+      assert.equal(r.headers["x-coldblood-gate"], mark);
       let s = "";
       r.on("data", (d) => (s += d)).on("end", () => done(`${r.statusCode} ${s}`));
     }),
@@ -40,7 +41,7 @@ const over = (gate: string, to: string) =>
 test("nothing inside a private network is reached, by its number or by a name, in a plain question or over a line", async () => {
   const gate = await openGate();
   for (const host of ["127.0.0.1", "localhost", "[::1]", "169.254.169.254"]) {
-    assert.match(await plain(gate.at, `http://${host}:${port}/secret`), /^403 $/, host);
+    assert.match(await plain(gate.at, `http://${host}:${port}/secret`, gate.mark), /^403 $/, host);
     assert.match(await over(gate.at, `${host}:${port}`), /^HTTP\/1\.1 403 /, host);
   }
   assert.deepEqual(asked, []);
@@ -123,8 +124,8 @@ test("what cannot be reached is said apart from what may not be asked, and a que
     check: async () => {},
     look: (_, o, done) => (o.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4)),
   });
-  assert.equal(await plain(gate.at, `http://ice.example:${free}/`), "502 ");
+  assert.equal(await plain(gate.at, `http://ice.example:${free}/`, gate.mark), "502 ");
   assert.match(await over(gate.at, `ice.example:${free}`), /^HTTP\/1\.1 502 /);
-  assert.equal(await plain(gate.at, "ftp://ice.example/"), "400 ");
+  assert.equal(await plain(gate.at, "ftp://ice.example/", gate.mark), "400 ");
   gate.close();
 });

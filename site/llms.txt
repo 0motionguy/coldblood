@@ -7,6 +7,7 @@ It needs Node.js 22.11 or newer on Windows, macOS or Linux. Nothing has to be in
 ## From a shell
 
 - One page or document as Markdown: `npx -y coldblood https://example.com/page`
+- Public post preview with `npx -y coldblood <post-url> --embed` or `read_page` with `embed: true`. X may shorten the text. Reddit gives the title, author and community only. Neither includes replies.
 - A saved file: `npx -y coldblood report.pdf` (also Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, CSV)
 - A whole website or its documentation, one file a page: `npx -y coldblood crawl https://example.com/docs/ --include /docs --max 100 --out pages/`
 - What a website is built with, and what its domain gives away: `npx -y coldblood autopsy example.com`

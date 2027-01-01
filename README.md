@@ -204,6 +204,14 @@ The answer comes as data, and every value in it is looked for on the pages that 
 
 It never signs in, buys, sends a message, writes anybody's details or leaves the website it was given, whoever steers it. That is judged before every step, by what a control is (the form it stands in, what its fields ask for, where it leads) and by its words in sixteen languages. It is care and no wall; what protects you is that this browser has no name, no login and no cookies of yours.
 
+### Public posts
+
+X previews show the text of short posts and may cut long ones short. Reddit previews show the title, author and community. Neither includes replies.
+
+Try `coldblood https://x.com/jack/status/20`. If the page returns only an empty script shell, the reader asks X for its public preview. Use `coldblood <post-url> --embed --json` to request just the preview from X or Reddit. In code use `read(url, { embed: true })`. In an agent call `read_page` with `embed: true`. The result has `via: "embed"` and explains the limits in `notes`. To turn automatic previews off, pass `embed: false`.
+
+This works on individual public post links. A refusal, login redirect or missing post ends the read. Crawls do not request previews.
+
 ### In your agent
 
 ```sh
