@@ -8,7 +8,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
   the CSS selectors (`css`), the numbers of names (`base`) and the base of the Markdown writer (about half of `extract`). Cut down to what reading a page once needs, and changed for speed; the tree (`dom`) keeps their shape and is written anew.
   What decides which part of a page is its content, reads names, prices and questions, puts a page right before it is read and writes the finished answer is ours.
 - [Defuddle](https://github.com/kepano/defuddle), MIT, © 2025 Steph Ango: the word lists and weights we started from in `main_content.blood`.
-- [Blood](https://github.com/anomalyco/blood) 0.0.25, its standard library, MIT, © 2026 Anomaly.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 - The named characters of the [HTML standard](https://github.com/whatwg/html), BSD 3-Clause, © WHATWG.
 
 **`wasm/paper.wasm.br`**, PDF to Markdown, written in Blood
@@ -26,7 +26,7 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/site.wasm.br`**, what a website is built with and who stands behind it, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly. The source in `engine/site` and the list of signs (`src/signs.ts`) are ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/site` and the list of signs (`src/signs.ts`) are ours.
 
 **`wasm/places.wasm.br`**, where words stand in a program, written in Blood
 
@@ -34,14 +34,14 @@ Coldblood itself is MIT (`LICENSE`). Its eight WebAssembly files are built from 
 
 **`wasm/judge.wasm.br`**, which blocks of a page are its content, written in Blood
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly. The source in `engine/judge` is ours.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly. The source in `engine/judge` is ours.
 - The numbers of its model were learned from the 1,497 development pages of [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark), © 2026 Murrough Foley, CC BY 4.0. No page and no text of it is in this repository.
 
 **`wasm/office.wasm.br`**, Office files, books and tables as text to Markdown, written in Blood
 
 - [bloodparse](https://github.com/doug-andrade/bloodparse) 0.2.0 at commit `ef0238a`, Apache License 2.0, © its authors: the 32 files of its office part in `engine/office/src`, unchanged, and `borrowed.blood`, 36 functions and tables out of other files of the same commit, unchanged, each under the name of its file.
   bloodparse is a port of [LiteParse](https://github.com/run-llama/liteparse); its NOTICE stands in `engine/licenses/bloodparse-NOTICE.txt`. `engine/office/src/coldblood.blood`, the way in and the reader for books, is ours.
-- [Blood](https://github.com/anomalyco/blood) 0.0.26, its standard library, MIT, © 2026 Anomaly.
+- [Blood](https://github.com/anomalyco/blood) 0.0.30, its standard library, MIT, © 2026 Anomaly.
 
 **`wasm/mcp.wasm.br`**, what agents say and are answered, written in Blood
 
