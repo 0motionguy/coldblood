@@ -17,18 +17,29 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${url}`,
-      before = a.from > 0 ? pages.get(key) : undefined, // (the next part is one of the same text, and a scan is not read twice)
-      r =
-        before ??
-        (await read(url, {
-          ...reach(o, here),
-          pdf: pdfAside,
-          lookMs: here.soonMs,
-          onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
-        }));
-    if (!before && here.goesOn) keep(key, r, a.from + a.max_chars);
-    return `${headOf(r)}\n\n${cut(a.links ? r.markdown : unlinked(r.markdown), a.from, a.max_chars, "ask again")}`;
+      key = `${here.private} ${here.browser} ${url}`,
+      before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
+    let page: Saved;
+    if (before) page = before;
+    else {
+      const r = await read(url, {
+        ...reach(o, here),
+        pdf: pdfAside,
+        lookMs: here.soonMs,
+        onLook: (done, of) => o.tell?.(done, of, `${done} of ${of} pages that are pictures are read, letter by letter`),
+      });
+      page = { head: headOf(r), markdown: r.markdown };
+    }
+    const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
+    if (!before && here.goesOn) {
+      forget(key);
+      if (text.length > a.from + a.max_chars) {
+        if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
+        page.timer = setTimeout(forget, KEPT_MS, key).unref();
+        pages.set(key, page);
+      }
+    }
+    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again")}`;
   },
   crawl_site: crawled,
   inspect_site: (a, o, here) => autopsy(web(a.url), { signal: o.signal, private: here.private }),
@@ -39,14 +50,12 @@ export const WORK: Record<string, Work> = {
   use_page: usedPage,
 };
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
-const pages = new Map<string, Result>(),
+type Saved = { head: string; markdown: string; plain?: string; timer?: ReturnType<typeof setTimeout> };
+const pages = new Map<string, Saved>(),
   MOST_PAGES = 4;
-function keep(key: string, r: Result, told: number): void {
+function forget(key: string): void {
+  clearTimeout(pages.get(key)?.timer);
   pages.delete(key);
-  if (r.markdown.length <= told) return;
-  pages.set(key, r);
-  if (pages.size > MOST_PAGES) pages.delete(pages.keys().next().value!);
-  setTimeout(() => pages.get(key) === r && pages.delete(key), KEPT_MS).unref();
 }
 const reach = (o: Around, here: Here) => ({ signal: o.signal, private: here.private, browser: here.browser ? "auto" : "never" }) as const;
 
@@ -370,6 +379,7 @@ async function done(h: Held, word: string, steps: string[], o: Around): Promise<
 
 /** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
+  for (const key of pages.keys()) forget(key);
   for (const word of [...runs.keys()]) drop(word);
   for (const h of held.values()) h.close();
   await closeChrome(true);

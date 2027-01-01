@@ -1,0 +1,27 @@
+name: agent answers and documents
+on:
+  push:
+    branches: [try-compact-078a]
+    paths: ["src/**", "test/**", "bench/compact*.mjs", ".github/workflows/compact.yml"]
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Compare two builds against the same local fixtures
+        run: |
+          git worktree add -q --detach ../before 0733eb620269a7e328498e7e02af901d1c944b15
+          (cd ../before && npm ci --ignore-scripts && npm run build)
+          for f in bench/compact*.mjs; do
+            node --expose-gc "$f" ../before old
+            node --expose-gc "$f" . new
+          done
+      - run: node --test test/agent.test.ts test/office.test.ts test/coldblood.test.ts test/limits.test.ts
