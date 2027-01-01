@@ -40,9 +40,11 @@ pub const COUNTED: u32 = 2
 pub const SIZED: u32 = 4
 pub const ROUGH: u32 = 8
 
-/// Keep the two parts apart until the input buffer can take them.
+/// Keep the serialized links and Markdown apart until the input buffer can take them.
 pub struct Finished {
     json: std.bytes.Bytes
+    links: std.bytes.Bytes
+    insert: u64 = 0
     markdown: std.bytes.Bytes
     told: u32
     hidden: u64 = 0
@@ -70,7 +72,7 @@ priv fn answered(page: [u8], max_nodes: u64, url: str, how: u32, size: u64) -> F
                 .Odd => {
                     let out = std.bytes.Bytes.with_capacity(href.len())
                     out.push_bytes(href)
-                    return Finished { json: move out, markdown: std.bytes.Bytes.new(), told: TOLD_BASE }
+                    return Finished { json: move out, links: std.bytes.Bytes.new(), markdown: std.bytes.Bytes.new(), told: TOLD_BASE }
                 }
             }
         }
@@ -175,25 +177,28 @@ priv fn counts(doc: dom.Document, n: base.NodeId) -> bool {
 
 /// If the host needs another try, the whole input must still be there.
 pub fn Finished.give(f: Finished, mut out: [u8]) -> u32 {
-    let n = 20 + f.json.len() + f.markdown.len()
+    let length = f.json.len() + f.links.len()
+    let n = 20 + length + f.markdown.len()
     if n > out.len() { return n.to_u32() }
     let at: u64 = 0
-    for x in [f.json.len().to_u32(), f.told, f.hidden.to_u32(), f.letters.to_u32(), f.size.to_u32()] {
+    for x in [length.to_u32(), f.told, f.hidden.to_u32(), f.letters.to_u32(), f.size.to_u32()] {
         for k in 0..4u32 { out[at] = ((x >> (k * 8)) & 255).to_u8(); at += 1 }
     }
-    at += std.slice.copy_bytes(mut out[at..], f.json)
+    at += std.slice.copy_bytes(mut out[at..], f.json.view_range(0, f.insert))
+    at += std.slice.copy_bytes(mut out[at..], f.links)
+    at += std.slice.copy_bytes(mut out[at..], f.json.view_range(f.insert, f.json.len()))
     let _ = std.slice.copy_bytes(mut out[at..], f.markdown)
     n.to_u32()
 }
 
 priv fn written(move a: Answer, kind: str, own: str, how: u32, size: u64) -> Finished {
-    let json = std.bytes.Bytes.with_capacity(a.title.len() + a.links.len() + a.meta.len() + a.data.len() + 256)
+    let json = std.bytes.Bytes.with_capacity(a.title.len() + a.meta.len() + a.data.len() + 256)
     json.push_str("{\"url\":")
     std.json.push_str(mut json, own)
     json.push_str(",\"title\":")
     std.json.push_str(mut json, a.title)
     json.push_str(",\"markdown\":\"\",\"links\":[")
-    json.push_bytes(a.links.view_range(0, a.links.len()))
+    let insert = json.len()
     json.push_str("],\"meta\":{")
     json.push_bytes(a.meta.view_range(0, a.meta.len()))
     json.push_str("},\"data\":[")
@@ -202,19 +207,21 @@ priv fn written(move a: Answer, kind: str, own: str, how: u32, size: u64) -> Fin
     json.push_str(kind)
     json.push_str("\"}")
     let letters = if how & COUNTED != 0 { plain_units(a.markdown.view_range(0, a.markdown.len()), std.u64.MAX) } else { 0 }
-    Finished { json: move json, told: a.told, hidden: a.hidden, letters, size, markdown: move a.markdown }
+    Finished { json: move json, links: move a.links, insert, told: a.told, hidden: a.hidden, letters, size, markdown: move a.markdown }
 }
 
 test "a page answer fits exactly or leaves its input alone" {
-    let f = finished_page(b"<p>Hi</p>", 100, "https://a.org/", COUNTED)
-    let n = 20 + f.json.len() + f.markdown.len()
+    let f = finished_page(b"<p><a href='/test'>Hi</a></p>", 100, "https://a.org/", COUNTED)
+    let length = f.json.len() + f.links.len()
+    let n = 20 + length + f.markdown.len()
     let buf = Vec.filled<u8>(n, 'x')
     assert f.give(mut buf[..n - 1]).to_u64() == n
     for b in buf { assert b == 'x' }
     assert f.give(mut buf).to_u64() == n
-    assert std.bytes.load_u32_le(buf, 0).to_u64() == f.json.len()
+    assert std.bytes.load_u32_le(buf, 0).to_u64() == length
     assert std.bytes.load_u32_le(buf, 12) == 2
-    assert buf[20 + f.json.len()..] == b"Hi"
+    assert f.links.len() > 0 && buf[20 + f.insert..20 + f.insert + f.links.len()] == f.links.view_range(0, f.links.len())
+    assert buf[20 + length..] == b"[Hi](https://a.org/test)"
 }
 
 /// Everything there is to say of a page, out of one tree.
