@@ -1,6 +1,6 @@
 # Optional public data
 
-Ordinary reads and crawls need no provider, key or account. This separate command sends **one public question to the source you name**. It never runs because a website refused a page. No provider or paid fallback follows an error.
+Ordinary reads and crawls need no provider, key or account. This separate command sends **one public question to the source you name**. It never runs because a website refused a page. An error stops the request.
 
 Choose a provider, put your own credential in the environment of the process and leave it out of command arguments, configuration committed to source control and chat. Use `COLDBLOOD_MONID_KEY` for Monid and `COLDBLOOD_TREG_TOKEN` for Treg.
 
@@ -24,11 +24,9 @@ coldblood data treg captions "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 To read a saved **provider response** offline, append `--saved response.json` to the same command. This reports any charge in that response and sets `saved: true`. It never asks for a key. The input limit is 2 MiB. A normal successful result is already JSON and can be used as it stands.
 
-## Spending
+## Request limits
 
-Every default call selects a free route. Running out of free calls stops there. Monid gets up to 90 seconds for the initial response. If it accepts a job, the program can check the status of that same job for up to 24 more seconds. Treg gets 30 seconds in total. A pending run is never started twice. A provider-level Monid 404 gives an empty result with a note about availability. Refusals, rate limits, unreadable answers and failed runs are errors. On a timeout check the provider before repeating the request.
-
-A **separate priced Treg call** requires both `--paid` and `--max-cost <USD>`. A limit alone cannot enable payment. Coldblood checks the public catalog without credentials or your question, requires a fixed per-call or per-success price, prints the quote on stderr and sends the quoted amount as the Treg reservation ceiling. It refuses varying prices and quotes above the limit. Treg reports the settlement separately. A missing settlement or overcharge raises an error and must be checked with Treg. The ceiling applies to one Treg reservation. Separate billing arrangements you have with upstream providers are outside Coldblood. No priced Monid calls are supported.
+Only free routes are available. Running out of free calls stops there. Monid gets up to 90 seconds for the initial response. If it accepts a job, the program can check the status of that same job for up to 24 more seconds. Treg gets 30 seconds in total. A pending run is never started twice. A provider-level Monid 404 gives an empty result with a note about availability. Refusals, rate limits, unreadable answers and failed runs are errors. On a timeout check the provider before repeating the request.
 
 ## Library and agents
 
@@ -39,7 +37,7 @@ const result = await querySource(q);
 // For a saved provider response, use savedSource(q, jsonText).
 ```
 
-The optional library export accepts an abort signal. A priced Treg request requires `paid: { maxCostUsd, accept }`. Only a synchronous `accept(quoteUsd)` returning `true` approves that quote.
+The optional library export accepts an abort signal.
 
 `coldblood mcp --sources monid,treg` enables `query_source` for those two providers. You can enable either one alone. The tool accepts `source`, `job` and `subject`. It cannot spend money, supply a key or open a local file. Send only public material. Long answers are JSON in text parts. Continue with the same arguments and the indicated `from` offset. The latest long answer is kept briefly for this session. An expired continuation fails without a new request.
 
@@ -47,6 +45,6 @@ The optional library export accepts an abort signal. A priced Treg request requi
 
 Ask one question at a time. Free capacity varies by service and time of day. Treat every page of replies as a partial view of the thread.
 
-As of 1 January 2027 the [Monid Reddit catalog](https://monid.ai/free-reddit-api) lists up to 1,000 characters of post text, up to 25 comments and 50 free requests per hour with a daily limit of 200. Check [Treg's catalog](https://treg.to/catalog) for the current price and free allowance for a particular tool.
+As of 1 January 2027 the [Monid Reddit catalog](https://monid.ai/free-reddit-api) lists up to 1,000 characters of post text, up to 25 comments and 50 free requests per hour with a daily limit of 200. Check [Treg's catalog](https://treg.to/catalog) for the current free allowance for a particular tool.
 
 Tests of the client use invented records and mocked transport. See [Monid runs](https://docs.monid.ai/api/run.html), [Monid transcripts](https://monid.ai/free-youtube-transcript-api), [Treg free calls](https://treg.to/free) and the [Treg REST catalog](https://treg.to/docs) for current terms and availability.

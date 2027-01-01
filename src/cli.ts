@@ -59,8 +59,6 @@ const {
         json: { type: "boolean" },
         sources: { type: "string", multiple: true },
         saved: { type: "string" },
-        paid: { type: "boolean" },
-        "max-cost": { type: "string" },
         embed: { type: "boolean" },
         "no-links": { type: "boolean" },
         foot: { type: "boolean" },
@@ -144,7 +142,7 @@ async function main(): Promise<void> {
     const { dataCommand } = await import("./data-command.ts");
     return dataCommand(rest, v);
   }
-  if (v.paid || v["max-cost"] !== undefined || v.saved !== undefined) bad("--paid, --max-cost and --saved belong to data");
+  if (v.saved !== undefined) bad("--saved belongs to data");
   if (v.help || !first) return console.log(HELP);
   if (v.embed && ["mcp", "connect", "disconnect", "proof", "autopsy", "drill", "do", "contacts", "crawl"].includes(first))
     bad("--embed takes an X or Reddit post URL");

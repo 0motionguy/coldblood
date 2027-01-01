@@ -141,6 +141,8 @@ test("both caption formats keep times in milliseconds and omit a duplicate trans
   }
   assert.deepEqual(seen[0].body.input.body, { video });
   assert.deepEqual(seen[1].body, { video });
+  assert.equal(seen[0].body.endpoint, "/free/youtube/transcript");
+  assert.ok(seen[1].url.endsWith(":free"));
 });
 
 test("search, communities, individual posts and partial threads use only fixed endpoints", async (t) => {
@@ -156,6 +158,8 @@ test("search, communities, individual posts and partial threads use only fixed e
   await querySource(question("monid", "post", thread));
   await querySource(question("treg", "community", "example"));
   const replies = await querySource(question("treg", "comments", thread));
+  for (const q of seen.slice(0, 3)) assert.match(q.body.endpoint, /^\/free\//);
+  for (const q of seen.slice(3)) assert.ok(new URL(q.url).pathname.endsWith(":free"));
   assert.deepEqual(seen[1].body.input.body, { subreddit: "example", limit: 25 });
   assert.deepEqual(seen[2].body.input.body, { post: thread });
   assert.deepEqual(seen[3].body, { subreddit: "example" });
@@ -211,49 +215,17 @@ test("an empty provider page and an hourly or daily limit are different answers"
   assert.equal(seen.length, 2);
 });
 
-const price = (unit = "call", usd = 0.00089) => Response.json({ endpoint: {
-  id: "crawl4ai.web.search", method: "GET", cost: { type: "per_call", usd, per: 1, unit },
-} });
-
-test("quotes round-trip through whole millionths without rounding down a fraction", async (t) => {
-  const seen = offline(t, price("call", 0.0001235), price("call", 0.000123),
-    Response.json(hits, { headers: { "x-treg-cost-micro": "123" } }));
-  const paid = { maxCostUsd: 0.001, accept: (usd: number) => usd === 0.000123 };
-  await assert.rejects(querySource(search, { paid }), /No exact price/);
-  assert.equal(seen.length, 1);
-  assert.equal((await querySource(search, { paid })).costUsd, 0.000123);
-  assert.equal(seen[2].headers.get("x-treg-route-max-cost"), "0.000123");
-});
-
-test("a quote is public, fixed, within the limit and accepted before any priced request", async (t) => {
-  const seen = offline(t, price("word"), price(), price(), price(), Response.json(hits, { headers: { "x-treg-cost-micro": "890" } }));
-  let approved = false;
-  const paid = { maxCostUsd: 0.001, accept: (n: number) => n === 0.00089 && approved };
-  await assert.rejects(querySource(search, { paid }), /fixed price/);
-  await assert.rejects(querySource(search, { paid: { ...paid, maxCostUsd: 0.0001 } }), /not approved/);
-  await assert.rejects(querySource(search, { paid }), /not approved/);
-  assert.equal(seen.length, 3);
-  approved = true;
-  assert.equal((await querySource(search, { paid })).costUsd, 0.00089);
-  assert.equal(seen.length, 5);
-  for (const q of seen.slice(0, 4)) {
-    assert.equal(q.url, "https://treg.to/catalog/endpoints/crawl4ai.web.search");
-    assert.equal(q.headers.get("x-treg-token"), null);
-  }
-  assert.equal(seen[4].url, "https://treg.to/call/crawl4ai.web.search?q=snow+%26+ice");
-  assert.equal(seen[4].headers.get("x-treg-route-max-cost"), "0.00089");
-  assert.equal(seen[4].headers.get("x-treg-route-waterfall"), "0");
-});
-
-test("missing and unexpected charges are never reported as free", async (t) => {
-  const seen = offline(t, price(), Response.json(hits), result(), Response.json(hits, { headers: { "x-treg-cost-micro": "2" } }));
-  const paid = { maxCostUsd: 0.01, accept: () => true };
-  await assert.rejects(querySource(question("monid", "reddit", "ice"), { paid }), /Only free/);
-  await assert.rejects(querySource(search, { paid }), /valid charge/);
+test("all Treg calls stay on free routes and a missing charge stays unknown", async (t) => {
+  const seen = offline(t, Response.json(hits), result(),
+    Response.json(hits, { headers: { "x-treg-cost-micro": "2" } }),
+    Response.json(hits, { headers: { "x-treg-cost-micro": "invalid" } }));
+  assert.equal((await querySource(search)).costUsd, null);
   assert.equal((await querySource(search)).costUsd, 0);
-  await assert.rejects(querySource(search), /above/);
+  await assert.rejects(querySource(search), /reported \$0\.000002/);
+  await assert.rejects(querySource(search), /valid charge/);
   await assert.rejects(querySource(search, { signal: AbortSignal.abort() }), /abort/i);
   assert.equal(seen.length, 4);
+  for (const { url } of seen) assert.ok(new URL(url).pathname.endsWith(":free"));
 });
 
 test("an excerpt does not replace a fuller transcript and unavailable replies are not counted as text", () => {
@@ -280,15 +252,12 @@ test("credentials never belong in public questions or results", async (t) => {
   assert.equal(seen.length, 1);
 });
 
-test("the agent cannot enable billing and the CLI requires an explicit limit", () => {
-  for (const args of [
-    ["mcp", "--max-cost", "0.01"], ["data", "treg", "web", "ice", "--paid"],
-    ["data", "treg", "web", "ice", "--max-cost", "0.01"], ["data", "treg", "web", "ice", "--paid", "--max-cost", "Infinity"],
-  ]) {
+test("the CLI rejects billing options before any provider request", () => {
+  for (const args of [["mcp", "--max-cost", "0.01"], ["data", "treg", "web", "ice", "--paid"]]) {
     const cli = spawnSync(process.execPath, ["--no-warnings", "src/cli.ts", ...args], {
       encoding: "utf8", timeout: 8_000, env: { ...process.env, COLDBLOOD_MONID_KEY: "", COLDBLOOD_TREG_TOKEN: "" },
     });
     assert.notEqual(cli.status, 0);
-    assert.match(cli.stderr, /max-cost|dollar limit/);
+    assert.match(cli.stderr, /Unknown option.*(?:max-cost|paid)/);
   }
 });

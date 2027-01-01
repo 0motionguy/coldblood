@@ -68,13 +68,13 @@ function plan({ via, job, subject }: Subject) {
     const body = job === "web" ? undefined
       : job === "captions" ? { video: subject }
       : job === "community" ? { subreddit: subject } : { url: subject };
-    return { url: "https://treg.to/call/" + id, id, body };
+    return { url: "https://treg.to/call/" + id + ":free", body };
   }
   throw new Error("Unsupported source question");
 }
 
 const most = 2 * 1024 * 1024;
-async function json(response: Response, via: Source, credential?: string) {
+async function json(response: Response, via: Source, credential: string) {
   if (!response.body) throw new Error(`${via} returned no body`);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let bytes = 0, body = "";
@@ -87,7 +87,7 @@ async function json(response: Response, via: Source, credential?: string) {
       body += decoder.decode(value, { stream: true });
     }
     body += decoder.decode();
-    if (credential && body.includes(credential)) throw new Error();
+    if (body.includes(credential)) throw new Error();
     return JSON.parse(body) as unknown;
   } catch {
     await reader.cancel().catch(() => {});
@@ -120,10 +120,10 @@ async function send(via: Source, url: string, signal: AbortSignal, headers: Reco
 
 function money(amount: unknown) {
   if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) return amount;
-  throw new Error("The provider returned an unknown price");
+  throw new Error("The provider returned an unknown charge");
 }
 
-function completed(q: Subject, raw: unknown, paid = false, costUsd: number | null = null) {
+function completed(q: Subject, raw: unknown, costUsd: number | null = null) {
   const r = row(raw);
   if (q.via === "monid") {
     const dollars = row(r.cost).value, micro = row(row(r.billing).actualCost).value;
@@ -137,7 +137,6 @@ function completed(q: Subject, raw: unknown, paid = false, costUsd: number | nul
       throw new Error("monid did not complete the request successfully");
     return records(q, r.output, costUsd);
   }
-  if (!paid && costUsd) throw new Error(`treg reported $${costUsd} for a free request`);
   const meta = row(row(r.data).meta);
   if (r.error || !Array.isArray(r.rows)) throw new Error("treg did not return a result list");
   const blocked = Array.isArray(meta.blocked) && meta.blocked.length > 0;
@@ -154,25 +153,9 @@ export function savedSource(query: Subject, raw: string): Data {
   return { ...completed(question(query.via, query.job, query.subject), value), saved: true };
 }
 
-export type SourceOptions = {
-  signal?: AbortSignal;
-  /** Only an explicit paid request reads the public tariff. The caller must accept the quote before dispatch. */
-  paid?: { maxCostUsd: number; accept: (usd: number) => boolean };
-};
+export type SourceOptions = { signal?: AbortSignal };
 
-async function quote(id: string, method: string, signal: AbortSignal) {
-  const response = await send("treg", "https://treg.to/catalog/endpoints/" + id, signal, {});
-  const catalog = row(await json(response, "treg")), e = row(catalog.endpoint), cost = row(e.cost);
-  if (e.id !== id || e.method !== method || cost.unit !== "call" || cost.per !== 1 ||
-      (cost.type !== "per_call" && cost.type !== "per_success") || catalog.price_varies || e.price_varies || e.platform_blocked)
-    throw new Error("No fixed price for this request");
-  const price = money(cost.usd), micro = Math.round(price * 1e6);
-  if (micro < 1 || !Number.isSafeInteger(micro) || micro / 1e6 !== price)
-    throw new Error("No exact price in millionths of a dollar");
-  return price;
-}
-
-/** One named question. No fallback, automatic retries, or paid requests from agent tools. */
+/** One public question on the named free route. No fallback or automatic retries. */
 export async function querySource(query: Subject, options: SourceOptions = {}): Promise<Data> {
   const q = question(query.via, query.job, query.subject), { via } = q, request = plan(q);
   const deadline = (ms: number) => AbortSignal.any([AbortSignal.timeout(ms), ...(options.signal ? [options.signal] : [])]);
@@ -182,7 +165,6 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
   if (!key) throw new Error(`Set ${keys[via]} to use ${via}`);
   if (q.subject.includes(key)) throw new Error("Do not include a credential in a public question");
   if (via === "monid") {
-    if (options.paid) throw new Error("Only free Monid routes are available");
     const headers = { authorization: "Bearer " + key };
     const first = await send(via, request.url, signal, headers, request.body);
     let result = row(await json(first, via, key));
@@ -202,30 +184,14 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
     return completed(q, result);
   }
 
-  const headers: Record<string, string> = { "x-treg-token": key };
-  const { paid } = options;
-  let price = 0;
-  if (paid) {
-    if (!(money(paid.maxCostUsd) > 0) || !request.id) throw new Error("Set a positive dollar limit for a paid call");
-    price = await quote(request.id, request.body ? "POST" : "GET", signal);
-    if (price > paid.maxCostUsd || paid.accept(price) !== true)
-      throw new Error(`The $${price} quote was not approved. No data request sent`);
-    headers["x-treg-route-max-cost"] = String(price);
-    headers["x-treg-route-waterfall"] = "0";
-  }
-  const url = new URL(request.url + (paid ? "" : ":free"));
+  const url = new URL(request.url);
   if (q.job === "web") url.searchParams.set("q", q.subject);
-  const res = await send(via, url.href, signal, headers, request.body);
+  const res = await send(via, url.href, signal, { "x-treg-token": key }, request.body);
   const charge = res.headers.get("x-treg-cost-micro");
   const cost = charge !== null && /^\d+$/.test(charge) && Number.isSafeInteger(Number(charge)) ? Number(charge) / 1e6 : null;
-  if ((paid && cost === null) || (charge !== null && cost === null) || (cost !== null && cost > price)) {
+  if (charge !== null && cost !== 0) {
     await res.body?.cancel().catch(() => {});
-    throw new Error(cost === null ? "treg did not report a valid charge. Check the original call" : `treg reported $${cost} above the $${price} quote`);
+    throw new Error(cost === null ? "treg did not report a valid charge. Check the original call" : `treg reported $${cost} for a free request`);
   }
-  try {
-    return completed(q, await json(res, via, key), !!paid, cost);
-  } catch (err) {
-    if (cost) throw new Error(`${(err as Error).message}. Charged $${cost}`);
-    throw err;
-  }
+  return completed(q, await json(res, via, key), cost);
 }
