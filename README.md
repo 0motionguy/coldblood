@@ -206,9 +206,9 @@ It never signs in, buys, sends a message, writes anybody's details or leaves the
 
 ### Public posts
 
-For an X post, try `coldblood https://x.com/jack/status/20`. If the page returns only an empty script shell, the reader asks X for its public preview. Short posts keep their text. Long ones may be cut short. Replies are absent.
+X previews show the text of short posts and may cut long ones short. Reddit previews show the title, author and community. Neither includes replies.
 
-Use `coldblood <post-url> --embed --json` to request just the public preview from X or Reddit. Reddit supplies the title, author and community, without the post body or comments. In code use `read(url, { embed: true })`. In an agent call `read_page` with `embed: true`. The result has `via: "embed"` and explains the limits in `notes`. To turn automatic previews off, pass `embed: false`.
+Try `coldblood https://x.com/jack/status/20`. If the page returns only an empty script shell, the reader asks X for its public preview. Use `coldblood <post-url> --embed --json` to request just the preview from X or Reddit. In code use `read(url, { embed: true })`. In an agent call `read_page` with `embed: true`. The result has `via: "embed"` and explains the limits in `notes`. To turn automatic previews off, pass `embed: false`.
 
 This works on individual public post links. A refusal, login redirect or missing post ends the read. Crawls do not request previews.
 

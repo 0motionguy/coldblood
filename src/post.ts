@@ -1,7 +1,7 @@
 // A post's own public preview. Only a post address goes to its publisher, without query parameters or fragments.
 import { select } from "./engine.ts";
 import { get, Problem, waitOf, type Got } from "./net.ts";
-import { readPage } from "./page.ts";
+import { readPage, type Page } from "./page.ts";
 import type { Result } from "./read.ts";
 
 type Post = { site: "X" | "Reddit"; id: string; url: string };
@@ -25,14 +25,27 @@ function matches(post: Post, url: unknown): boolean {
 }
 
 /** A login redirect, a missing post and a refusal are not previews. */
-export function checkPost(post: Post, got: Got, preview = false): void {
+export function checkPost(post: Post, got: { url: string; status: number; headers?: Got["headers"]; waitMs?: number }, preview = false): void {
   const { status } = got;
   if (status === 404 || status === 410) throw new Problem("not-found", `no public ${post.site} post here (HTTP ${status})`, status);
   if (status !== 200) {
     const refused = [401, 403, 429, 451].includes(status);
-    throw new Problem(refused ? "refused" : "site-error", `${post.site} answers HTTP ${status}`, status, waitOf(got.headers));
+    const hint = !preview && post.site === "Reddit" && status === 403
+      ? ". The public preview can give the title, author and community (--embed or embed: true)"
+      : "";
+    throw new Problem(refused ? "refused" : "site-error", `${post.site} answers HTTP ${status}${hint}`, status,
+      got.headers ? waitOf(got.headers) : got.waitMs);
   }
   if (!preview && !matches(post, got.url)) throw new Problem("unreadable", `${post.site} led away from this post`, status);
+}
+
+export function checkText(post: Post, page: Page, html: string | Uint8Array): void {
+  if (!page.markdown.trim()) throw new Problem("unreadable", `${post.site} showed no public post text`, 200);
+  if (page.markdown.length < 600 && /\b(?:log ?in|sign ?in)\b/i.test(page.title)) {
+    const text = typeof html === "string" ? html : new TextDecoder().decode(html);
+    const { form, article } = select(text, { form: "form input[type='password'] #", article: "article #" });
+    if (form && !article) throw new Problem("refused", `${post.site} showed a sign-in form`, 200);
+  }
 }
 
 export async function previewOf(post: Post, ms: number, signal?: AbortSignal): Promise<Omit<Result, "ms">> {
@@ -61,10 +74,10 @@ export async function previewOf(post: Post, ms: number, signal?: AbortSignal): P
   if (!page.markdown) throw missing;
   let note: string;
   if (x) {
-    const body = select(quote, { text: "blockquote.twitter-tweet p" }).text;
+    const { body, words } = select(quote, { body: "blockquote.twitter-tweet p", words: "blockquote.twitter-tweet p -a" });
     if (!["X", "Twitter"].includes(data.provider_name) || !matches(post, data.url) || !body?.trim()) throw missing;
     page.title = `X post by ${data.author_name}`;
-    note = /(?:…|\.{3})(?:\s|$)/.test(body)
+    note = /(?:…|\.{3})$/.test(words?.trim() ?? "")
       ? "X public preview without replies. The post appears to be cut short"
       : "X public preview without replies. Long posts may be shortened";
   } else {

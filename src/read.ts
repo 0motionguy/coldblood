@@ -9,7 +9,7 @@ import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./ne
 import { officeKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
 import { isPdf, type Pdf } from "./pdf.ts";
-import { checkPost, postAt, previewOf } from "./post.ts";
+import { checkPost, checkText, postAt, previewOf } from "./post.ts";
 import { seen, type Seen } from "./seen.ts";
 
 export type ReadOptions = {
@@ -145,6 +145,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       tried = `the browser could not show them: ${(e as Error).message}`;
     }
     if (r) {
+      if (post) checkPost(post, r);
       const shown = seen(r.html, r.url, r.status, o),
         issue = pageIssue(r.url, r.status, shown, r.waitMs);
       if (issue) {
@@ -152,6 +153,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
       } else if (!s || s.wall || shown.letters > s.letters) {
+        if (post && !o.html) checkText(post, shown.page, r.html);
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
       } else tried = "the browser showed no more of it";
@@ -160,6 +162,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
   if (!got || !s) throw why ?? new Problem("unreadable", `${u.hostname} gave nothing to read`);
   const issue = pageIssue(got.url, got.status, s, got.status >= 400 ? waitOf(got.headers) : undefined);
   if (issue) throw issue;
+  if (post && !o.html) checkText(post, s.page, html);
   const notes = [
     ...(got.status >= 400 ? [`the site answers HTTP ${got.status} and shows this page`] : []),
     ...(got.cut ? ["the page is larger than 25 MB and was cut"] : []),

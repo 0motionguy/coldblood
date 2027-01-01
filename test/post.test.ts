@@ -22,6 +22,8 @@ test("a public X preview asks only for the post, without the query, and keeps th
   assert.match(r.notes[0], /without replies/);
   site.reply = () => ({ body: { ...tweet, html: tweet.html.replace("Ice at dawn.", "Ice at… <a href='https://link.example/'>more</a>") } });
   assert.match((await read(x, { embed: true })).notes[0], /cut short/);
+  site.reply = () => ({ body: { ...tweet, html: tweet.html.replace("Ice at dawn.", "Wait… the ice broke.") } });
+  assert.doesNotMatch((await read(x, { embed: true })).notes[0], /cut short/);
 });
 
 test("only an empty X script shell gets a preview. A short post, a wall and a login redirect do not", async () => {
@@ -38,6 +40,16 @@ test("only an empty X script shell gets a preview. A short post, a wall and a lo
   site.reply = (u) => u.href === x ? { status: 302, body: "", headers: { location: "/login" } } : { body: shell };
   await assert.rejects(read(x), { code: "unreadable" });
   assert.deepEqual(asked.map((u) => u.href), [x, x, x, "https://x.com/login"]);
+});
+
+test("an empty result or a login form is not post text. A Reddit refusal explains the preview without requesting it", async () => {
+  site.reply = () => ({ body: shell });
+  await assert.rejects(read(x, { ...plain, embed: false }), { code: "unreadable" });
+  site.reply = () => ({ body: '<title>Sign in to X</title><form><input type="password"><button>Sign in</button></form><script></script>' });
+  await assert.rejects(read(x, plain), { code: "refused" });
+  site.reply = () => ({ status: 403, body: "<p>Unavailable</p>" });
+  await assert.rejects(read(reddit), /403.*title, author and community.*--embed.*embed: true/);
+  assert.deepEqual(asked.map((u) => u.href), [x, x, reddit]);
 });
 
 test("previews never turn refusals, deleted posts, malformed answers or the wrong post into a page", async () => {
