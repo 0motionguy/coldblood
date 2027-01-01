@@ -652,7 +652,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
   let url = start.url + (start.urlFragment ?? ""),
     ready = true,
     heard = -Infinity;
-  /** What it still waits for: data (false) or the next page (true). */
+  /** What it still waits for: data or a program (false), or the next page (true). */
   const open = new Map<string, boolean>(),
     cut: string[] = [];
   tab.hear = (method, p) => {
@@ -660,7 +660,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
       const page = p.type === "Document";
       if (
         p.frameId === frame &&
-        (page || /^(?:XHR|Fetch)$/.test(p.type)) &&
+        (page || /^(?:XHR|Fetch|Script)$/.test(p.type)) &&
         (page || !DEAF.test(hostOf(p.request.url)) || DEAF.test(hostOf(url)))
       )
         open.set(p.requestId, page);
@@ -685,6 +685,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
       ).catch(() => {});
     }
   };
+  for (const p of tab.flying.values()) tab.hear("Network.requestWillBeSent", p); // (it had begun before we came)
   await Promise.all([
     ask("Fetch.enable", { patterns: [{ resourceType: "Document" }] }),
     ask("Emulation.setFocusEmulationEnabled", { enabled: true }), // several pages may be open, and each believes it is the one in front
@@ -892,6 +893,7 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
     }
     return did!;
   };
+  await settle();
   return {
     url: () => url,
     view: () => look("view"),

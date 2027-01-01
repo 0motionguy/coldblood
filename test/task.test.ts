@@ -865,6 +865,8 @@ const PAGES: Record<string, () => string> = {
     () => `<title>Away</title>${words}<script>const kept = window.open.bind(window), to = "${OTHER}/";</script><p><input id="state" aria-label="Amount"><button>Apply</button></p><button onclick="location.href = to + 'script'">By script</button><a href="/ok" onclick="event.preventDefault(); location.href = to + 'link'">By a link's script</a><a href="/sent-on">Sent on</a>
     <form action="${OTHER}/search"><input type="search" name="q" value="x" aria-label="Partner search"><button>Search there</button></form><base target="_blank"><a href="/blank">In a window of its own</a>`,
   "/sent-on": () => `<title>Sent on</title><meta http-equiv="refresh" content="0;url=${OTHER}/refresh"><p>One moment</p>`,
+  "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
+  "/heavy": () => `<title>Heavy</title>${words}<button>Go on</button><img src="/slow.png" width="9" height="9">`,
   "/blank": () => "<title>Blank</title><p>The page behind the link</p>",
   "/aside": () =>
     `<title>Aside</title><div style="position:fixed;left:0;top:0;width:280px;height:100vh"><a href="/blank">Guide</a></div><div style="position:fixed;top:0;left:0;right:0;height:130px">The company</div><h1>Aside</h1>${words}<button id="b">Show all 23</button><p>Two of them:</p><div><button>One</button></div><div><button>Two</button></div><div style="position:fixed;bottom:0;left:0;right:0;height:160px"><button>Reject all</button></div>`,
@@ -933,6 +935,12 @@ const site = http.createServer((req, res) => {
         ),
       900,
     );
+  if (u.pathname === "/late.js")
+    return void setTimeout(
+      () => res.writeHead(200, { "content-type": "text/javascript" }).end("r.innerHTML = '<p>Words of a late program</p>'"),
+      1_200,
+    );
+  if (u.pathname === "/slow.png") return void setTimeout(() => res.writeHead(404).end(), 8_000);
   if (u.pathname === "/results")
     return html(
       `<title>Results</title><h1>Results for ${u.searchParams.get("q")}</h1>${words}<ol><li><a href="/doc/timeout">asyncio.timeout</a> limits the time</li></ol><button onclick="window.open('/odd')">Open the first</button>`,
@@ -1349,6 +1357,14 @@ test(
     });
   },
 );
+
+test("a page is taken in hand as soon as its words are there: no picture is waited for, but a program that writes them is", opts, async () => {
+  await inHands("/blank", async () => {}); // (the browser is running)
+  const t = performance.now();
+  await inHands("/heavy", async ({ view }) => assert.match(await view(), /\[\d+ button "Go on"\]/));
+  assert.ok(performance.now() - t < 6_000, `${Math.round(performance.now() - t)} ms`);
+  await inHands("/late", async ({ view }) => assert.match(await view(), /Words of a late program/));
+});
 
 test(
   "letters of every kind go into a field as they are, and it can be emptied; back goes also to a place on the same page",
