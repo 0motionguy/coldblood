@@ -111,7 +111,7 @@ pub fn eyes_take(reader: u64, page: [u8]) -> u32 {
     t.page = .None
     let n: u32 = 0
     if eyes.taken(page) is .Some(found) {
-        t.page = .Some(sheet.Laid { found, k: 1.0 })
+        t.page = .Some(sheet.Laid { found, k: 1.0, bound: false })
         n = 1
     }
     let _ = std.hot.try_box_put<Reader>(reader, move t)

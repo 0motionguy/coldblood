@@ -17,15 +17,16 @@ RUN mkdir /lang && curl -fsSL https://github.com/anomalyco/blood/archive/refs/ta
 RUN S=09471fb1612668491f9904a14e0407e76d7aaae8/sumoocr/models && cd / && curl -fsSL "https://media.githubusercontent.com/media/docsumo/sumoOCR-tiny/$S/{det,rec}.onnx" -o '/#1.onnx' \
  && curl -fsSL https://raw.githubusercontent.com/docsumo/sumoOCR-tiny/$S/rec.classes.json -o /rec.classes.json \
  && echo "78bed24595282cb897e1cd51e09fb620b85a0f8a7551d81cd640c49e933bf86e  /det.onnx" | sha256sum -c - && echo "8db35a6113fab67651cda4f146899ca8fc4a0475d95f324b03964ec6519d2d2d  /rec.onnx" | sha256sum -c -
-# Ours: how a page is painted (sheet/), how the networks reckon (nets/), the package that makes Markdown of a page's words (that of engine/pdf), and the ways in
+# Ours: how a page is painted (sheet/), how the networks reckon (nets/), the package that makes Markdown of a page's words (that of engine/pdf), the judge of running heads (that of engine/paper), and the ways in
 COPY pdf/paper/ /eyes/paper/
 COPY site/letters.blood /eyes/paper/
 COPY eyes/nets/ /eyes/nets/
 COPY eyes/sheet/ /eyes/sheet/
+COPY paper/band.blood /eyes/sheet/
 COPY eyes/main.blood eyes/package.blood /eyes/doors/
 COPY harden-wasm.mjs eyes/pack.mjs eyes/onnx.mjs /
 WORKDIR /eyes
-RUN sed -i 's/^namespace site$/namespace paper/' paper/letters.blood && echo 'Workspace { members: ["core", "paper", "image", "nets", "sheet", "doors"] }' > workspace.blood
+RUN sed -i 's/^namespace site$/namespace paper/' paper/letters.blood && sed -i 's/^namespace bloodparse;$/namespace sheet/' sheet/band.blood && echo 'Workspace { members: ["core", "paper", "image", "nets", "sheet", "doors"] }' > workspace.blood
 RUN blood check && blood test paper eyes sheet && blood build doors --target wasm32-unknown-unknown --emit cdylib --lto thin --opt 3 -o /plain.wasm \
  && node /harden-wasm.mjs /plain.wasm /sealed.wasm && node /pack.mjs /det.onnx /rec.onnx /rec.classes.json /sealed.wasm /eyes.wasm \
  && node -e 'const f = require("fs"); f.writeFileSync("/eyes.wasm.br", require("zlib").brotliCompressSync(f.readFileSync("/eyes.wasm")))'
