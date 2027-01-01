@@ -5,8 +5,9 @@ import { pathToFileURL } from "node:url";
 import { findChrome, render } from "./chrome.ts";
 import { pdfAside, pictureAside, places, type Looking } from "./crew.ts";
 import { isPicture } from "./eyes.ts";
+import { readFeed } from "./feed.ts";
 import { decode, get, isUtf8, Problem, waitOf, webAddress, type Got } from "./net.ts";
-import { officeKind, readOffice, type OfficeKind } from "./office.ts";
+import { documentKind, readOffice, type OfficeKind } from "./office.ts";
 import { readPage, type Page, type PageOptions } from "./page.ts";
 import { isPdf, type Pdf } from "./pdf.ts";
 import { checkPost, checkText, postAt, previewOf } from "./post.ts";
@@ -63,7 +64,7 @@ export type Result = Omit<Page, "kind"> & {
 const visits = places(20);
 /** What can only be a file: it begins like a path, or it is a name without a folder that ends like one. */
 const A_PATH =
-  /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|jpe?g|png|gif|webp|bmp|tiff?)$/i;
+  /^(?:~?[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])|^[^\\/:]+\.(?:x?html?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|csv|tsv|rss|atom|xml|jpe?g|png|gif|webp|bmp|tiff?)$/i;
 /** Reads an address, or a file on this computer. Throws a `Problem` when there is nothing to read. */
 export async function read(target: string, o: ReadOptions = {}): Promise<Result> {
   const t0 = performance.now(),
@@ -72,7 +73,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     const body = readFileSync(target),
       url = pathToFileURL(resolve(target)).href;
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
-    const what = officeKind(body, "", target);
+    const what = documentKind(body, "", target);
     if (what) return { ...office(body, what, url, 200, false), via: "file", ms: took() };
     if (isPicture(body)) return { ...(await picture(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const text = decode(body, ""),
@@ -117,8 +118,12 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       }
       if (post) checkPost(post, got);
       if (isPdf(got.body)) return { ...(await pdf(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
-      const what = officeKind(got.body, got.type, new URL(got.url).pathname);
-      if (what) return { ...office(got.body, what, got.url, got.status, got.cut), via: "plain", ms: took() };
+      const what = documentKind(got.body, got.type, new URL(got.url).pathname);
+      if ((what === "rss" || what === "atom") && got.status >= 400) {
+        if (got.status === 403 || got.status === 401) throw refused(got.url, got.status);
+        throw new Problem(got.status === 404 || got.status === 410 ? "not-found" : "site-error", `${u.hostname} answers HTTP ${got.status}`, got.status);
+      }
+      if (what) return { ...office(got.body, what, got.url, got.status, got.cut, got.type), via: "plain", ms: took() };
       if (isPicture(got.body)) return { ...(await picture(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       html = pageOf(got);
       s = await (o.see ?? seen)(html, got.url, got.status, o);
@@ -272,10 +277,14 @@ const bare = (url: string, markdown: string, status: number, notes: string[]) =>
   notes,
 });
 const MOST_LETTERS = 4_000_000;
-function office(body: Uint8Array, what: OfficeKind, url: string, status: number, cut: boolean): Omit<Result, "via" | "ms"> {
+function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string, status: number, cut: boolean, type = ""): Omit<Result, "via" | "ms"> {
   let got;
   try {
     if (cut && what !== "csv" && what !== "tsv") throw new Error("it is larger than 25 MB");
+    if (what === "rss" || what === "atom") {
+      const xml = isUtf8(body, type) ? body : new TextEncoder().encode(decode(body, type));
+      return readFeed(xml, what, url, status);
+    }
     got = readOffice(body, what);
   } catch (e) {
     throw new Problem("unreadable", `this document cannot be read: ${(e as Error).message}`);
