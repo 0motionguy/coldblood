@@ -7,7 +7,9 @@ fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
     let out = if page.page_height <= 0.0 { detect_margin_line_numbers(page, body) } else { detect_single_page_chrome(page, body) }
     for i in model_chrome(page).items_view() { out.insert(i) }
     if page.projected_lines.len() >= 6 && body > 0.0 && page.page_height > 0.0 {
-        for top in [true, false] { outer_row(page, body, top, mut out) }
+        let foot: Option<u64> = .None
+        outer_row(page, body, false, mut foot, mut out)
+        outer_row(page, body, true, mut foot, mut out)
     }
     out
 }
@@ -16,7 +18,7 @@ fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
 priv struct MarginPiece { index: u64, start: f32, end: f32 }
 
 /// Look inwards in physical order, even across columns. Only the first few lines can be a running head.
-priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
+priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut foot: Option<u64>, mut out: Set<u64>) {
     let lines: view Vec<ProjectedLine> = page.projected_lines
     let height = page.page_height
     let near: Vec<MarginPiece> = []
@@ -37,15 +39,41 @@ priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
     let end = near[0].end
     let n: u64 = 1
     while n < near.len() && near[n].start < end + body * 0.45 {
-        if n == 4 { return }
+        if n == 5 { return }
         end = end.max(near[n].end)
         n += 1
     }
     if n < near.len() { next = near[n].start }
     if next == height { return }
     let gap = (next - end) / body
+    // A journal can print the article identifier above and number its pages as identifier-page below.
+    if edge <= height * 0.08 && gap >= 0.75 {
+        if !top && n == 1 {
+            let box = lines[near[0].index].bbox
+            if (box.x + box.width * 0.5 - page.page_width * 0.5).abs() <= page.page_width * 0.08 {
+                foot = .Some(near[0].index)
+            }
+        }
+        if top && n <= 2 && foot is .Some(i) {
+            let t = trim_both(lines[i].text)
+            if article_number(t) is .Some(at) {
+                let same = false
+                for k in 0..n {
+                    let l: view ProjectedLine = lines[near[k].index]
+                    if l.dominant_font_size > body * 1.2 || l.text.len() > 180 || caption_label(l.text) { return }
+                    if (words_of(l.text).any { w => bare(w) == t[..at] }) { same = true }
+                }
+                if same {
+                    out.insert(i)
+                    for k in 0..n { out.insert(near[k].index) }
+                    return
+                }
+            }
+        }
+    }
     // A tightly set group of lines must identify itself as publication details.
-    let stack = near[n - 1].start > edge + body * 0.55
+    let overlap = n == 2 && near[1].start + body * 0.45 <= near[0].end
+    let stack = !overlap && near[n - 1].start > edge + body * 0.55
     let numbers: u64 = 0
     let imprint = false
     for k in 0..n {
@@ -59,7 +87,7 @@ priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
             if publication_line(t) { imprint = true }
         }
     }
-    if numbers > 1 || (stack && !imprint) { return }
+    if numbers > 1 || (stack && !imprint) || (n == 5 && numbers != 1) { return }
     for k in 0..n {
         let i = near[k].index
         if stack { out.insert(i); continue }
@@ -71,6 +99,15 @@ priv fn outer_row(page: ParsedPage, body: f32, top: bool, mut out: Set<u64>) {
         }
         if running_row(mark, t) { out.insert(i) }
     }
+}
+
+/// Return the position of the dash in a printed article and page number.
+priv fn article_number(t: str) -> Option<u64> {
+    if t.len() < 7 || t.len() > 12 { return .None }
+    for i in 5..t.len() {
+        if t.byte(i) == '-' && i + 1 < t.len() && t.len() - i <= 4 && is_digits(t[..i]) && is_digits(t[i + 1..]) { return .Some(i) }
+    }
+    .None
 }
 
 /// A title and its number may come in one piece. Keep years, chapters and prices as in the text pass.
