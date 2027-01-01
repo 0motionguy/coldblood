@@ -62,22 +62,18 @@ if (!isMainThread) {
   const base='http://127.0.0.1:'+site.address().port;
   const sampler = new Worker(new URL(import.meta.url));
   await once(sampler,'message');
-  const rows=[],queue=[];
-  const limit = Number(process.argv[5]||places);
-  let open=0;
+  const rows=[];
   let next=0;
   const now=performance.now.bind(performance);
   async function visit(){
     while(next<total) {
       const id=next++,t=now();
       let ok=false,via='error';
-      if (open>=limit) await new Promise(done=>queue.push(done));
-      else open++;
       try{
-        const p=await read(base+'/show/'+id,{private:true,timeoutMs:Math.max(1,Math.ceil(20000-(now()-t)))});
+        const p=await read(base+'/show/'+id,{private:true});
         via=p.via;
         ok=p.markdown.includes(marker(id)) && p.markdown.includes('Two maps') && (id%5!==1||p.url.endsWith('/books/'+id));
-      }catch(e){via=e.code||'error';} finally {if(queue.length) queue.shift()(); else open--;}
+      }catch(e){via=e.code||'error';}
       rows.push({id,kind:kinds[id%5],ms:Math.round(now()-t),ok,via});
     }
   }

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        places: [25, 50]
+        places: [10, 25, 50]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { fetch-depth: 0 }
@@ -22,7 +22,7 @@ jobs:
       - run: npm run build
       - name: Compare two builds against the same local fixtures
         run: |
-          node bench/automatic-reads.mjs . cap14 ${{ matrix.places }} 14
-          node bench/automatic-reads.mjs . wide ${{ matrix.places }}
-          node bench/automatic-reads.mjs . cap8 ${{ matrix.places }} 8
-          node bench/automatic-reads.mjs . cap20 ${{ matrix.places }} 20
+          git worktree add -q --detach ../before f523bf0d22ab64613c7b49e770b3148ce9dafdef
+          (cd ../before && npm ci --ignore-scripts && npm run build)
+          node bench/automatic-reads.mjs ../before before ${{ matrix.places }}
+          node bench/automatic-reads.mjs . after ${{ matrix.places }}

@@ -13,7 +13,7 @@ import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from 
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
 import { pace } from "../src/crawl.ts";
-import { crew } from "../src/crew.ts";
+import { crew, places } from "../src/crew.ts";
 import { ENGINES } from "../src/engine.ts";
 import { isCheck, isWall } from "../src/look.ts";
 import { answer } from "../src/mcp.ts";
@@ -797,6 +797,28 @@ test("a crawl: follows links and robots.txt, reads each page once, leaves other 
   assert.ok(performance.now() - t >= 1000, "the second it was asked to wait");
   assert.equal((await crawl(at + "/", { private: true, browser: "never", delayMs: 5, max: 2 })).pages.length, 2);
   assert.match((await crawl(at + "/secret/a", { private: true, browser: "never" })).stopped!, /robots/);
+});
+
+test("a cancelled wait gives its place to the next reader, even after an error", async () => {
+  const visit = places(1),
+    stop = new AbortController(),
+    order: number[] = [];
+  let release!: () => void;
+  const first = visit(() => new Promise<void>((done) => (release = done)));
+  const cancelled = visit(async () => order.push(1), stop.signal);
+  const failed = visit(async () => {
+    order.push(2);
+    throw new Error("could not read");
+  });
+  const last = visit(async () => order.push(3));
+  stop.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  assert.equal(visit.free(), 0);
+  assert.deepEqual(order, []);
+  release();
+  await Promise.all([first, assert.rejects(failed, /could not read/), last]);
+  assert.deepEqual(order, [2, 3]);
+  assert.equal(visit.free(), 1);
 });
 
 test("one worker can alternate ordinary pages, contacts and the sharper reading", async () => {
