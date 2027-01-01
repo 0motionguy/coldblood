@@ -12,7 +12,7 @@ RUN mkdir /up && curl -fsSL https://github.com/doug-andrade/bloodparse/archive/1
 COPY paper/ /paper/
 COPY harden-wasm.mjs /
 WORKDIR /paper
-RUN node lay.mjs /up/src src keep.txt && node newer.mjs src && mv coldblood.blood heads.blood pipes.blood slant.blood src/
+RUN node lay.mjs /up/src src keep.txt && node newer.mjs src && mv coldblood.blood heads.blood band.blood pipes.blood slant.blood src/
 # (its layout calls itself for what lies inside of each other: 4 MB for that instead of one)
 RUN printf '#!/bin/sh\nexec wasm-ld "$@" -z stack-size=4194304\n' > /ld.sh && chmod +x /ld.sh
 RUN blood test && BLOOD_WASM_LD=/ld.sh blood build bloodparse.paper_read --target wasm32-unknown-unknown --emit cdylib --opt 2 -o /plain.wasm \
