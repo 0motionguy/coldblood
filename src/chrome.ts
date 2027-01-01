@@ -101,13 +101,17 @@ class Browser {
     this.child.kill("SIGKILL");
     this.end();
   }
-  /** `now`: without asking it first. */
+  /** `now`: without asking it first. One that does not even end when it is killed (a busy Windows can hold it for a minute) keeps nobody waiting: what it leaves is swept away by a later start. */
   async close(now = false): Promise<void> {
     if (now) this.kill();
     else void this.send("Browser.close").catch(() => {});
     const late = setTimeout(() => this.kill(), 3000);
-    await this.over;
+    let gone: NodeJS.Timeout | undefined;
+    await Promise.race([this.over, new Promise((done) => (gone = setTimeout(done, 5000)))]);
     clearTimeout(late);
+    clearTimeout(gone);
+    this.child.unref();
+    for (const line of this.child.stdio) line?.destroy();
     await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }
