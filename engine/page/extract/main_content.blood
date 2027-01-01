@@ -57,6 +57,8 @@ priv struct Plan {
     at: Vec<Spot> = []
     /// The first belongs to all blank texts.
     n: Vec<Count> = []
+    /// Only text leaves share counts. Element counts change as their children are visited.
+    short_text: [u32; 256] = [0; 256]
     gone: Vec<bool> = []
     /// Consent notices, which stand in no list above.
     cut: Vec<base.NodeId> = []
@@ -582,8 +584,21 @@ priv fn note_spot(mut p: Plan, d: dom.Document, n: base.NodeId, i: u32, own: Nam
 /// A text at the end of the plan.
 @inline
 priv fn put_text_in(mut p: Plan, n: base.NodeId, up: u32, t: Tally) {
-    let count = if t.chars == 0 { 0 } else { p.n.len().to_u32() }
-    if t.chars != 0 { p.n.push(counted(t)) }
+    let count: u32 = 0
+    if t.chars != 0 {
+        if t.words < 4 && t.chars < 64 && t.commas == 0 && t.times == 0 && t.facts == 0 && t.reach == 0 {
+            let key = (t.words * 64 + t.chars).to_u64()
+            count = p.short_text[key]
+            if count == 0 {
+                count = p.n.len().to_u32()
+                p.short_text[key] = count
+                p.n.push(counted(t))
+            }
+        } else {
+            count = p.n.len().to_u32()
+            p.n.push(counted(t))
+        }
+    }
     p.at.push(Spot { node: n, up, count, tag: .Inline, what: .Text })
     p.gone.push(false)
 }
@@ -1889,6 +1904,17 @@ priv fn noise(d: dom.Document, n: base.NodeId) -> bool {
     if a == base.atom.NAV || a == base.atom.ASIDE || a == base.atom.FOOTER { return true }
     let role: view str = attr_or(d, n, base.atom.ROLE)
     role == "navigation" || role == "complementary" || role == "contentinfo" || role == "banner"
+}
+
+test "short text can share its counts only when all its measures agree" {
+    let p = Plan {}
+    p.n.push(Count {})
+    for t in [Tally {}, Tally { chars: 7, words: 2 }, Tally { chars: 7, words: 2 }, Tally { chars: 7, words: 1 }, Tally { chars: 7, words: 2, facts: 1 }, Tally { chars: 7, words: 2, commas: 1 }, Tally { chars: 7, words: 2, times: 1 }, Tally { chars: 7, words: 2, reach: 1 }] {
+        put_text_in(mut p, base.NO_NODE, NO_PLACE, t)
+    }
+    assert p.at[0].count == 0 && p.at[1].count != 0 && p.at[1].count == p.at[2].count
+    assert p.n.len() == 7 && p.n[p.at[3].count].words == 1 && p.n[p.at[4].count].facts == 1
+    assert p.n[p.at[5].count].commas == 1 && p.n[p.at[6].count].times == 1 && p.n[p.at[7].count].reach == 1
 }
 
 test "links that stand beside a text" {
