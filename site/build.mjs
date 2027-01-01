@@ -125,7 +125,7 @@ const files = () => {
       .replaceAll("{{quicker}}", `${quicker.join(" and ").replace(/^./, (x) => x.toUpperCase())} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
-      .replaceAll("{{plain}}", `${lanes[0].plain[0]} right, in ${lanes[0].plain[1].toFixed(1)} s`);
+      .replaceAll("{{plain}}", `${lanes[0].plain[0]}, in ${lanes[0].plain[1].toFixed(1)}&nbsp;s`);
   };
   // the numbers of the crawl come out of the crawl itself
   const crawl = JSON.parse(readFileSync(at("site/sample/crawl.json"), "utf8")),

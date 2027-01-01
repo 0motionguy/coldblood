@@ -1627,8 +1627,8 @@ let crew = [],
 const rates = all("[data-rate]"),
   means = all("[data-means]");
 const lasts = (s) =>
-  s < 1
-    ? `${s.toFixed(2)} s`
+  s < 9.95
+    ? `${s.toFixed(s < 0.095 ? 2 : 1)} s`
     : s < 90
       ? `${Math.round(s)} s`
       : s < 5400
@@ -1636,10 +1636,15 @@ const lasts = (s) =>
         : s < 129_600
           ? `${(s / 3600).toFixed(1)} hours`
           : `${(s / 86_400).toFixed(1)} days`;
-/** The speed, everywhere it is said, and what it means. */
-function says(rate) {
+/** The speed, everywhere it is said: of this moment, and of the run so far, in a sentence and in what it means. */
+const counted = $("#bench-says");
+function says(rate, n, size, ms) {
   for (const r of rates) say(r, figure(rate));
-  for (const m of means) say(m, lasts(Number(m.dataset.means) / rate));
+  for (const m of means) say(m, lasts((Number(m.dataset.means) * ms) / n / 1000));
+  say(
+    counted,
+    `${figure(n)} pages in ${(ms / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / ms / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again. One streak is ${pack} ${pack === 1 ? "page" : "pages"}.`,
+  );
 }
 const gather = () =>
   (ready ??= (async () => {
@@ -1668,7 +1673,7 @@ async function reads(ms) {
       rate = ((n - before) / Math.max(1, now - t)) * 1000;
     recent.push([now, n]);
     while (recent.length > 2 && now - recent[0][0] > 700) recent.shift();
-    if (n) says(rate);
+    if (n) says(rate, n, size, now - t0);
     pushed = Math.min(0.6, rate / 3500); // (faster, and what is red would flicker)
     requestAnimationFrame(show);
   };
@@ -1687,7 +1692,6 @@ async function reads(ms) {
   if (picture) picture.busy = false;
   const took = performance.now() - t0;
   pace = mine.map((k) => (k / took) * 1000);
-  says((n / took) * 1000);
   if (picture) {
     swift();
     scrolled();
@@ -1696,8 +1700,7 @@ async function reads(ms) {
   pushed = 0;
   if (!spoken) pack = Math.max(1, Math.round(((n / took) * 1000) / rows / 15));
   spoken = true;
-  $("#bench-says").textContent =
-    `${figure(n)} pages in ${(took / 1000).toFixed(1)} seconds on ${crew.length} threads of this computer, ${figure(size / took / 1000)} MB of HTML a second: twelve real pages of ${kb(pagesOf)} each, turned into Markdown again and again.`;
+  says((n / took) * 1000, n, size, took);
 }
 $("#go").addEventListener("click", async (e) => {
   const b = e.currentTarget;
@@ -1760,7 +1763,7 @@ const EXAMPLES = [
     name: "A crypto standard, PDF",
     file: "fips203.pdf",
     says: "NIST FIPS 203, PDF",
-    more: "olmOCR-bench: 75.6 of 100. bloodparse, whose reader is in it, 74.0.",
+    more: "olmOCR-bench: 79.5 of 100. bloodparse, whose reader is in it, 73.0.",
     raw: (t) => t.indexOf("stream"),
     out: (t) => t.search(/^Table 2\. .*\n\|/m),
   },
