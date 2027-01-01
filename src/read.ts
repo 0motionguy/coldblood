@@ -24,6 +24,8 @@ export type ReadOptions = {
   headers?: Record<string, string>;
   /** Hand over the page's HTML as well. */
   html?: boolean;
+  /** List documents and content images. A crawl also follows them within its limits. */
+  attachments?: boolean;
   /** Also what stands only in the page's head and foot: hours, phone, mail, address. */
   foot?: boolean;
   /** Less clutter: goes over the content once more with a small model taught on pages marked by hand. */

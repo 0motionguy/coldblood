@@ -233,7 +233,7 @@ export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))
         return await new Promise<Seen>((done, no) => {
           hand.has.set(id, { done, no });
           hand.w.ref();
-          hand.w.postMessage({ id, html, url, status, o: { foot: o.foot, sharp: o.sharp } });
+          hand.w.postMessage({ id, html, url, status, o: { foot: o.foot, sharp: o.sharp, attachments: o.attachments } });
         });
       } catch {
         return seen(html, url, status, o); // that thread is gone

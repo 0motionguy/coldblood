@@ -230,7 +230,7 @@ export const pageCheck = (title: string, seen: string): number =>
 /** Its title, and roughly what a person sees of it. */
 export const pageShown = (html: string): string[] =>
   page((e, at, room, bytes) => e.page_shown(at, room, bytes), html, "", LARGE_WORK, text).split("\0");
-export function pageSelect(html: string, question: unknown): Record<string, unknown> {
+export function pageSelect(html: string | Uint8Array, question: unknown): Record<string, unknown> {
   const answers = page(SELECT, html, JSON.stringify(question)) as Record<string, unknown> | null;
   if (!answers) throw new TooMuchWork("this page is too large or too deeply nested to answer all of it");
   return answers;
@@ -249,4 +249,4 @@ export type Question = { readonly [name: string]: Ask };
 type Value<S> = S extends `${string}#` ? number : string | null;
 type Answer<A> = A extends readonly [string, infer Q] ? Answers<Q>[] : A extends readonly [infer S] ? Value<S>[] : Value<A>;
 export type Answers<Q> = { -readonly [K in keyof Q]: Answer<Q[K]> };
-export const select = <const Q extends Question>(html: string, question: Q): Answers<Q> => pageSelect(html, question) as Answers<Q>;
+export const select = <const Q extends Question>(html: string | Uint8Array, question: Q): Answers<Q> => pageSelect(html, question) as Answers<Q>;
