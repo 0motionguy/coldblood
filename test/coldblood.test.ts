@@ -497,6 +497,11 @@ test("a PDF: isolated rows of small type can be a running head and foot even on 
   ).text;
   assert.doesNotMatch(journal, /FIELD NOTES|Volume 4/);
   assert.match(journal, /Volume of water/);
+  const issue: Put = ["WIND AND WATER 16, 415260 (2006)", 60, 760, 13];
+  const match = page(issue, ["415260-2", 285, 32, 9]);
+  assert.doesNotMatch(match, /WIND AND WATER|415260/);
+  assert.match(match, /at station 9/);
+  assert.match(page(issue, ["15260-2", 285, 32, 9]), /WIND AND WATER/);
 });
 
 test("a PDF has two readers: a page that the first one leaves, makes too little of or tears the prices from is told by the second, so is a price list, and so is the rest when it has too much work", () => {
