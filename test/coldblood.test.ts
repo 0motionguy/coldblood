@@ -1083,7 +1083,11 @@ test("the MCP server: says what it can, reads only the web, and tells the agent 
     tools.map((t: any) => t.name),
     ["read_page", "crawl_site", "inspect_site", "drill_site", "find_contacts", "open_page", "use_page"],
   );
-  assert.ok(tools.every((t: any) => t.annotations.readOnlyHint && t.inputSchema.required[0] === (t.name === "use_page" ? "page" : "url")));
+  for (const tool of tools) {
+    const acts = tool.name === "use_page";
+    assert.deepEqual(tool.annotations, { readOnlyHint: !acts, destructiveHint: false, idempotentHint: !acts, openWorldHint: true }, tool.name);
+    assert.equal(tool.inputSchema.required[0], acts ? "page" : "url");
+  }
   for (const url of ["file:///etc/passwd", "C:/Windows/win.ini", at + "/", "", undefined])
     assert.equal((await call("read_page", { url })).result.isError, true, String(url));
   assert.equal((await call("nothing", {})).error.code, -32602);
