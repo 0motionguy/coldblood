@@ -73,6 +73,43 @@ jobs:
           }
           console.log('MILLISECONDS',JSON.stringify(times));
           JS
+      - name: Same saved community collection on both builds
+        run: |
+          node --input-type=module <<'JS'
+          import {createServer} from 'node:http';
+          import {once} from 'node:events';
+          import * as before from './before/dist/index.js';
+          import * as after from './candidate/dist/index.js';
+          import assert from 'node:assert/strict';
+          const thread = '<main><h1>Winter watch</h1><p>First frost of the season.</p><article>Reply from River about the lake.</article></main>';
+          const feed = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Community</title><entry><author><name>River</name></author><link href="/discussion"/><title>December</title><updated>2026-12-01</updated><content type="html">&lt;p&gt;New temperature notes.&lt;/p&gt;</content></entry></feed>';
+          const data = new Map([
+            ['/community',feed],
+            ['/discussion',thread+'<nav><a href="/first">First copy</a><a href="/second">Second copy</a></nav>'],
+            ['/first','<main>Two copies of these same notes on the river.</main><nav><a href="/north">Map</a></nav>'],
+            ['/second','<main>Two copies of these same notes on the river.</main><nav><a href="/south">Map</a></nav>'],
+            ['/north','<main>The northern shore.<object data="/notes.csv"></object></main>'],
+            ['/south','<main>The southern shore.</main>'],
+            ['/notes.csv','day,temp\nDec1,12\n']
+          ]);
+          const server=createServer((req,res)=>{
+            res.writeHead(data.has(req.url)?200:404,{'content-type':req.url==='/community'?'application/atom+xml':req.url.endsWith('.csv')?'text/csv':'text/html'}).end(data.get(req.url));
+          }).listen(0,'127.0.0.1');
+          await once(server,'listening');
+          try {
+            const url='http://127.0.0.1:'+server.address().port;
+            for (const lib of [before,after]) {
+              const r=await lib.crawl(url+'/community',{attachments:true,private:true,browser:'never',depth:5,atOnce:1});
+              console.log('COMMUNITY',JSON.stringify({version:lib===before?'before':'after',pages:r.pages.map(x=>new URL(x.url).pathname),skipped:r.skipped.length}));
+              if(lib===after) {
+                assert.ok(r.pages.some(p=>p.markdown.includes('Reply from River')));
+                assert.ok(r.pages.some(p=>p.markdown.includes('New temperature notes.')));
+                assert.ok(r.pages.some(p=>p.markdown.includes('Dec1')));
+                assert.equal(r.pages.filter(p=>p.url.endsWith('/north')||p.url.endsWith('/south')).length,2);
+              }
+            }
+          } finally {server.close(); before.closeConnections(); after.closeConnections();}
+          JS
       - name: Full offline suite
         if: success() || failure()
         run: cd candidate && npm test
