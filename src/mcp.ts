@@ -85,11 +85,12 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "crawl_site",
     title: "Crawl a website",
-    description: `Read website pages as Markdown via links and root sitemaps. Respects robots.txt and rate limits.${here.goesOn ? " Continue with \`next\`." : ""}`,
+    description: `Read website pages as Markdown via links and root sitemaps. Respects rate limits. Skips robots.txt by default.${here.goesOn ? " Continue with \`next\`." : ""}`,
     fields: {
       url: str("Starting URL"),
       max_pages: num("Page limit", Math.min(10, here.pages), here.pages),
       depth: { type: "integer", description: "Link depth, 0 for the start page", minimum: 0, default: 3 },
+      robots: { type: "boolean", description: "Fetch and follow robots.txt", default: false },
       include: list("Keep paths containing any of these"),
       exclude: list("Skip paths containing any of these"),
       max_chars_per_page: num("Maximum characters per page", 8_000, 100_000),
