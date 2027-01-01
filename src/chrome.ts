@@ -6,7 +6,9 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import "./engines.ts";
 import { openGate } from "./gate.ts";
+import { isCheck } from "./look.ts";
 import { mustBePublic, Problem } from "./net.ts";
 import { shapeOfText } from "./shape.ts";
 
@@ -101,14 +103,21 @@ class Browser {
     this.child.kill("SIGKILL");
     this.end();
   }
-  /** `now`: without asking it first. */
+  /** `now`: without asking it first. One that does not even end when it is killed (a busy Windows can hold it for a minute) keeps nobody waiting: what it leaves is swept away by a later start. */
   async close(now = false): Promise<void> {
     if (now) this.kill();
     else void this.send("Browser.close").catch(() => {});
     const late = setTimeout(() => this.kill(), 3000);
-    await this.over;
+    let gone: NodeJS.Timeout | undefined;
+    const ended = await Promise.race([
+      this.over.then(() => true),
+      new Promise<boolean>((done) => (gone = setTimeout(done, 5000, false))),
+    ]);
     clearTimeout(late);
-    await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    clearTimeout(gone);
+    this.child.unref();
+    for (const line of this.child.stdio) line?.destroy();
+    if (ended) await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
   }
 }
 
@@ -211,6 +220,14 @@ export type Opened = {
     "firstMs" | "largestMs" | "loadedMs" | "requests" | "bytes"
   >;
 };
+/** An open page in somebody else's hands (drive.ts): its line to the browser, what it says meanwhile, and its main frame. */
+export type Tab = {
+  /** `mostMs` 0: the page itself can hold the answer up, and whoever asks watches the time. */
+  ask(method: string, params?: object, mostMs?: number): Promise<any>;
+  hear?: (method: string, params: any) => void;
+  readonly frame: string;
+  /** What it has asked for and not yet got, by its number: the browser's own words about it. */ readonly flying: Map<string, any>;
+};
 const PAINTED = `new Promise((done) => { let largest = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) largest = e.startTime; }).observe({ type: "largest-contentful-paint", buffered: true }); } catch {}
   setTimeout(() => done([performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0, largest, performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0, document.getElementsByTagName("*").length]), 60); })`;
 /** What a browser shows at an address once its scripts are done, as HTML. `talk` is filled with what the page asked for meanwhile, `opened` with how it opened. */
@@ -222,6 +239,9 @@ export async function render(
     talk?: Heard[];
     opened?: Partial<Opened>;
     /** Open it a second time and measure that as well. */ twice?: boolean;
+    /** From its first words on it is in these hands, and told as they leave it. They wait for it in their own way. */ act?: (
+      page: Tab,
+    ) => Promise<void>;
   } = {},
 ): Promise<{ url: string; status: number; html: string }> {
   const timeout = o.timeoutMs ?? 20_000,
@@ -252,10 +272,13 @@ export async function render(
     o.private ? {} : { proxyServer: (await (gate ??= openGate())).at, proxyBypassList: "<-loopback>" },
   );
   try {
+    await b.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId }); // a page is looked at, and puts no file onto this computer
     const { targetId } = await b.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true }),
-      ask = (method: string, params?: object, mostMs?: number) => b.send(method, params, sessionId, mostMs);
+      ask = (method: string, params?: object, mostMs?: number) => b.send(method, params, sessionId, mostMs),
+      tab: Tab = { ask, frame: targetId, flying: new Map() };
     let status = 0,
+      ready = false,
       loaded = 0,
       asked = 0,
       requests = 0,
@@ -277,10 +300,15 @@ export async function render(
         });
     };
     b.heard.set(sessionId, (method, p) => {
+      tab.hear?.(method, p);
+      if (o.act && method === "Network.requestWillBeSent") tab.flying.set(p.requestId, p);
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") tab.flying.delete(p.requestId);
+      else if (method === "Page.domContentEventFired") ready = true;
       if (method === "Network.requestWillBeSent" && !/^(?:data|blob):/.test(p.request.url)) requests++;
       if (method === "Network.requestServedFromCache" || (method === "Network.responseReceived" && p.response.fromDiskCache)) requests--; // (nobody was asked)
       if (method === "Network.responseReceived" && p.type === "Document" && p.frameId === targetId) status = p.response.status;
       else if (method === "Page.loadEventFired") loaded = performance.now();
+      else if (method === "Page.frameNavigated" && p.frame.id === targetId && p.type !== "BackForwardCacheRestore") loaded = 0; // another page is coming
       else if (method === "Network.requestWillBeSent" && (p.type === "XHR" || p.type === "Fetch"))
         (asked++, listen("data", p.requestId, p.request.url, p.request.method, p.request.headers));
       else if (method === "Network.requestWillBeSent" && p.type === "EventSource") listen("events", p.requestId, p.request.url);
@@ -337,7 +365,25 @@ export async function render(
         if (loaded && now === 0 && performance.now() - loaded > 5_000) break; // it stays empty
       }
     };
-    await settled(ends);
+    if (o.act) while (!ready && performance.now() < ends) await new Promise((r) => setTimeout(r, 25));
+    else await settled(ends);
+    // a check of the visitor that stands before the page goes away by itself or not at all
+    for (const most = Math.min(ends, performance.now() + 10_000); performance.now() < most; ) {
+      const [title, text] = ((
+        await within(
+          ask(
+            "Runtime.evaluate",
+            { expression: "[document.title,document.body?document.body.innerText.slice(0,3000):'']", returnByValue: true },
+            0,
+          ),
+          most,
+        )
+      )?.result?.value ?? ["", ""]) as [string, string];
+      if (!isCheck(title, text)) break;
+      await new Promise((r) => setTimeout(r, 500));
+      await settled(most);
+    }
+    await o.act?.(tab);
     const seen = await within(
       ask(
         "Runtime.evaluate",

@@ -1,14 +1,17 @@
 // What the tools of an agent do. mcp.ts talks to the agent and brings this in with the first question that needs it, so that a server nobody asks anything stays small.
+import { webAddress } from "./address.ts";
 import { autopsy } from "./autopsy.ts";
-import { closeChrome } from "./chrome.ts";
+import { closeChrome, render, type Heard } from "./chrome.ts";
 import { contacts } from "./contacts.ts";
 import { drill, drillText } from "./drill.ts";
 import { crawl, type Crawl } from "./crawl.ts";
+import { hands, part, type Hands, type View } from "./drive.ts";
 import { pdfAside } from "./crew.ts";
 import type { Args, Around, Here } from "./mcp.ts";
 import { closeConnections } from "./net.ts";
 import { unlinked } from "./page.ts";
 import { read, type Result } from "./read.ts";
+import { foundIn, rowsIn, stepOf } from "./task.ts";
 
 type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
@@ -32,6 +35,8 @@ export const WORK: Record<string, Work> = {
   drill_site: async (a, o, here) =>
     drillText(await drill(web(a.url), { signal: o.signal, private: here.private, live: a.live === true }), 60),
   find_contacts: (a, o, here) => contacts(web(a.url), reach(o, here)),
+  open_page: openedPage,
+  use_page: usedPage,
 };
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
 const pages = new Map<string, Result>(),
@@ -218,9 +223,155 @@ async function told(run: Run, word: string | undefined, o: Around, here: Here): 
   ].join("\n\n");
 }
 
-/** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, the browser, open lines. */
+/** A page that an agent has in hand: open under a word of its own until nobody has asked for it for two minutes. (Several may be open, for agents that share this program.) */
+type Held = {
+  page: Hands;
+  /** As the agent was last shown it. */ view: View;
+  /** What the page asked for by itself. */ talk: Heard[];
+  /** When the one who asks now wants an answer. */ until: number;
+  close(): void;
+  turn: Promise<void>;
+  asking: number;
+  forget?: ReturnType<typeof setTimeout>;
+};
+const held = new Map<string, Held>(),
+  PAGES = 4,
+  PAGE_MS = 120_000,
+  SHOWN = 9_000;
+const shown = (v: View, from: number): string => {
+  const p = part(v, from, SHOWN);
+  return `Lines ${p.first} to ${p.last} of ${v.lines.length}${p.last < v.lines.length ? ` (\`read ${p.last + 1}\` shows the next ones)` : ""}:\n${p.text || "(no text)"}`;
+};
+const headed = (word: string, v: View) => `page="${word}": ${brief(v.title || "(no title)", 200)}, ${brief(v.url, 500)}`;
+/** Until the next question, or for good. */
+function rested(h: Held): void {
+  clearTimeout(h.forget);
+  h.forget = setTimeout(h.close, PAGE_MS);
+  (h.forget as { unref?: () => void }).unref?.();
+}
+async function openedPage(a: Args, o: Around, here: Here): Promise<string> {
+  const first = webAddress(web(a.url)),
+    word = crypto.randomUUID().slice(0, 8);
+  let over!: () => void;
+  const closed = new Promise<void>((done) => (over = done)),
+    close = () => {
+      clearTimeout(h.forget);
+      held.delete(word);
+      over();
+    },
+    h = { until: performance.now() + here.soonMs, close, turn: Promise.resolve(), asking: 0, talk: [] as Heard[] } as unknown as Held;
+  await new Promise<void>((done, no) => {
+    render(first, {
+      private: here.private,
+      timeoutMs: Math.min(25_000, here.soonMs),
+      talk: h.talk,
+      act: async (tab) => {
+        h.page = await hands(tab, { sites: [first.hostname], left: () => h.until - performance.now() });
+        h.view = await h.page.view();
+        done();
+        o.signal?.addEventListener("abort", close, { once: true }); // (nobody will ask for it)
+        await closed;
+      },
+    })
+      .then(() => no(new Error("closed")), no)
+      .finally(close);
+  });
+  held.set(word, h);
+  const old = held.size > PAGES ? [...held.values()].find((x) => !x.asking && x !== h) : undefined;
+  old?.close();
+  rested(h);
+  return `${headed(word, h.view)}\n${shown(h.view, 1)}`;
+}
+async function usedPage(a: Args, o: Around, here: Here): Promise<string> {
+  const word = /[0-9a-f]{8}/.exec(a.page)?.[0] ?? "", // (some write it with what stood around it)
+    h = held.get(word);
+  if (!h) throw new Error("this `page` is not open any more: call open_page again");
+  clearTimeout(h.forget);
+  const before = h.turn;
+  let through!: () => void;
+  h.turn = new Promise((done) => (through = done));
+  h.asking++;
+  try {
+    await before;
+    h.until = performance.now() + here.soonMs;
+    return await done(h, word, a.steps, o);
+  } catch (e) {
+    if (!o.signal?.aborted) h.close(); // (it crashed, or its browser did)
+    throw e;
+  } finally {
+    h.asking--;
+    through();
+    // (the one that was asked for longest ago stands first)
+    if (held.delete(word)) {
+      held.set(word, h);
+      rested(h);
+    }
+  }
+}
+/** Up to five steps, and what an agent that knows the page as it was needs to be told of it now. */
+async function done(h: Held, word: string, steps: string[], o: Around): Promise<string> {
+  const was = h.view,
+    talked = h.talk.length,
+    told: string[] = [];
+  let all: string | undefined;
+  for (const raw of steps.slice(0, 5)) {
+    if (o.signal?.aborted) throw new Error("called off");
+    const s = stepOf(raw);
+    if (!s) {
+      told.push(`\`${brief(raw, 100)}\` is no step: the rest was not done`);
+      break;
+    }
+    if (s.do === "read") all = shown(h.view, s.on ?? 1);
+    else if (s.do === "find") told.push(`Found:\n${foundIn(h.view, s.text).found}`);
+    else if (s.do === "rows") told.push(rowsIn(h.view, s));
+    else {
+      if (h.until - performance.now() < 5_000) {
+        told.push(`there was no time left for \`${brief(raw, 100)}\`: ask again`);
+        break;
+      }
+      const { ok, said } = await h.page.step(s, was),
+        next = await h.page.view(),
+        other = next.doc !== h.view.doc;
+      h.view = next;
+      all = undefined;
+      told.push(`- ${ok ? "" : "NOT DONE: "}${said}`);
+      if (!ok || other) break;
+    }
+  }
+  if (steps.length > 5) told.push("(five steps at the most in one go: the others were not done)");
+  const now = h.view,
+    same = new Set(now.lines),
+    had = new Set(was.lines),
+    fresh = now.lines.flatMap((l, i) => (had.has(l) ? [] : [i])),
+    gone = was.lines.filter((l) => !same.has(l)).length;
+  const news = () => {
+    if (now.doc !== was.doc) return shown(now, 1);
+    if (!fresh.length) return gone ? `${gone} lines are gone from the page, nothing new is on it.` : "";
+    const lines: string[] = [];
+    for (let n = 0; lines.length < fresh.length && (n += now.lines[fresh[lines.length]].length + 1) <= SHOWN; )
+      lines.push(now.lines[fresh[lines.length]]);
+    const more = fresh.length - lines.length;
+    return `New on the page, from line ${fresh[0] + 1} on${gone ? ` (${gone} lines are gone)` : ""}:\n${lines.join("\n")}${more ? `\n(and ${more} more: \`read ${fresh[lines.length] + 1}\`)` : ""}`;
+  };
+  const doors = h.talk
+    .slice(talked)
+    .filter((d) => d.kind === "data" && !d.page && d.status === 200 && /json/i.test(d.type))
+    .slice(-3)
+    .map((d) => `- ${d.method} ${brief(d.url, 300)}${d.gives ? `, gives ${brief(d.gives, 300)}` : ""}`);
+  return [
+    told.join("\n"),
+    all ?? news(),
+    doors.length ? `For this the page asked for data at:\n${doors.join("\n")}` : "",
+    `[${headed(word, now)}: ${now.lines.length} lines]`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
   for (const word of [...runs.keys()]) drop(word);
+  for (const h of held.values()) h.close();
   await closeChrome(true);
   closeConnections();
 }

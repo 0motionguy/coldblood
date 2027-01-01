@@ -1,13 +1,13 @@
 ---
 name: coldblood
-description: Read web pages, online PDFs, Office files and whole websites as clean Markdown, find out what a website is built with (framework, hosting, CDN, analytics, payments, DNS, mail) and who stands behind it (e-mail, phone, address, people), free and without an API key. Use it when a task needs the text of a URL, the documentation of a library, a crawl of a site, a site's tech stack or its contacts. Not for searching the web, logging in or clicking through a page.
+description: Read web pages, online PDFs, Office files and whole websites as clean Markdown, find out what a website is built with (framework, hosting, CDN, analytics, payments, DNS, mail) who stands behind it (e-mail, phone, address, people), and use a page in the browser (press, type, choose, search, scroll), free and without an API key. Use it when a task needs the text of a URL, the documentation of a library, a crawl of a site, a site's tech stack, its contacts, or what a page shows only after a click or a search. Not for searching the web or logging in.
 license: MIT
 compatibility: Needs Node.js 22.11 or newer and the internet. Pages built by scripts are opened in the Chrome, Edge, Brave or Chromium that is installed.
 ---
 
 # Coldblood
 
-Are `read_page`, `crawl_site`, `inspect_site`, `drill_site` and `find_contacts` among your tools? Use them: they are the same program. Otherwise run it from the command line, nothing has to be installed first:
+Are `read_page`, `crawl_site`, `inspect_site`, `drill_site`, `find_contacts`, `open_page` and `use_page` among your tools? Use them: they are the same program. Otherwise run it from the command line, nothing has to be installed first:
 
 | You need | Run |
 |---|---|
@@ -17,6 +17,7 @@ Are `read_page`, `crawl_site`, `inspect_site`, `drill_site` and `find_contacts` 
 | what a site is built with | `npx -y coldblood autopsy example.com` |
 | how a site gets its data: API addresses, WebSockets, libraries, routes | `npx -y coldblood drill example.com` (`--live` also opens it in the browser and listens) |
 | who stands behind a site | `npx -y coldblood contacts https://example.com` |
+| what a page shows only after a click, a filter, a search or a scroll | the tools `open_page` and `use_page`: you see the page with a number on every control and give the steps (`press 12`, `type 5 words`, `key Enter`). From the command line only with a model of its own: `npx -y coldblood do <address> "<task>"`, COLDBLOOD_MODEL names it |
 
 The text goes to standard output, remarks go to standard error, and the exit code is 1 when a page could not be read.
 

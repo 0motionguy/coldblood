@@ -4,6 +4,7 @@
 //   STAND_IN=stalled   only the first start is silent
 //   STAND_IN=cold      starting the browser advances the clock by twenty seconds
 //   STAND_IN=broken    it ends as soon as it is started
+//   STAND_IN=stays     it does not end, neither when it is asked nor when it is killed, for ten seconds
 //   STAND_IN_LOG=...   a file that gets a line with every start, and one with what a page's box is opened with
 import cp from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,14 +19,16 @@ const how = process.env.STAND_IN,
 if (process.argv[2] !== "as-browser") {
   const spawn = cp.spawn,
     wait = globalThis.setTimeout;
-  cp.spawn = (program, args = [], options) =>
-    args.includes("--remote-debugging-pipe")
-      ? spawn(
-          process.execPath,
-          [fileURLToPath(import.meta.url), "as-browser", ...args.filter((a) => a.startsWith("--user-data-dir="))],
-          options,
-        )
-      : spawn(program, args, options);
+  cp.spawn = (program, args = [], options) => {
+    if (!args.includes("--remote-debugging-pipe")) return spawn(program, args, options);
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), "as-browser", ...args.filter((a) => a.startsWith("--user-data-dir="))],
+      options,
+    );
+    if (how === "stays") child.kill = () => true;
+    return child;
+  };
   syncBuiltinESMExports();
   if (how === "cold") {
     const now = performance.now.bind(performance);
@@ -57,7 +60,8 @@ if (process.argv[2] !== "as-browser") {
   if (how === "broken") process.exit(1);
   const from = new Socket({ fd: 3, readable: true, writable: false }),
     to = new Socket({ fd: 4, readable: false, writable: true });
-  for (const what of ["close", "end", "error"]) from.on(what, () => process.exit(0));
+  if (how === "stays") setTimeout(() => process.exit(0), 10_000);
+  for (const what of ["close", "end", "error"]) from.on(what, () => how === "stays" || process.exit(0));
   to.on("error", () => process.exit(0));
   const say = (m) => to.write(`${JSON.stringify(m)}\0`);
   let rest = "",
@@ -93,7 +97,7 @@ if (process.argv[2] !== "as-browser") {
                 ],
           },
         });
-      else if (method === "Browser.close") {
+      else if (method === "Browser.close" && how !== "stays") {
         back();
         setTimeout(() => process.exit(0), 100);
       } else back();

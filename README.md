@@ -123,6 +123,7 @@ coldblood crawl https://example.com --max 200 --out pages/
 coldblood autopsy stripe.com                  # what it is built with, and what its domain gives away
 coldblood drill discord.com/login --live      # deeper: its data doors, WebSockets, libraries, routes, caching
 coldblood contacts https://example.com        # who stands behind it: mail, phone, address, profiles, people
+coldblood do quotes.toscrape.com/scroll "How many quotes by Albert Einstein does the whole list hold?"
 coldblood proof                               # what the sealed part could reach: nothing
 ```
 
@@ -153,6 +154,31 @@ It reads the programs with an engine of its own in Blood: the 738 programs of 15
 
 A page that is empty until its scripts ran is opened in the Chrome, Edge, Brave or Chromium you already have, without a window and with a profile that is thrown away. `--no-browser` forbids it.
 
+### It uses a page: `open_page` and `use_page` for agents, `do` for you
+
+Much of the web only shows after a click: a tab, a filter, a search, the next page of a list. Coldblood opens such a page in the browser you have and tells it in words, every control with a number:
+
+```
+# Our prices
+[31 tab "Monthly" chosen] [32 tab "Yearly"]
+Plan | Price
+Starter | $9
+Pro | $29
+```
+
+**Your agent steers it itself.** `open_page` gives it the page like this. `use_page` takes up to five steps in one go, `press 32`, `type 5 blue shoes`, `key Enter`, `choose 7 Price`, `scroll down`, `find Starter`, `rows 80 Price`, and gives back what was done, only what is new on the page, and the address the new data came from. There is no second model in between and no key.
+
+**Without an agent** `do` asks a model that you name: one on your own computer (Ollama) or any other that speaks the common chat form.
+
+```sh
+export COLDBLOOD_MODEL=...        # its name; also COLDBLOOD_MODEL_URL and COLDBLOOD_MODEL_KEY when it is not Ollama on this computer
+coldblood do scrapethissite.com/pages "Open the page about Oscar winning films, show 2012, and give me the three with the most awards" --want '[{ "title": text, "awards": number }]'
+```
+
+The answer comes as data, and every value in it is looked for on the pages that were seen: what stood on none of them is named. `--recipe <file>` keeps the steps of a task that worked. The next time it begins with them and the model only reads the answer; when the website has changed, it goes on from there.
+
+It never signs in, buys, sends a message, writes anybody's details or leaves the website it was given, whoever steers it. That is judged before every step, by what a control is (the form it stands in, what its fields ask for, where it leads) and by its words in sixteen languages. It is care and no wall; what protects you is that this browser has no name, no login and no cookies of yours.
+
 ### In your agent
 
 ```sh
@@ -174,14 +200,14 @@ Installed like this it answers an agent after 0.1 seconds and takes about 30 MB 
 | As a Claude Code plugin | `claude plugin marketplace add 0motionguy/coldblood`, then `claude plugin install coldblood@coldblood` |
 | As a skill, for agents that use a shell | `npx skills add 0motionguy/coldblood` |
 
-Five tools: `read_page`, `crawl_site`, `inspect_site`, `drill_site`, `find_contacts`. They read public web addresses and nothing else: no files of yours, and no address inside your network unless you start it with `--private`.
+Seven tools: `read_page`, `crawl_site`, `inspect_site`, `drill_site`, `find_contacts`, `open_page`, `use_page`. They read public web addresses and nothing else: no files of yours, and no address inside your network unless you start it with `--private`.
 
 It speaks the [MCP standard](https://modelcontextprotocol.io/specification/2026-07-28) of 28 July 2026 and the four versions before it. A long crawl reaches the agent in parts that fit into its window, the first one after 40 seconds at the latest, and goes on reading meanwhile. What a site is built with and who stands behind it come as text and as typed data.
 
 ### In your code
 
 ```js
-import { read, crawl, autopsy, drill, contacts, readPage, readPdf } from "coldblood";
+import { read, crawl, autopsy, drill, contacts, task, readPage, readPdf } from "coldblood";
 
 const page = await read("https://example.com");   // { title, markdown, links, meta, data, status, via, notes }
 const text = readPdf(bytes).text;                  // bytes in, text out, no network
