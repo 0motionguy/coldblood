@@ -1,4 +1,4 @@
-// The race of the crawlers as a picture that moves, for README.md.   node bench/race-crawl/svg.mjs   -> site/race.svg, out of site/sample/race-site.json
+// The race of the crawlers as a picture that moves, for README.md.   node bench/race-crawl/svg.mjs   -> site/race.svg and, for phones, site/race-phone.svg, out of site/sample/race-site.json
 // It plays at true speed, over and over. Whoever asked for less motion, and a viewer without animation, sees the moment at which Coldblood is home.
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -63,10 +63,50 @@ text{font:16px M,ui-monospace,Menlo,Consolas,monospace;fill:#e9f5fb}.h{font:900 
 <rect width="${W}" height="${H}" fill="#04070b"/><ellipse cx="120" cy="40" rx="520" ry="190" fill="url(#warm)"/>
 <g clip-path="url(#left)"><text x="40" y="90" class="h" style="fill:${BLOOD}">${title}</text></g><g clip-path="url(#right)"><text x="40" y="83" class="h" style="fill:#e9f5fb">${title}</text></g>
 <path d="M${blade[0] - 1} 0h4L${blade[2] + 1} ${blade[3]}h-1z" fill="url(#edge)"/>
-<text x="1160" y="86" id="now" class="k">${seconds(lanes[0].seconds)} s</text>${ticks.map((t, i) => `<text x="1160" y="86" id="k${i}" class="k">${t.toFixed(1)} s</text>`).join("")}<text x="960" y="62" class="q w">true speed</text><text x="960" y="82" class="q w">a dot is a page</text>
-<text x="40" y="${TOP - 18}" class="q">Clean text, ready to use</text><text x="1160" y="${TOP - 18}" class="q w">all pages after</text><text x="40" y="${row(raw) - 11}" class="v">Raw HTML, nobody has cut it yet</text>
+<text x="1160" y="86" id="now" class="k">${seconds(lanes[0].seconds)} s</text>${ticks.map((t, i) => `<text x="1160" y="86" id="k${i}" class="k">${t.toFixed(1)} s</text>`).join("")}<text x="960" y="62" class="q w">real time</text><text x="960" y="82" class="q w">each dot is a page</text>
+<text x="40" y="${TOP - 18}" class="q">Clean text, ready to use</text><text x="1160" y="${TOP - 18}" class="q w">finished after</text><text x="40" y="${row(raw) - 11}" class="v">Raw HTML, not cleaned</text>
 ${rows.join("\n")}
-<text x="40" y="${H - 20}" class="q">Python’s documentation on a GitHub machine, 50 ms an answer, each crawler as it comes, ${at}</text>
+<text x="40" y="${H - 20}" class="q">Python’s documentation on a GitHub machine, 50 ms per answer, every crawler on its default settings, ${at}</text>
+</svg>
+`,
+);
+
+// the same race for a narrow window: letters twice as large for the picture's width, and of the eleven those that most people know, in both classes
+const few = ["coldblood", "firecrawl-blood", "scrapy-html2text", "crawl4ai-http", "spider", "scrapy"].map((id) => lanes.findIndex((l) => l.id === id)),
+  PW = 640,
+  ACROSS = 96, // 6 deep
+  PC = 6.25,
+  HIGH = PC * 6,
+  head = 214,
+  STEP = 96,
+  split = few.findIndex((p) => !lanes[p].text),
+  place = (k) => head + k * STEP + (k >= split ? 46 : 0),
+  PH = place(few.length - 1) + STEP + 48,
+  off = (part) => `${(Math.round((part - 1) * ACROSS) * PC).toFixed(2)}px`,
+  runs = few.map((p) => {
+    const line = Array.from({ length: PLAYS * 10 + 1 }, (_, i) => `${((10 * i) / LOOP).toFixed(2)}%{transform:translateX(${off(far(came[p], i / 10))})}`);
+    return `@keyframes r${p}{${line.join("")}100%{transform:translateX(${off(far(came[p], PLAYS))})}}#r${p}{animation-name:r${p};transform:translateX(${off(far(came[p], lanes[0].seconds))})}`;
+  }),
+  dots = (id, colour, r) => `<pattern id="${id}" width="${PC}" height="${PC}" patternUnits="userSpaceOnUse"><circle cx="${PC / 2}" cy="${PC / 2}" r="${r}" fill="${colour}"/></pattern>`;
+writeFileSync(
+  site("race-phone.svg"),
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PW} ${PH}" role="img" aria-label="One website of ${pages.length} pages: Coldblood has all of it as clean text after ${seconds(lanes[0].seconds)} seconds">
+<style>@font-face{font-family:H;src:${font("sofia-sans-extra-condensed-latin-900-normal.woff2")} format("woff2")}@font-face{font-family:M;src:${font("commit-mono-latin-400-normal.woff2")} format("woff2")}
+text{font:25px M,ui-monospace,Menlo,Consolas,monospace;fill:#e9f5fb}.h{font:900 92px H,Impact,sans-serif}.t,.q{fill:#8fb3c6}.q{font-size:22px}.s{text-anchor:end;font:900 40px H,Impact,sans-serif;fill:#a9c9da}.us{fill:#fff}.s.us{font-size:52px}.v{fill:#ff6a5e;font-size:22px}
+.go{animation:${LOOP}s linear infinite}${runs.join("")}.k{opacity:0;text-anchor:end;font:900 92px H,Impact,sans-serif;fill:#fff}#now{opacity:1;animation:gone 1ms forwards}@keyframes gone{to{opacity:0}}${clock.join("")}@media(prefers-reduced-motion:reduce){.go,.k{animation:none!important}}</style>
+<defs>${dots("ice", ICE, 2.6)}${dots("blood", BLOOD, 2.6)}${dots("seed", "#13222c", 1.4)}<radialGradient id="warm"><stop offset="0" stop-color="#5a0514" stop-opacity=".55"/><stop offset="1" stop-color="#5a0514" stop-opacity="0"/></radialGradient></defs>
+<rect width="${PW}" height="${PH}" fill="#04070b"/><ellipse cx="60" cy="40" rx="420" ry="220" fill="url(#warm)"/>
+<text x="20" y="92" class="h" style="fill:${BLOOD}">${pages.length} PAGES</text><text x="620" y="92" id="now" class="k">${seconds(lanes[0].seconds)} s</text>${ticks.map((t, i) => `<text x="620" y="92" id="k${i}" class="k">${t.toFixed(1)} s</text>`).join("")}
+<text x="20" y="136" class="q">one website, each dot is a page</text><text x="20" y="${head - 30}" class="q">Clean text, ready to use</text><text x="620" y="${head - 30}" class="q" text-anchor="end">finished after</text><text x="20" y="${place(split) - 30}" class="v">Raw HTML, not cleaned</text>
+${few
+  .map((p, k) => {
+    const { name, tool, text, seconds: s } = lanes[p],
+      y = place(k);
+    return `<g${text ? "" : ' opacity=".7"'}><text x="20" y="${y + 22}" class="${p ? "n" : "us"}">${said(name)}${text && !["crawl", "HTML"].includes(tool) ? ` <tspan class="t" font-size="22">${said(tool)}</tspan>` : ""}</text><text x="620" y="${y + 26}" class="${p ? "s" : "s us"}">${seconds(s)} s</text>
+<svg x="20" y="${y + 36}" width="600" height="${HIGH}"><rect width="600" height="${HIGH}" fill="url(#seed)"/><rect id="r${p}" class="go" width="600" height="${HIGH}" fill="url(#${text ? "ice" : "blood"})"/></svg></g>`;
+  })
+  .join("\n")}
+<text x="20" y="${PH - 20}" class="q">six of eleven setups, ${at}</text>
 </svg>
 `,
 );

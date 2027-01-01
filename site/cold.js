@@ -82,7 +82,7 @@ const races = all("#race .field").map((field) => {
     site = field.dataset.race === "site"; // (there the large number says how far each was when ours was home)
   return { id: field.dataset.race, field, of, places: Number(field.dataset.places), runners, wells: [...field.querySelectorAll("i")], lost: site ? 0 : of - Number(runners[0].right.textContent), red: runners.map((r) => (site ? 0 : 1 - Number(r.right.textContent) / of)), home: runners.map((r) => (site ? Number(r.right.textContent) / of : 1)) };
 });
-let race = races[0];
+let race = races.find((r) => !r.field.hidden);
 let picture,
   tops = [],
   here = 0,
@@ -249,21 +249,49 @@ function swift() {
     lanesEnd = inside($("#cores"));
   pass("swift", h, innerWidth * (innerWidth < 700 ? 0.5 : 0.44), at.top + at.height / 2, lanesEnd.top + lanesEnd.height);
 }
-/** In the race the blade stands where our own loss ends, so there the headline gives way: it is as large as it takes for the gap before its last word to lie under the blade. Says whether it has changed. */
-let large = 1;
-function gives(h, x) {
+/** The middle of the gap before the last word of a headline, from its left side. */
+function gapOf(h) {
   const words = h.firstElementChild.firstChild,
     at = words.data.lastIndexOf(" "),
     one = document.createRange();
   one.setStart(words, at);
   one.setEnd(words, at + 1);
-  const gap = one.getBoundingClientRect(),
-    k = x === undefined ? 1 : (large * (x - inside(h).left)) / (gap.left + gap.width * (race === races[0] ? 0.5 : 0.64) - h.getBoundingClientRect().left), // (in the wide gap nearer to the last word: a hand on the buttons draws the blade to the left)
+  const gap = one.getBoundingClientRect();
+  return gap.left + gap.width / 2 - h.getBoundingClientRect().left;
+}
+/** Where our own lane loses something the blade stands at the end of the loss, so there the headline gives way: it is as large as it takes for the gap before its last word to lie under the blade. Says whether it has changed. */
+let large = 1;
+function gives(h, x) {
+  const k = x === undefined ? 1 : (large * (x - inside(h).left)) / gapOf(h),
     next = k > 0.74 && k < 1.1 ? k : 1;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
   h.style.fontSize = next === 1 ? "" : `calc(var(--text-head) * ${next.toFixed(3)})`;
   return true;
+}
+/**
+ * Where the blade stands in the race. Of the web pages everybody loses some, and there it stays at the end of our own red, through all lanes. In the other two it runs with our front as long as
+ * the race is on, and then goes back up into the gap of the headline, which is as large in all three.
+ */
+function stands() {
+  const h = $("#h-race"),
+    field = inside(race.field),
+    foot = field.top + field.height + 8;
+  if (!broad.matches) {
+    gives(h);
+    headed("plates", h);
+  } else if (race.id === "pages")
+    for (let i = 0; i < 3; i++) {
+      const ours = inside(race.wells[0]),
+        at = inside(h),
+        blade = picture.fit("plates", ours.left + ours.width * (race.lost / race.of), ours.top + ours.height / 2, foot);
+      if (!gives(h, blade(at.top + at.height / 2))) break;
+    }
+  else {
+    gives(h);
+    const at = inside(h);
+    pass("plates", h, at.left + gapOf(h), at.top + at.height / 2, dash.state === "line" || dash.state === "runs" ? foot : at.top + at.height + 6);
+  }
 }
 /** Where things stand on the page, and where the blade has to rest: beside what came out, and where the blood of our own row ends. It never goes through small text. */
 function measure() {
@@ -304,8 +332,7 @@ function measure() {
       line = pass("cut", $("#h-cut"), s.left + s.width * (narrow || !column ? 0.36 : 0.42), s.top + s.height / 2, s.top + s.height + 4);
     slab.style.setProperty("--rest", `${Math.max(0, line(s.top) - s.left).toFixed(0)}px`);
     again();
-    const h = $("#h-race"),
-      time = inside($(".clock")),
+    const time = inside($(".clock")),
       ends = document.createRange(),
       cold = inside($("#h-cold"));
     ends.selectNodeContents($("#h-cold"));
@@ -313,18 +340,7 @@ function measure() {
       picture.lift("plates", time.left + time.width, time.top - 10);
       picture.lift("ice", ends.getBoundingClientRect().right + 40, cold.top - 8);
     } // (the letters in the ice stand above the clock and the headline, never beside them)
-    if (broad.matches)
-      for (let i = 0; i < 3; i++) {
-        const field = inside(race.field),
-          ours = inside(race.wells[0]),
-          at = inside(h),
-          blade = picture.fit("plates", ours.left + ours.width * (race.lost / race.of), ours.top + ours.height / 2, field.top + field.height + 8);
-        if (!gives(h, blade(at.top + at.height / 2))) break;
-      }
-    else {
-      gives(h);
-      headed("plates", h);
-    }
+    stands();
     SHOTS.hands[8] = narrow ? 0.84 : 0.72;
     if (!column && ops) {
       const beat = inside($("#hands .clock"));
@@ -1095,8 +1111,8 @@ const KINDS = {
   pages: {
     file: "race.json",
     clock: tenths,
-    runs: "seconds, true speed",
-    ends: (last) => `seconds for Coldblood, ${figure(last)} for the last`,
+    runs: "seconds, real time",
+    ends: (last) => `seconds; the slowest took ${figure(last)}`,
     marks: (r) => [["", r.right.length - r.sum.at(-1), "lost"]],
     read({ pages, readers, show, took }) {
       const order = [...pages.keys()];
@@ -1111,7 +1127,7 @@ const KINDS = {
             those = (right) => name.filter((_, p) => rows[p].right[page] === right),
             few = n * 2 > rows.length ? those(0) : those(1),
             list = few.length > (small ? 2 : 3) ? "" : and(few);
-          return [`${n} of ${rows.length}`, ` read ${short(pages[page])}${!list ? `, Coldblood ${rows[0].right[page] ? "too" : "not"}` : n * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`]; // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
+          return [`${n} of ${rows.length}`, ` read ${short(pages[page])}${!list ? `, Coldblood ${rows[0].right[page] ? "too" : "did not"}` : n * 2 > rows.length ? `, ${list} lost it` : `, only ${list}`}`]; // (its address where it is documentation, else what kind of page it is; then the smaller side by name)
         },
       };
     },
@@ -1120,11 +1136,11 @@ const KINDS = {
   site: {
     file: "race-site.json",
     clock: tenths,
-    runs: "seconds, true speed",
-    ends: (_, n, there) => (there ? "seconds, the moment Coldblood was home" : "seconds, back to Coldblood’s finish"),
+    runs: "seconds, real time",
+    ends: (_, n, there) => (there ? "seconds, and Coldblood has the whole site" : "seconds, back to Coldblood’s finish"),
     back: true, // (all full, eleven lanes say nothing: when the last is home the field goes back to the moment at which ours was)
     marks: () => [],
-    heads: (rows, there) => (there ? [`pages at ${seconds(rows[0].took)}`, "finish"] : ["pages home", "time"]),
+    heads: (rows, there) => (there ? [`pages at ${seconds(rows[0].took)}`, "finish"] : ["pages fetched", "time"]),
     read({ pages, lanes, came }) {
       return {
         tour(rows, name) {
@@ -1155,8 +1171,8 @@ const KINDS = {
     file: "race-stack.json",
     clock: (t, sites) => String(Math.max(0, Math.min(sites, Math.ceil((t / LASTS) * sites)))),
     runs: "websites, counted, not\u00a0timed",
-    ends: (_, n) => `websites, ${n} products named in all`,
-    marks: (r, rows) => [["", r.right.length - r.sum.at(-1), "missed"], ...(r === rows[0] ? [["white", r.right.length - r.alone.filter(Boolean).length, `${r.alone.filter(Boolean).length} nobody else named`]] : [])],
+    ends: (_, n) => `websites, ${n} products found in all`,
+    marks: (r, rows) => [["", r.right.length - r.sum.at(-1), "missed"], ...(r === rows[0] ? [["white", r.right.length - r.alone.filter(Boolean).length, `${r.alone.filter(Boolean).length} nobody else found`]] : [])],
     read({ sites, products, finds, readers }) {
       const order = [...finds.keys()],
         on = finds.map(([, i]) => i),
@@ -1170,7 +1186,7 @@ const KINDS = {
         rows: all.map((right) => lane(right, at, order, undefined, right.map((x, k) => Number(x && once[k])))),
         says(k, rows, name) {
           const has = name.filter((_, p) => rows[p].right[k]);
-          return [products[finds[k][0]], ` on website ${finds[k][1] + 1}: ${has.length === name.length ? "all four name it" : `named by ${and(has)}${has.length === 1 ? " alone" : ""}`}`];
+          return [products[finds[k][0]], ` on website ${finds[k][1] + 1}: ${has.length === name.length ? "all four found it" : `found by ${and(has)}${has.length === 1 ? " alone" : ""}`}`];
         },
       };
     },
@@ -1269,6 +1285,8 @@ function raced(now) {
       dash.state = "done";
       homeward(Infinity);
       $("#again").hidden = true;
+      stands();
+      requestAnimationFrame(scrolled);
     }
     race.field.classList.add("home");
     u.uClock.value = pagesOfRace.kind.back ? rows[0].took + 0.2 : 1e6; // (and a moment for the last cell to turn)
@@ -1288,18 +1306,23 @@ function raced(now) {
     if (now - dash.from > 760) Object.assign(dash, { state: "runs", from: now, clock: 0, home: [] });
   }
   if (dash.state === "runs") {
-    // (the clock keeps its true speed until ours is through and the red has run. What is left goes by in a few seconds, ever faster: from 5 to 50 seconds takes as long as from 50 to 500, so that
-    // everybody is seen coming home. It begins at true speed and says at any moment how much faster it runs)
+    // (the clock keeps its true speed until ours is through and the red has run. What is left goes by in a few seconds, ever faster to its last moment, for at the end nearly all lanes are full
+    // and little happens. It begins at true speed and says at any moment how much faster it runs)
     const t = (now - dash.from) / 1000,
       slow = us + 1.7,
       end = Math.max(slow, last) + 0.01,
-      lasts = Math.min(5.2, end - slow),
+      lasts = Math.min(4.6, end - slow),
       k = Math.min(1, Math.max(0, (t - slow) / lasts)),
       far = Math.log(end / slow),
       first = Math.min(1, lasts / (slow * far));
-    dash.clock = k ? slow * Math.exp(far * (first * k + (1 - first) * k * k * (3 - 2 * k))) : t;
-    const speed = (dash.clock * far * (first + (1 - first) * 6 * k * (1 - k))) / lasts;
-    say(pacing, k === 1 && last > slow ? "seconds, and all are home" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : pagesOfRace.kind.runs);
+    dash.clock = k ? slow * Math.exp(far * (first * k + (1 - first) * k * k)) : t;
+    const speed = (dash.clock * far * (first + (1 - first) * 2 * k)) / lasts,
+      home = race.id !== "stack" && dash.clock >= us;
+    if (home && before < us) {
+      const { right, time } = race.runners[0];
+      for (const e of [right, time]) e.animate([{ scale: 1.5 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+    } // (the one moment the race is about)
+    say(pacing, k === 1 && last > slow ? "seconds, and everybody is done" : k && speed > 1.5 ? `seconds, ×${Math.round(speed)} speed` : home ? "seconds: Coldblood is done" : pagesOfRace.kind.runs);
     if (dash.clock < us) {
       const n = behind(rows[0], dash.clock),
         a = rows[0].when[n - 1] ?? 0;
@@ -1313,6 +1336,8 @@ function raced(now) {
       dash.back = now;
       traced.next = now + 1600;
       race.field.classList.add("home");
+      stands();
+      scrolled();
     }
   }
   if (dash.state !== "done" || before !== dash.clock) tally(dash.clock);
@@ -1325,7 +1350,10 @@ function raced(now) {
 function restart(now = performance.now()) {
   if (!pagesOfRace || !picture) return;
   Object.assign(dash, { state: "line", from: dash.state === "waits" ? now + 400 : now, was: dash.rest ?? dash.clock, rest: undefined, back: 0 }); // (the first time a moment more, until the eye has found the lanes)
-  race.field.classList.remove("home");
+  race.field.classList.remove("home", "traced");
+  traced.hand = false;
+  stands();
+  scrolled();
   headed_by(false);
   if (pagesOfRace.tour) traced.nth = 0;
   say(pacing, pagesOfRace.kind.runs);
@@ -1351,7 +1379,6 @@ function choose_race(id) {
     title = race.field.dataset.title;
   h.setAttribute("aria-label", title);
   for (const half of picture ? h.children : [h]) half.textContent = title;
-  h.classList.toggle("wide-gap", id !== "pages"); // (the blade stands in the gap before the last word, and leans)
   $("#again").textContent = id === "stack" ? "Count again" : "Race again";
   traced.page = -1;
   traced.hand = false;
@@ -1383,11 +1410,23 @@ function choose_race(id) {
 for (const b of $("#races").children) b.addEventListener("click", () => choose_race(b.value));
 /** Where a page stands in a lane, once all are home, in the box of all lanes. */
 function cellAt(row, k) {
-  const e = race.wells[row],
+  const e = race.wells[row].getBoundingClientRect(),
+    all = thread.parentElement.getBoundingClientRect(), // (never by offsetTop: a lane that stands for itself would count from its own head)
     { across, deep } = picture.tray,
-    d = e.offsetWidth / across,
+    d = e.width / across,
     col = Math.floor((k + 0.5) / deep);
-  return [e.offsetLeft + (col + 0.5) * d, e.offsetTop + (k - col * deep + 0.5) * d];
+  return [e.left - all.left + (col + 0.5) * d, e.top - all.top + (k - col * deep + 0.5) * d];
+}
+/** Whether a thread goes past all labels in the lanes: what comes by itself shall not run behind words. */
+function clear(at) {
+  const all = thread.parentElement.getBoundingClientRect().left;
+  return race.wells.every((e, p) =>
+    [...e.children].every((label) => {
+      const { left, right } = label.getBoundingClientRect(),
+        x = at.slice(Math.max(0, p - 1), p + 2).map((a) => a[0] + all);
+      return Math.min(...x) > right + 8 || Math.max(...x) < left - 8;
+    }),
+  );
 }
 /** What stands under the lanes; a number and its unit stay in one line. */
 function caption(name, rest) {
@@ -1429,7 +1468,8 @@ const point = (e) => {
 };
 for (const { field } of races) {
   for (const on of ["pointermove", "pointerdown"]) field.addEventListener(on, point, { passive: true });
-  field.addEventListener("pointerleave", () => {
+  field.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return; // (what a finger has tapped stays until it taps another one)
     traced.hand = false;
     field.classList.remove("traced");
     traced.next = performance.now() + 2600;
@@ -1450,7 +1490,10 @@ function follow(now) {
     which.style.transform = "";
     return caption(name, rest);
   }
-  trace(show[(traced.nth++ * 7 + 11) % show.length]); // (all of them, but not one Flutter page after the other)
+  const turn = () => show[(traced.nth++ * 7 + 11) % show.length]; // (all of them, but not one Flutter page after the other)
+  let page = turn();
+  for (let i = 1; i < show.length && !clear(rows.map((r, p) => cellAt(p, r.rest[page]))); i++) page = turn();
+  trace(page);
 }
 
 // ── speed: a lane for every thread of this computer that reads (several, where there are few), and a streak for every few pages it has really read. Raw and thick before the blade, thin and
@@ -1728,7 +1771,9 @@ const arena = $("#race"),
     const r = section.getBoundingClientRect();
     return r.bottom > 0 && r.top < innerHeight ? Number(getComputedStyle(section.firstElementChild).opacity) : 0;
   }; // (what is drawn comes and goes with its text)
-let passed = 0; // seconds since the last picture
+let passed = 0, // seconds since the last picture
+  stood = 0,
+  moved = 0; // (where the page was scrolled to, and when something last moved on the race screen)
 function frame(now) {
   passed = Math.min(0.05, Math.max(0, (now - was) / 1000));
   was = now;
@@ -1784,6 +1829,9 @@ function frame(now) {
   u.uNear.value += ((id() === "race" && mouse.x >= 0 ? 1 : 0) - u.uNear.value) * Math.min(1, passed * 8);
   picture.tray.put(seen > 0.01 && pagesOfRace ? race.wells.map((e) => e.getBoundingClientRect()) : [], ...picture.room);
   if (id() === "race") follow(now);
+  if (scrollY !== stood || id() !== "race" || dash.state !== "done" || dash.back || now - mouse.at < 900) moved = now;
+  stood = scrollY;
+  picture.resting = now - moved > 1200;
 }
 new ResizeObserver(measure).observe($("main"));
 addEventListener("resize", measure);

@@ -119,11 +119,9 @@ const files = () => {
             `<div${n === second ? ' class="us"' : ""}><dt><svg data-icon="${l.icon}"></svg>${named(l)}${l.tool ? ` <small>${words(l.tool)}</small>` : ""}</dt><dd>${said}</dd><svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h${((1000 * n) / second).toFixed(1)}v1H0z"/></svg></div>`;
         return `id="beside">${[line({ ...ours, tool: "" }, `${Math.round(second)} <small>a second</small>`, second), ...beside.map((l) => line(l, `${Math.round(second / l.second)} <small>times slower</small>`, l.second))].join("")}</dl>`;
       })
-      // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
-      .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
       .replaceAll("{{ran}}", NUMBER[ran])
       .replaceAll("{{blooded}}", NUMBER[blooded])
-      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} faster but ${quicker.length === 1 ? "loses" : "lose"} more`)
       .replaceAll("{{faster}}", `${big(faster.join(" and "))} ${faster.length === 1 ? "is" : "are"} quicker${level.length ? ` and ${level.join(" and ")} as quick` : ""}, and ${faster.length + level.length === 1 ? "loses" : faster.length + level.length === 2 ? "both lose" : "all lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
@@ -147,6 +145,8 @@ const files = () => {
     fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, raw: !l.text, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, site.came[i].filter(([, ms]) => ms <= ours.seconds * 1000).length, `${took(l.seconds)} s`, !i))); // (how far each was when ours was home, and when it had everything);
     fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
     return html
+      // (without a script the clock stands at what ours took)
+      .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${took(ours.seconds)}</b> <span id="pacing">seconds, and Coldblood has the whole site</span>`)
       .replaceAll("{{home}}", took(ours.seconds))
       .replaceAll("{{finds}}", String(stack.finds.length))
       .replaceAll("{{stackday}}", stack.at)
