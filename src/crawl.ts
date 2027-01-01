@@ -144,7 +144,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
 }
 
 type Summary = Omit<Crawl, "pages"> & { count: number };
-/** File and agent output consumes pages as they arrive. Only the exact text is kept for duplicate detection. */
+/** Files and agents take one page at a time. Keep its text for exact duplicate detection. */
 export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
   const first = webAddress(start),
     max = o.max ?? 200,
@@ -230,15 +230,16 @@ export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
     if (!page || o.signal?.aborted || out.count >= max) return;
     const to = page.url !== url ? clean(page.url) : undefined;
     if (to !== undefined && to !== clean(url)) {
-      const host = bare(new URL(page.url).hostname);
+      const final = new URL(page.url),
+        host = bare(final.hostname);
       if (seen.has(to)) return;
       seen.add(to);
       if (host !== site) {
         if (depth) return void out.skipped.push({ url, why: "leads to another site" });
         site = host; // the first address only leads there: that is the site
-        robots = await robotsOf(new URL(page.url).origin, o);
+        robots = await robotsOf(final.origin, o);
         if (o.signal?.aborted) return;
-        if (!mayRead(robots, NAME, new URL(page.url).pathname)) {
+        if (!mayRead(robots, NAME, final.pathname)) {
           out.stopped = "robots.txt does not allow this page";
           return;
         }

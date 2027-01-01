@@ -71,7 +71,9 @@ before(async () => {
       if (req.url === "/large") return page("Long observations", LONG.repeat(900));
       if (req.url === "/options")
         return void res.writeHead(200, { "content-type": "text/html" }).end(
-          `<!doctype html><title>Station</title><main><h1>Station</h1><p>${LONG.repeat(16)} <a href="/cores">Index</a></p></main><footer><p>Email observatory@example.org</p></footer>`,
+          `<!doctype html><title>Station</title><main><h1>Station</h1><p>${LONG.repeat(16)} <a href="/cores">Index</a></p>
+          <table><tr><th>Station</th><th>Depth</th></tr><tr><td>Arctic</td><td>423 m</td></tr></table></main>
+          <footer><p>Email observatory@example.org</p></footer>`,
         );
       if (req.url === "/cores")
         return page("All cores", Array.from({ length: 24 }, (_, i) => `<a href="/core/${i + 1}">Core ${i + 1}</a>`).join(" "));
@@ -196,6 +198,7 @@ test("read_page and crawl_site use the library's article, contact and link optio
   }
   for (const options of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
     const page = await read(url, { private: true, browser: "never", ...options });
+    assert.match(page.markdown, /\| Arctic \| 423 m \|/);
     if (options.foot && !options.sharp) assert.match(page.markdown, /observatory@example.org/);
     for (const links of [true, false]) {
       const want = links ? page.markdown : unlinked(page.markdown),
@@ -228,8 +231,8 @@ test("a piped read and a crawl agree with the library and the agent, including e
       result = JSON.parse(raw);
     assert.equal(raw, JSON.stringify(result));
     if (crawl) assert.equal(result.pages.length, 1);
-    const { ms, ...fromFile } = crawl ? result.pages[0] : result;
-    assert.deepEqual(fromFile, page);
+    const { ms, ...fromCli } = crawl ? result.pages[0] : result;
+    assert.deepEqual(fromCli, page);
     const agent = crawl ? await use("crawl_site", { ...args, depth: 0 }) : await use("read_page", args);
     assert.ok(!agent.wrong && agent.text.endsWith("\n\n" + page.markdown));
   }

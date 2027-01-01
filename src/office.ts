@@ -60,7 +60,7 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
   if (e.office_write(text, out, n) !== n) throw new Error("the text of this file is incomplete");
   const bytes = new Uint8Array(e.memory.buffer, out, n),
     decode = new TextDecoder("utf-8", { ignoreBOM: true });
-  if (bytes[0] !== 43) throw new Error(decode.decode(bytes.subarray(1)) || "this file cannot be read");
+  if (bytes[0] !== "+".charCodeAt(0)) throw new Error(decode.decode(bytes.subarray(1)) || "this file cannot be read");
   const split = bytes.indexOf(0, 1);
   if (split < 0) throw new Error("the text of this file is incomplete");
   const first = decode.decode(bytes.subarray(1, split));
