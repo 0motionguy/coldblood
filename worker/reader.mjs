@@ -85,7 +85,7 @@ function reply(line) {
 async function serve(socket) {
   const frame = Buffer.allocUnsafe(maxLine);
   let used = 0;
-  for await (const chunk of socket) {
+  for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
     let start = 0;
     while (start < chunk.length) {
       const end = chunk.indexOf(10, start);
