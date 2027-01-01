@@ -259,18 +259,18 @@ function gapOf(h) {
   const gap = one.getBoundingClientRect();
   return gap.left + gap.width / 2 - h.getBoundingClientRect().left;
 }
-/** Where our own lane loses something the blade stands at the end of the loss, so there the headline gives way: it is as large as it takes for the gap before its last word to lie under the blade. Says whether it has changed. */
+/** Where our own lane loses something the blade stands at the end of the loss, so there the headline gives way a little: it is as large as it takes for the gap before its last word to lie under the blade. Says whether it has changed, and nothing where a little is not enough. */
 let large = 1;
 function gives(h, x) {
-  const k = x === undefined ? 1 : (large * (x - inside(h).left)) / gapOf(h),
-    next = k > 0.74 && k < 1.1 ? k : 1;
+  const next = x === undefined ? 1 : (large * (x - inside(h).left)) / gapOf(h);
+  if (next < 0.93 || next > 1.08) return undefined;
   if (Math.abs(next - large) < 0.004) return false;
   large = next;
   h.style.fontSize = next === 1 ? "" : `calc(var(--text-head) * ${next.toFixed(3)})`;
   return true;
 }
 /**
- * Where the blade stands in the race. Of the web pages everybody loses some, and there it stays at the end of our own red, through all lanes. In the other two it runs with our front until
+ * Where the blade stands in the race. Of the web pages everybody loses some, and there it stays at the end of our own red, through all lanes, where the headline has its gap near enough. Else it runs with our front until
  * we are done, and then goes back up into the gap of the headline, which is as large in all three.
  */
 function stands() {
@@ -279,15 +279,17 @@ function stands() {
     foot = field.top + field.height + 8;
   if (!broad.matches) {
     gives(h);
-    headed("plates", h);
-  } else if (race.id === "pages")
-    for (let i = 0; i < 3; i++) {
-      const ours = inside(race.wells[0]),
-        at = inside(h),
-        blade = picture.fit("plates", ours.left + ours.width * (race.lost / race.of), ours.top + ours.height / 2, foot);
-      if (!gives(h, blade(at.top + at.height / 2))) break;
-    }
-  else {
+    return void headed("plates", h);
+  }
+  let fits = race.id === "pages";
+  for (let i = 0, moved = true; fits && moved && i < 3; i++) {
+    const ours = inside(race.wells[0]),
+      at = inside(h),
+      blade = picture.fit("plates", ours.left + ours.width * (race.lost / race.of), ours.top + ours.height / 2, foot);
+    moved = gives(h, blade(at.top + at.height / 2));
+    fits = moved !== undefined;
+  }
+  if (!fits) {
     gives(h);
     const at = inside(h);
     pass("plates", h, at.left + gapOf(h), at.top + at.height / 2, dash.state === "line" || (dash.state === "runs" && dash.clock < pagesOfRace.rows[0].took) ? foot : at.top + at.height + 6);
