@@ -38,17 +38,17 @@ PaperCut MF Deserialization of Untrusted Data Vulnerability: PaperCut MF contain
 <!-- glance -->
 ## At a glance
 
-[![A moving picture: nine crawlers, run in eleven ways, bring the same website home at true speed. Coldblood has all 575 pages as clean text after 2.4 s](site/race.svg)](https://coldblood.dev/#race)
+[![A moving picture: nine crawlers, run in eleven ways, bring the same website home at true speed. Coldblood has all 575 pages as clean text after 2.4 s](site/race.svg)](https://coldblood.dev/#race)
 
 | The same work, in the same run | Coldblood | The others |
 |---|---|---|
 | 511 web pages: [how many it reads right](https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb) | **425** (`--sharp`) | bleedability 422 · Defuddle 409 · trafilatura 401 · Readability (Firefox) 387 · Firecrawl 383 |
-| and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
-| [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 38 s · Crawl4AI 61 s |
+| and all 511 take | **0.96 s** | bleedability 3.1 s · Defuddle 63 s · trafilatura 9.3 s · Readability (Firefox) 59 s · Firecrawl 0.64 s |
+| [A website of 575 pages](https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home), home as clean text | **2.4 s** | Firecrawl 3.9 s · Scrapy with html2text 38 s · Crawl4AI 61 s |
 | [What 60 websites are built with](https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with) | **789 products** | httpx 433 · webanalyze 278 · WhatWeb 119 |
-| [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
+| [A PDF page](https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench) nobody here had seen | **40 ms**, 80.0 % right | MinerU 3.2 s, 85.4 % · Marker 497 ms, 78.5 % · Docling 1.6 s, 48.8 % |
 
-Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.3 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
+Where somebody else is ahead: bloodstream reads faster and loses more, Firecrawl takes 0.64 s for the 511 pages and reads 42 fewer of them right, and is quicker on the website at 16 requests at once (2.1 s against 2.3 s), Spider has the website after 2.1 s but as raw HTML, MinerU reads PDFs better. [coldblood.dev](https://coldblood.dev/#race) plays three of these races back, page by page.
 
 ## Why Blood
 

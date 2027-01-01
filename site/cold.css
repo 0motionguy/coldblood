@@ -448,7 +448,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .field .long > b { grid-column: 3; }
   .field .long > time { grid-column: 4; }
   .field .long > i { grid-row: 3; }
-  .which { height: calc(2.8em + 0.5rem); white-space: normal; word-break: break-all; }
+  .which { min-height: calc(2.8em + 0.5rem); white-space: normal; overflow-wrap: anywhere; }
   .field small { padding: 0.125rem 0.1875rem; font-size: 0.6875rem; letter-spacing: -0.03em; }
   .facts.less { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
 }

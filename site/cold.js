@@ -1178,7 +1178,7 @@ const KINDS = {
   },
 };
 const and = (list) => list.join(", ").replace(/, ([^,]*)$/, " and $1"),
-  room = small ? 24 : 60, // (on a phone a caption has two lines)
+  room = small ? 22 : 60, // (on a phone a caption has two lines)
   short = (s) => (s.length > room ? `${s.slice(0, room - 2)}…` : s);
 /** What was measured in a race. The first is asked for one screen early, the others when somebody chooses them. */
 const book = (r) =>
@@ -1389,6 +1389,10 @@ function cellAt(row, k) {
     col = Math.floor((k + 0.5) / deep);
   return [e.offsetLeft + (col + 0.5) * d, e.offsetTop + (k - col * deep + 0.5) * d];
 }
+/** What stands under the lanes; a number and its unit stay in one line. */
+function caption(name, rest) {
+  which.replaceChildren(made("b", { textContent: name.replace(/(\d) s\b/g, "$1\u00a0s") }), rest.replace(/(\d) s\b/g, "$1\u00a0s"));
+}
 // Whoever points at a cell sees what it is and where it stands in every lane, lost or right. While nobody does, some that are worth a look come in turn.
 function trace(page, once = false) {
   if (page === traced.page && !once) return;
@@ -1398,7 +1402,7 @@ function trace(page, once = false) {
   traced.page = page;
   picture.tray.mark(page);
   const [name, rest] = says(page, rows, race.runners.map((r) => r.name));
-  which.replaceChildren(made("b", { textContent: name }), rest);
+  caption(name, rest);
   which.style.transform = `translateX(${Math.max(0, Math.min(which.parentElement.offsetWidth - which.offsetWidth, end - 6)).toFixed(0)}px)`;
   thread.setAttribute(
     "points",
@@ -1444,7 +1448,7 @@ function follow(now) {
     picture.tray.mark(-9);
     thread.setAttribute("points", "");
     which.style.transform = "";
-    return void which.replaceChildren(made("b", { textContent: name }), rest);
+    return caption(name, rest);
   }
   trace(show[(traced.nth++ * 7 + 11) % show.length]); // (all of them, but not one Flutter page after the other)
 }
