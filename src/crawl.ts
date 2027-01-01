@@ -268,16 +268,19 @@ export async function walk(start: string, o: CrawlOptions & { keepReaderMs?: num
         }
       }
     }
-    if (page.markdown && texts.has(page.markdown)) return void out.skipped.push({ url, why: "the same text as another page" });
-    // The first link found may point to any section of the document. A browser can use the fragment to choose the view.
-    if (depth && page.via === "plain") {
-      const hash = page.url.indexOf("#");
-      if (hash >= 0) page.url = page.url.slice(0, hash);
+    // Two copies of an article can have different links in their menus.
+    if (page.markdown && texts.has(page.markdown)) out.skipped.push({ url, why: "the same text as another page" });
+    else {
+      // A browser can use the fragment to choose the view.
+      if (depth && page.via === "plain") {
+        const hash = page.url.indexOf("#");
+        if (hash >= 0) page.url = page.url.slice(0, hash);
+      }
+      texts.add(page.markdown);
+      if (!depth) root = new URL(page.url).origin;
+      if (++out.count >= max) maps.abort();
+      o.onPage?.(page, out.count);
     }
-    texts.add(page.markdown);
-    if (!depth) root = new URL(page.url).origin;
-    if (++out.count >= max) maps.abort();
-    o.onPage?.(page, out.count);
     if (depth < deep) {
       if (depth) await mapped; // (what the site lists itself comes before what is found two links away)
       for (const { url: to } of page.links) {
