@@ -14,7 +14,7 @@ coldblood data treg captions "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 | Job | Subject | Source | Answer |
 | --- | --- | --- | --- |
 | `web` | Search phrase | Treg | Titles, addresses and snippets. The linked pages have not been read. |
-| `reddit` | Search phrase | Monid | One page of up to 10 posts |
+| `reddit` | Search phrase | Monid | One page of matches. We request 25, the maximum in the tool schema. The public page lists 10. |
 | `community` | Subreddit name | Either | One page of recent or popular entries in provider order |
 | `post` | Reddit post URL | Monid | Post with available title, author, date, text, score and comment count |
 | `comments` | Reddit post URL | Either | One page of replies with available IDs, parents, authors, times and scores |
@@ -26,7 +26,7 @@ To read a saved **provider response** offline, append `--saved response.json` to
 
 ## Spending
 
-Every default call selects a free route. Running out of free calls stops there. On a free Monid run the program may ask for the status of that same run for up to 24 seconds, within a 30-second request deadline. A pending run is never started twice. A provider-level Monid 404 gives no entries. Refusals, rate limits, unreadable answers and failed runs are errors. On a timeout check the provider before repeating the request.
+Every default call selects a free route. Running out of free calls stops there. Monid gets up to 90 seconds for the initial response. If it accepts a job, the program can check the status of that same job for up to 24 more seconds. Treg gets 30 seconds in total. A pending run is never started twice. A provider-level Monid 404 gives an empty result with a note about availability. Refusals, rate limits, unreadable answers and failed runs are errors. On a timeout check the provider before repeating the request.
 
 A **separate priced Treg call** requires both `--paid` and `--max-cost <USD>`. A limit alone cannot enable payment. Coldblood checks the public catalog without credentials or your question, requires a fixed per-call or per-success price, prints the quote on stderr and sends the quoted amount as the Treg reservation ceiling. It refuses varying prices and quotes above the limit. Treg reports the settlement separately. A missing settlement or overcharge raises an error and must be checked with Treg. The ceiling applies to one Treg reservation. Separate billing arrangements you have with upstream providers are outside Coldblood. No priced Monid calls are supported.
 

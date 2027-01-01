@@ -56,7 +56,7 @@ export function question(source: string, what: string, value: string): Subject {
 
 function plan({ via, job, subject }: Subject) {
   if (via === "monid" && job !== "web") {
-    const body = job === "reddit" ? { query: subject, limit: 10 }
+    const body = job === "reddit" ? { query: subject, limit: 25 }
       : job === "community" ? { subreddit: subject, limit: 25 }
       : job === "captions" ? { video: subject }
       : { post: subject, ...(job === "comments" && { limit: 25 }) };
@@ -110,7 +110,8 @@ async function send(via: Source, url: string, signal: AbortSignal, headers: Reco
     await response.body?.cancel().catch(() => {});
     const after = response.headers.get("retry-after"), cost = response.headers.get("x-treg-cost-micro");
     const delay = after && (/^\d+$/.test(after) ? Number(after) : Math.max(0, Math.ceil((Date.parse(after) - Date.now()) / 1000)));
-    const seconds = Number.isSafeInteger(delay) ? `. Retry after ${delay} seconds` : "";
+    const seconds = Number.isSafeInteger(delay) ? `. Retry after ${delay} seconds`
+      : via === "monid" && response.status === 429 ? ". The free limit may apply to this hour or day. Check the quota before asking again" : "";
     const charge = via === "treg" && cost && /^\d+$/.test(cost) ? `. Charged $${Number(cost) / 1e6}` : "";
     throw new Error(`${via} HTTP ${response.status}${seconds}${charge}`);
   }
@@ -130,6 +131,7 @@ function completed(q: Subject, raw: unknown, paid = false, costUsd: number | nul
     if (costUsd) throw new Error(`monid reported $${costUsd} for a free request`);
     const status = row(r.providerResponse).httpStatus;
     if (status === 404) return records(q, [], costUsd);
+    if (status === 429) throw new Error("monid provider HTTP 429. Check the hourly or daily free limit before asking again");
     if (typeof status === "number" && status >= 400) throw new Error(`monid provider HTTP ${status}`);
     if (r.status !== "COMPLETED" || r.outcome === "FAILED" || r.output == null)
       throw new Error("monid did not complete the request successfully");
@@ -172,8 +174,8 @@ async function quote(id: string, method: string, signal: AbortSignal) {
 /** One named question. No fallback, automatic retries, or paid requests from agent tools. */
 export async function querySource(query: Subject, options: SourceOptions = {}): Promise<Data> {
   const q = question(query.via, query.job, query.subject), { via } = q, request = plan(q);
-  const deadline = AbortSignal.timeout(30_000);
-  const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+  const deadline = (ms: number) => AbortSignal.any([AbortSignal.timeout(ms), ...(options.signal ? [options.signal] : [])]);
+  const signal = deadline(via === "monid" ? 90_000 : 30_000);
   signal.throwIfAborted();
   const key = process.env[keys[via]]?.trim();
   if (!key) throw new Error(`Set ${keys[via]} to use ${via}`);
@@ -184,14 +186,16 @@ export async function querySource(query: Subject, options: SourceOptions = {}): 
     const first = await send(via, request.url, signal, headers, request.body);
     let result = row(await json(first, via, key));
     if (first.status === 202 && !result.status) result.status = "PENDING";
-    const id = result.runId;
+    const id = result.runId, polling = deadline(24_000);
     for (let i = 0; ["PENDING", "RUNNING", "QUEUED"].includes(String(result.status)); i++) {
       if (i >= 12 || typeof id !== "string" || !/^[\w-]{1,128}$/.test(id) ||
           (result.runId !== undefined && result.runId !== id) || result.outcome === "FAILED" ||
           row(result.cost).value || row(row(result.billing).actualCost).value || Number(row(result.providerResponse).httpStatus) >= 400)
         throw new Error("monid did not finish. Check the original run before asking again");
-      await wait(2000, undefined, { signal });
-      result = row(await json(await send(via, "https://api.monid.ai/v1/runs/" + id, signal, headers), via, key));
+      await wait(2000, undefined, { signal: polling }).catch(() => {
+        throw new Error("monid status check stopped. Check the original run before asking again");
+      });
+      result = row(await json(await send(via, "https://api.monid.ai/v1/runs/" + id, polling, headers), via, key));
       if (result.runId !== undefined && result.runId !== id) throw new Error("monid returned a different run");
     }
     return completed(q, result);

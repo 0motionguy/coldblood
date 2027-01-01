@@ -111,7 +111,9 @@ export function records(q: Subject, output: unknown, costUsd: number | null, par
     items.push(item);
   }
   if (raw.length > unavailable && !items.length) throw new Error(`${q.via} returned an unrecognized answer`);
-  if (items.some((i) => i.truncated)) notes.add("Some text may be cut short");
+  if (!items.length) notes.add("The provider found nothing or could not see the requested content");
+  if (items.some((i) => i.truncated)) notes.add(q.via === "monid" && (q.job === "post" || q.job === "community")
+    ? "Some text may be cut short at Monid’s 1,000-character limit" : "Some text may be cut short");
   if (q.job !== "web" && q.job !== "captions" && items.some((i) => !i.text)) notes.add("Some entries have no body");
   return {
     via: q.via, job: q.job, costUsd, items,

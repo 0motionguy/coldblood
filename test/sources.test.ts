@@ -134,7 +134,7 @@ test("search, communities, individual posts and partial threads use only fixed e
     Response.json(monid(post)), Response.json({ rows: [post] }),
     Response.json({ rows: [{ parent: "abc", text: "One" }], data: { meta: { partial: true } } }));
   const search = await querySource(question("monid", "reddit", "books"));
-  assert.deepEqual(seen[0].body.input.body, { query: "books", limit: 10 });
+  assert.deepEqual(seen[0].body.input.body, { query: "books", limit: 25 });
   assert.equal(search.items[0].text, undefined);
   assert.match(search.notes!.join(" "), /no body/);
   await querySource(question("monid", "community", "/r/example"));
@@ -170,7 +170,9 @@ test("HTTP errors, refusals, private provider messages and malformed answers sta
   await assert.rejects(querySource(search), /2 MiB/);
   await assert.rejects(querySource(search), /refusal/);
   await assert.rejects(querySource(post), /did not complete/);
-  assert.deepEqual((await querySource(post)).items, []);
+  const empty = await querySource(post);
+  assert.deepEqual(empty.items, []);
+  assert.match(empty.notes!.join(" "), /could not see/);
   await assert.rejects(querySource(post), /reported \$0.001/);
   await assert.rejects(querySource(post), /did not finish/);
   await assert.rejects(querySource(post), /HTTP 429/);
@@ -184,6 +186,14 @@ test("an accepted Monid run is checked by ID, never started again", async (t) =>
   assert.equal(seen.length, 2);
   assert.equal(seen[1].method, "GET");
   assert.equal(seen[1].url, "https://api.monid.ai/v1/runs/job-2");
+});
+
+test("an empty provider page and an hourly or daily limit are different answers", async (t) => {
+  const seen = offline(t, Response.json({ rows: [] }), new Response(null, { status: 429 }));
+  const empty = await querySource(search);
+  assert.match(empty.notes!.join(" "), /could not see/);
+  await assert.rejects(querySource(question("monid", "reddit", "books")), /429.*hour or day/);
+  assert.equal(seen.length, 2);
 });
 
 const price = (unit = "call") => Response.json({ endpoint: {
