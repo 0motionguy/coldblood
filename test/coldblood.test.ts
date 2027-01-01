@@ -12,7 +12,7 @@ import type { Worker } from "node:worker_threads";
 import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from "node:zlib";
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
-import { pace } from "../src/crawl.ts";
+import { clean, pace, walk } from "../src/crawl.ts";
 import { crew, places } from "../src/crew.ts";
 import { ENGINES } from "../src/engine.ts";
 import { isCheck, isWall } from "../src/look.ts";
@@ -888,6 +888,33 @@ test("a full crawl stops waiting for sitemaps, and repeated entries in an index 
     own.closeAllConnections();
     own.close();
   }
+});
+
+test("a crawl compares document addresses without fragments and keeps distinct query values", () => {
+  for (const suffix of ["", "/", "/?", "?#top", "#?more", "/#x", "?utm_source=y#x", "?ref=a"]) {
+    assert.equal(clean(at + "/chapter" + suffix), at + "/chapter");
+  }
+  assert.equal(clean(at + "/chapter?ref=a&n=1&n=2#part"), at + "/chapter?n=1&n=2");
+  assert.equal(clean(at + "/chapter%23two#part"), at + "/chapter%23two");
+});
+
+test("a file or agent crawl reports the same pages and remaining work without retaining the results", async () => {
+  const url = at + "/chain/1",
+    o = { private: true, browser: "never", depth: 20, max: 6 } as const,
+    { pages, ...summary } = await crawl(url, o),
+    got: string[] = [];
+  const result = await walk(url, {
+    ...o,
+    onPage(page, count) {
+      assert.equal(count, got.push(page.markdown));
+    },
+  });
+  assert.deepEqual(got, pages.map((p) => p.markdown));
+  assert.equal(summary.left, 1);
+  assert.deepEqual(result, { count: pages.length, ...summary });
+  const closed = await walk(at + "/secret/a", o);
+  assert.equal(closed.count, 0);
+  assert.match(closed.stopped!, /robots/);
 });
 
 test("a longer crawl reads on other threads what it would read itself: each page of a chain is found only through the one before", async () => {

@@ -1,7 +1,6 @@
 // A whole website, page by page: from its sitemap and its links, obeying robots.txt, as many requests at once as the site answers without getting slower, and waiting when it asks for it.
 import { crew, pdfAside } from "./crew.ts";
 import { decode, get, Problem, webAddress } from "./net.ts";
-import type { Link } from "./page.ts";
 import { read, type ReadOptions, type Result } from "./read.ts";
 import { delayOf, listed, mayRead, parseRobots, type Robots } from "./robots.ts";
 import { NAME } from "./version.ts";
@@ -43,8 +42,16 @@ const sleep = (ms: number, off?: AbortSignal) =>
 const bare = (host: string) => host.replace(/^www\./, "");
 /** One address for one page: without its fragment, campaign marks and closing slash. */
 export function clean(url: string): string {
-  const u = new URL(url),
-    keep = [...u.searchParams].filter(([k]) => !/^(?:utm_|fbclid$|gclid$|msclkid$|mc_|ref$)/i.test(k));
+  return cleaned(new URL(url));
+}
+
+function cleaned(u: URL): string {
+  if (!u.search) {
+    const hash = u.href.indexOf("#"),
+      path = hash < 0 ? u.href : u.href.slice(0, hash);
+    return path.replace(/\?$/, "").replace(/\/$/, "");
+  }
+  const keep = [...u.searchParams].filter(([k]) => !/^(?:utm_|fbclid$|gclid$|msclkid$|mc_|ref$)/i.test(k));
   u.hash = "";
   u.search = keep.length ? String(new URLSearchParams(keep)) : "";
   return u.href.replace(/\/$/, "");
@@ -125,10 +132,24 @@ export function pace(most: number) {
 }
 
 export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl> {
+  const pages: Result[] = [],
+    { count, ...summary } = await walk(start, {
+      ...o,
+      onPage(page, n) {
+        pages.push(page);
+        o.onPage?.(page, n);
+      },
+    });
+  return { pages, ...summary };
+}
+
+type Summary = Omit<Crawl, "pages"> & { count: number };
+/** Files and agents take one page at a time. Keep its text for exact duplicate detection. */
+export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
   const first = webAddress(start),
     max = o.max ?? 200,
     deep = o.depth ?? 3,
-    out: Crawl = { pages: [], skipped: [] };
+    out: Summary = { count: 0, skipped: [] };
   const off = () => void (out.stopped ??= typeof o.signal?.reason === "string" ? o.signal.reason : "it was called off");
   if (o.signal?.aborted) return (off(), out);
   let robots = await robotsOf(first.origin, o),
@@ -146,18 +167,22 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     (!o.include?.length || o.include.some((x) => u.pathname.includes(x))) &&
     !o.exclude?.some((x) => u.pathname.includes(x));
   const line: { url: string; depth: number }[] = [];
-  let next = 0,
+  let root = first.origin,
+    next = 0,
     asked = 0,
     paused = 0,
     mapped = Promise.resolve();
   const add = (url: string, depth: number, always = false) => {
+    if (seen.size > 20_000) return;
     const u = URL.parse(url);
     if (!u || !/^https?:$/.test(u.protocol) || (!always && !wanted(u))) return;
-    const c = clean(u.href);
-    if (seen.has(c) || seen.size > 20_000) return;
+    const href = u.href,
+      path = u.pathname + u.search,
+      c = cleaned(u);
+    if (seen.has(c)) return;
     seen.add(c);
-    if (!mayRead(robots, NAME, u.pathname + u.search)) out.skipped.push({ url: c, why: "robots.txt says no" });
-    else line.push({ url: u.href, depth });
+    if (!mayRead(robots, NAME, path)) out.skipped.push({ url: c, why: "robots.txt says no" });
+    else line.push({ url: href, depth });
   };
   add(first.href, 0, true);
   if (!line.length) return { ...out, stopped: "robots.txt does not allow this page" };
@@ -202,18 +227,19 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
         paused = Math.max(paused, Date.now() + Math.min(p.waitMs ?? 15_000, 60_000)); // one pause for all of them, as long as the site wants, and one more try
       }
     }
-    if (!page || o.signal?.aborted || out.pages.length >= max) return;
-    const to = clean(page.url),
-      host = bare(new URL(page.url).hostname);
-    if (to !== clean(url)) {
+    if (!page || o.signal?.aborted || out.count >= max) return;
+    const to = page.url !== url ? clean(page.url) : undefined;
+    if (to !== undefined && to !== clean(url)) {
+      const final = new URL(page.url),
+        host = bare(final.hostname);
       if (seen.has(to)) return;
       seen.add(to);
       if (host !== site) {
         if (depth) return void out.skipped.push({ url, why: "leads to another site" });
         site = host; // the first address only leads there: that is the site
-        robots = await robotsOf(new URL(page.url).origin, o);
+        robots = await robotsOf(final.origin, o);
         if (o.signal?.aborted) return;
-        if (!mayRead(robots, NAME, new URL(page.url).pathname)) {
+        if (!mayRead(robots, NAME, final.pathname)) {
           out.stopped = "robots.txt does not allow this page";
           return;
         }
@@ -221,26 +247,28 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     }
     if (page.markdown && texts.has(page.markdown)) return void out.skipped.push({ url, why: "the same text as another page" });
     texts.add(page.markdown);
-    out.pages.push(page);
-    if (out.pages.length >= max) maps.abort();
-    o.onPage?.(page, out.pages.length);
+    if (!depth) root = new URL(page.url).origin;
+    if (++out.count >= max) maps.abort();
+    o.onPage?.(page, out.count);
     if (depth < deep) {
       if (depth) await mapped; // (what the site lists itself comes before what is found two links away)
-      for (const { url: to } of page.links as Link[])
-        if (!known.has(to)) {
-          // most links of a page stand on every other one as well
-          known.add(to);
-          add(to, depth + 1);
-        }
+      for (const { url: to } of page.links) {
+        if (seen.size > 20_000) break;
+        const hash = to.indexOf("#"),
+          key = hash < 0 ? to : to.slice(0, hash);
+        if (known.has(key)) continue;
+        if (known.size < 20_000) known.add(key);
+        add(to, depth + 1);
+      }
     }
   };
 
   try {
     await one(line[asked++], () => {});
-    let mapping = deep > 0 && first.pathname === "/" && out.pages.length > 0 && out.pages.length < max && !out.stopped;
+    let mapping = deep > 0 && first.pathname === "/" && out.count > 0 && out.count < max && !out.stopped;
     if (mapping) {
       const signal = o.signal ? AbortSignal.any([o.signal, maps.signal]) : maps.signal;
-      mapped = sitemap(new URL(out.pages[0].url).origin, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
+      mapped = sitemap(root, robots.sitemaps, max * 3, { private: o.private, signal }).then((urls) => {
         if (signal.aborted) return;
         for (const url of urls) add(url, 1);
       });
@@ -251,7 +279,7 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
       let busy = 0,
         open = 0;
       const go = () => {
-        while (!out.stopped && busy < speed.room && open < speed.room + 6 && asked < line.length && out.pages.length + open < max) {
+        while (!out.stopped && busy < speed.room && open < speed.room + 6 && asked < line.length && out.count + open < max) {
           let waits = true;
           const come = () => {
             if (waits) {
@@ -284,6 +312,6 @@ export async function crawl(start: string, o: CrawlOptions = {}): Promise<Crawl>
     hands.close();
     o.signal?.removeEventListener("abort", off); // what is over cannot be called off any more
   }
-  if (!out.stopped && out.pages.length >= max && asked < line.length) out.left = line.length - asked;
+  if (!out.stopped && out.count >= max && asked < line.length) out.left = line.length - asked;
   return out;
 }
