@@ -246,6 +246,11 @@ export async function walk(start: string, o: CrawlOptions): Promise<Summary> {
       }
     }
     if (page.markdown && texts.has(page.markdown)) return void out.skipped.push({ url, why: "the same text as another page" });
+    // The first link found may point to any section of the document. A browser can use the fragment to choose the view.
+    if (depth && page.via === "plain") {
+      const hash = page.url.indexOf("#");
+      if (hash >= 0) page.url = page.url.slice(0, hash);
+    }
     texts.add(page.markdown);
     if (!depth) root = new URL(page.url).origin;
     if (++out.count >= max) maps.abort();
