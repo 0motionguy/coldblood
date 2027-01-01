@@ -78,7 +78,7 @@ const headOf = (r: Result) =>
     ...r.notes.map((n) => `Note: ${n}.`),
   ].join("\n");
 /** A part of a text. (A letter beyond U+FFFF takes two places and stays whole.) */
-function cut(md: string, from: number, most: number, how: string): string {
+function cut(md: string, from: number, most: number, how: string, flags = ""): string {
   const inside = (at: number) => at > 0 && /[\udc00-\udfff]/.test(md[at] ?? "") && /[\ud800-\udbff]/.test(md[at - 1]);
   if (inside(from)) from--;
   let to = Math.min(md.length, from + most);
@@ -86,7 +86,7 @@ function cut(md: string, from: number, most: number, how: string): string {
   const part = md.slice(from, to),
     left = md.length - to;
   if (from <= 0 && !left) return md || "(no text)";
-  return `${part || "(nothing here: the text is shorter)"}${left > 0 ? `\n\n[${left} more letters: ${how} with from=${to}]` : ""}`;
+  return `${part || "(nothing here: the text is shorter)"}${left > 0 ? `\n\n[${left} more letters: ${how} with from=${to}${flags}]` : ""}`;
 }
 
 /** A crawl that goes on while the agent reads what came first: kept under a word of its own until all of it is told, or nobody asked for ten minutes. */
@@ -116,6 +116,7 @@ function drop(word: string): void {
   runs.delete(word);
 }
 function begun(a: Args, o: Around, here: Here): Run {
+  const flags = `${a.links === false ? " links=false" : ""}${a.sharp ? " sharp=true" : ""}${a.foot ? " foot=true" : ""}`;
   const run: Run = {
     texts: [],
     unread: 0,
@@ -140,7 +141,7 @@ function begun(a: Args, o: Around, here: Here): Run {
       const head = `---\n${headOf(p)}\n\n`,
         body = a.links === false ? unlinked(p.markdown) : p.markdown,
         room = here.goesOn ? Math.max(1, here.letters - head.length - 256) : Infinity,
-        text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page");
+        text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page", flags);
       run.texts.push(text);
       run.unread += text.length;
       run.at = p.url;
@@ -174,17 +175,19 @@ async function told(run: Run, word: string | undefined, o: Around, here: Here): 
     late = AbortSignal.timeout(here.soonMs),
     full = () => here.goesOn && (late.aborted || run.unread >= here.letters);
   // time is up: the rest comes with the next question, or, where none can follow, the crawl ends with what it has
-  AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]).addEventListener(
-    "abort",
-    () => {
-      if (!here.goesOn) run.stop.abort("there is no more time for one question");
-      run.news();
-    },
-    { once: true },
-  );
-  while (!run.over && !run.broke && !o.signal?.aborted && !full()) {
-    o.tell?.(run.texts.length, run.max, run.at);
-    await new Promise<void>((done) => (run.news = done));
+  const until = o.signal ? AbortSignal.any([late, o.signal]) : late;
+  const wake = () => {
+    if (!here.goesOn) run.stop.abort("there is no more time for one question");
+    run.news();
+  };
+  until.addEventListener("abort", wake, { once: true });
+  try {
+    while (!run.over && !run.broke && !o.signal?.aborted && !full()) {
+      o.tell?.(run.texts.length, run.max, run.at);
+      await new Promise<void>((done) => (run.news = done));
+    }
+  } finally {
+    until.removeEventListener("abort", wake);
   }
   if (o.signal?.aborted) {
     if (!word) run.stop.abort(); // nobody knows a word for it; one that has a word keeps what it has for the next question
@@ -197,7 +200,7 @@ async function told(run: Run, word: string | undefined, o: Around, here: Here): 
     run.told < run.texts.length && (run.told === first || room >= run.texts[run.told].length);
     run.told++
   ) {
-    room -= run.texts[run.told].length;
+    room -= run.texts[run.told].length + 2; // blank line between pages
     run.unread -= run.texts[run.told].length;
   }
   const c = run.over,

@@ -1,12 +1,13 @@
 // What an agent meets: the standard of 28 July 2026 and the ones before it, arguments as models write them, answers that fit and come in time. Everything offline.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
+import { promisify } from "node:util";
 import { closeConnections, read } from "../src/index.ts";
 import { answer, type Around } from "../src/mcp.ts";
-import { unlinked } from "../src/page.ts";
+import { unlinked, type PageOptions } from "../src/page.ts";
 
 const SPACE = "io.modelcontextprotocol/",
   NEW = "2026-07-28";
@@ -207,6 +208,34 @@ test("read_page and crawl_site use the library's article, contact and link optio
       assert.ok(many.text.endsWith("\n\n" + want));
     }
   }
+});
+
+test("a piped read and a crawl agree with the library and the agent, including every page option", async () => {
+  const url = at + "/options",
+    options: Required<PageOptions> = { sharp: true, foot: true },
+    args = { url, ...options },
+    flags = Object.keys(options).map((key) => "--" + key),
+    cli = async (...argv: string[]) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        "--no-warnings", "src/cli.ts", ...argv, "--private", "--no-browser", ...flags,
+      ]);
+      return stdout.trimEnd();
+    };
+  const { ms, ...page } = await read(url, { private: true, browser: "never", ...options });
+  for (const crawl of [false, true]) {
+    const argv = crawl ? ["crawl", url, "--depth", "0"] : [url],
+      raw = await cli(...argv, "--json"),
+      result = JSON.parse(raw);
+    assert.equal(raw, JSON.stringify(result));
+    if (crawl) assert.equal(result.pages.length, 1);
+    const { ms, ...fromFile } = crawl ? result.pages[0] : result;
+    assert.deepEqual(fromFile, page);
+    const agent = crawl ? await use("crawl_site", { ...args, depth: 0 }) : await use("read_page", args);
+    assert.ok(!agent.wrong && agent.text.endsWith("\n\n" + page.markdown));
+  }
+  assert.equal(await cli(url, "--no-links"), unlinked(page.markdown).trimEnd());
+  const part = await use("crawl_site", { ...args, depth: 0, links: false, max_chars_per_page: 200 });
+  assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true/);
 });
 
 test("a continuation reuses only the matching reading and the cache evicts old pages", async () => {

@@ -1,6 +1,6 @@
 // Word, Excel, PowerPoint, OpenDocument, RTF, books and tables as text. Offline: small files made here, part by part, and a website of our own that hands them out.
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -257,6 +257,23 @@ test("what is none of these is left to the others; a damaged file says so, and n
     }
   }
   assert.ok(texts > 50, `${texts} still gave a text`);
+});
+
+test("a single wide spreadsheet row fills the document budget without splitting a character", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "coldblood-wide-")),
+    file = join(dir, "wide.xlsx"),
+    label = "🧊".repeat(5_000),
+    row = '<c t="s"><v>0</v></c>'.repeat(402);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(file, zip({
+    ...workbook,
+    "xl/sharedStrings.xml": `${X}<sst ${S}><si><t>${label}</t></si></sst>`,
+    "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData><row>${row}</row></sheetData></worksheet>`,
+  }));
+  const { markdown, notes } = await read(file);
+  assert.ok(markdown.length === 3_999_999 || markdown.length === 4_000_000, String(markdown.length));
+  assert.ok(markdown.isWellFormed());
+  assert.ok(notes.some((note) => note.includes(`first ${markdown.length.toLocaleString("en-US")} of`)));
 });
 
 test("from the disk, from a website and on a crawl it is read like a page", async () => {
