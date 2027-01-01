@@ -1,4 +1,4 @@
-/// The way in from JavaScript (src/office.ts): one file in, its Markdown out. Sealed: no files, no network, no clock. Everything else in this folder is the
+/// The way in from JavaScript (src/office.ts): one file in, its Markdown out. Sealed: no files, no network, no clock. Apart from feed.blood the other files are the
 /// office part of bloodparse (https://github.com/doug-andrade/bloodparse, Apache-2.0), unchanged; see NOTICE.
 namespace bloodparse;
 
@@ -18,7 +18,8 @@ priv struct OfficeText {
 pub fn office_open(data: [u8], kind: u32) -> u64 {
     let all = std.bytes.Bytes.new()
     try {
-        if kind == 3 { read_epub(data, mut all)? } else {
+        if kind == 4 { read_feed(data, mut all)? }
+        else if kind == 3 { read_epub(data, mut all)? } else {
             let options = OfficeOptions { max_pages: 5000 }
             return document_text(if kind == 0 { read_office(data, options)? } else { read_delimited(data, kind == 2, options)? })
         }
@@ -106,7 +107,7 @@ priv fn read_epub(d: [u8], mut all: std.bytes.Bytes) fails { OfficeError } {
         }
     }
     all.push_byte('+')
-    push_book_text(mut all, title)
+    push_field_text(mut all, title)
     let some = false
     for id in line {
         let .Some(href) = places.get_cloned(id) else { continue }
@@ -116,14 +117,14 @@ priv fn read_epub(d: [u8], mut all: std.bytes.Bytes) fails { OfficeError } {
         let .Some(chapter) = z.read_xml(d, name)? else { continue }
         if all.len() + 1 + chapter.len() > MOST_BOOK { fail .TooLarge("the book has more than ${MOST_BOOK >> 20} MB of text") }
         all.push_byte(0)
-        push_book_text(mut all, chapter)
+        push_field_text(mut all, chapter)
         some = true
     }
     if !some { fail .Unreadable("no chapter of the book can be read") }
 }
 
-/// A zero separates chapters. Strip any in the text only after converting UTF-16 to UTF-8.
-priv fn push_book_text(mut all: std.bytes.Bytes, text: [u8]) {
+/// A zero separates chapters and feed fields. Strip any in the text after converting to UTF-8.
+fn push_field_text(mut all: std.bytes.Bytes, text: [u8]) {
     let from: u64 = 0
     while from < text.len() {
         let to = find_byte(text, from, 0)

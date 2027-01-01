@@ -69,7 +69,7 @@ const toolsOf = (here: Here): Tool[] => [
   {
     name: "read_page",
     title: "Read a web page or document",
-    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
+    description: `Read a URL as Markdown with tables, code and numbers. Supports HTML, RSS, Atom, scanned PDFs, Office files, EPUB, CSV and images.${here.browser ? " Scripts can run in the browser on this computer." : ""} Continue with \`from\` and the same options.`,
     fields: {
       url: str("Page or document URL"),
       from: { type: "integer", description: "Starting character offset", default: 0, minimum: 0 },
