@@ -10,7 +10,6 @@ import { seen, type Seen } from "./seen.ts";
 
 const AT_HOME = 8,
   HAND = import.meta.url.endsWith(".ts") ? "./hand.ts" : "./hand.js";
-const FIRST = `<!doctype html><html lang="en"><head><title>A page</title><meta name="description" content="Words"><link rel="canonical" href="/a"></head><body><nav><ul><li><a href="/b">B</a></li><li><a href="/c">C</a></li></ul></nav><main><article><h1>A page</h1><p>${"It has <em>words</em> and <a href='/d?x=1&amp;y=2'>links</a>, and <code>a &lt; b</code>. ".repeat(6)}</p><h2 id="x">More</h2><ul><li>one</li><li>two</li></ul><pre><code class="language-js">let a = 1;</code></pre><table><tr><th>Name</th><th>Number</th></tr><tr><td>one</td><td>1</td></tr><tr><td>two</td><td>2</td></tr></table><p><img src="/e.png" alt="A picture">${" And a last line.".repeat(8)}</p></article></main><footer>© Somebody</footer></body></html>`;
 type Hand = { w: Worker; has: Map<number, { done: (s: Seen) => void; no: (e: Error) => void }> };
 const hands: Hand[] = [];
 let crews = 0,
@@ -189,11 +188,6 @@ export function crew(most = Math.max(1, Math.min(8, availableParallelism() - 1))
   let pages = 0;
   crews++;
   return {
-    /** Three threads start now, for a crawl that will need them, and read a page of ours: what an engine does for the first time it has to be compiled for, and that is over when the site's first page comes. */
-    ready(): void {
-      while (hands.length < Math.min(3, most))
-        hire().w.postMessage({ id: 0, html: FIRST, url: "https://page.example/", status: 200, o: {} });
-    },
     async see(html: string | Uint8Array, url: string, status: number, o: PageOptions): Promise<Seen> {
       if (++pages <= AT_HOME && !hands.length) return seen(html, url, status, o);
       const id = ++last,

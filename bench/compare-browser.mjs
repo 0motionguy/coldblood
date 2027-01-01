@@ -63,7 +63,7 @@ async function run(dir,label){
     const c=crew(1), start=at();
     let same=0;
     try {
-      c.ready();
+      c.ready?.();
       for(let i=0;i<25;i++) if(isDeepStrictEqual(await c.see(doc,base+'/',200,options),expected)) same++;
       show('foot',{ms:Math.round(at()-start),same,starts,errors,contact:expected.page.markdown.includes('station@example.org')});
     } finally { c.close(); }

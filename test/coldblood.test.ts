@@ -810,9 +810,10 @@ test("one worker can alternate ordinary pages, contacts and the sharper reading"
   };
   process.on("worker", started);
   try {
-    readers.ready();
+    const url = at + "/station";
+    for (let i = 0; i < 8; i++) await readers.see(STATION, url, 200, {});
+    assert.equal(starts, 0);
     for (const o of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
-      const url = at + "/station";
       assert.deepEqual(await readers.see(STATION, url, 200, o), seen(STATION, url, 200, o));
     }
     assert.deepEqual(errors, []);
