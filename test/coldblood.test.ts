@@ -8,10 +8,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import type { Worker } from "node:worker_threads";
 import { brotliCompressSync, brotliDecompressSync, deflateSync, gzipSync } from "node:zlib";
 import { closeConnections, contacts, crawl, read, readPage, readPdf } from "../src/index.ts";
 import { dissect } from "../src/autopsy.ts";
 import { pace } from "../src/crawl.ts";
+import { crew } from "../src/crew.ts";
 import { ENGINES } from "../src/engine.ts";
 import { isCheck, isWall } from "../src/look.ts";
 import { answer } from "../src/mcp.ts";
@@ -795,6 +797,30 @@ test("a crawl: follows links and robots.txt, reads each page once, leaves other 
   assert.ok(performance.now() - t >= 1000, "the second it was asked to wait");
   assert.equal((await crawl(at + "/", { private: true, browser: "never", delayMs: 5, max: 2 })).pages.length, 2);
   assert.match((await crawl(at + "/secret/a", { private: true, browser: "never" })).stopped!, /robots/);
+});
+
+test("one worker can alternate ordinary pages, contacts and the sharper reading", async () => {
+  await new Promise<void>((done) => setImmediate(done)); // let the previous crawl's worker events through
+  const readers = crew(1),
+    errors: Error[] = [];
+  let starts = 0;
+  const started = (worker: Worker) => {
+    starts++;
+    worker.on("error", (e: Error) => errors.push(e));
+  };
+  process.on("worker", started);
+  try {
+    readers.ready();
+    for (const o of [{}, { foot: true }, { sharp: true }, { foot: true, sharp: true }]) {
+      const url = at + "/station";
+      assert.deepEqual(await readers.see(STATION, url, 200, o), seen(STATION, url, 200, o));
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(starts, 1);
+  } finally {
+    process.off("worker", started);
+    readers.close();
+  }
 });
 
 test("a longer crawl reads on other threads what it would read itself: each page of a chain is found only through the one before", async () => {

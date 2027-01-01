@@ -16,17 +16,23 @@ const hands: Hand[] = [];
 let crews = 0,
   last = 0;
 function hire(): Hand {
-  const w = new Worker(new URL(HAND, import.meta.url), { workerData: { coldblood: compiled("page"), judge: compiled("judge") } }),
+  const w = new Worker(new URL(HAND, import.meta.url), {
+      workerData: { coldblood: compiled("page"), judge: compiled("judge"), site: compiled("site") },
+    }),
     hand: Hand = { w, has: new Map() };
   w.on("message", ({ id, said }: { id: number; said: Seen }) => {
     hand.has.get(id)?.done(said);
     hand.has.delete(id);
     if (!hand.has.size) w.unref(); // an idle one keeps no program from ending
   });
-  w.on("error", (e: Error) => {
-    hands.splice(hands.indexOf(hand), 1);
+  const gone = (e: Error) => {
+    const i = hands.indexOf(hand);
+    if (i >= 0) hands.splice(i, 1);
     for (const x of hand.has.values()) x.no(e);
-  });
+    hand.has.clear();
+  };
+  w.once("error", gone);
+  w.once("exit", () => gone(new Error("the page reader ended")));
   w.unref(); // (until it has something to do)
   hands.push(hand);
   return hand;
