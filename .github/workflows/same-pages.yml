@@ -1,0 +1,21 @@
+name: the same saved pages
+# Main and this branch read the 2,008 saved pages of a public benchmark (WCXB): what is answered differently?
+on:
+  workflow_dispatch:
+  push: { branches: [same-pages] }
+permissions: { contents: read }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: newer }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: older, ref: afb0dfe095cc7ce04561096769b3b3b0f21e01bc }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: |
+          git init -q pages && cd pages && git fetch -q --depth 1 https://github.com/Murrough-Foley/web-content-extraction-benchmark.git c039d5ee9f5a3a984a0e167e63aacd04e76e78a9 && git checkout -q FETCH_HEAD
+      - run: node --no-warnings newer/bench/same-pages.mjs older newer pages | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
