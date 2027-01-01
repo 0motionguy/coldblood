@@ -146,13 +146,14 @@ export function hands({ data, root, inks, quiet, say }) {
     g.stroke();
     g.restore();
   }
-  function text(words, x, y, colour, align = "left") {
+  /** `behind`: something of the lane stands there. */
+  function text(words, x, y, colour, align = "left", behind = align === "right") {
     g.textAlign = align;
     const w = g.measureText(words).width,
       tall = boxes[0][3] * 0.44,
       left = align === "left" ? x : x - w;
     g.fillStyle = inks.veil;
-    g.fillRect(left - 4, y - tall, w + 8, 2 * tall);
+    if (behind || lines) g.fillRect(left - 4, y - tall, w + 8, 2 * tall);
     g.fillStyle = colour;
     g.fillText(words, x, y + 0.5);
   }
@@ -218,7 +219,7 @@ export function hands({ data, root, inks, quiet, say }) {
           says = on < 0 || t < when + Math.max(ms / 1000, 0.9) ? what : "thinks",
           room = right - x - 12,
           short = fitted(g, says, room);
-        if (short && (short === says || room > 190)) text(short, x + 12, y, says === "thinks" ? inks.thaw : inks.ice);
+        if (short && (short === says || room > 190)) text(short, x + 12, y, says === "thinks" ? inks.thaw : inks.ice, "left", over);
         else text(fitted(g, says, x - at(i, 0) - 24), x - 12, y, says === "thinks" ? inks.thaw : inks.ice, "right");
       }
     });

@@ -342,6 +342,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .clock b { justify-self: start; }
   .clock span { grid-column: 1 / -1; grid-row: 3; min-width: 0; margin-top: calc(-0.5 * var(--space-1)); text-align: start; }
   .field li { grid-template-columns: auto 1fr auto auto; row-gap: 0.25rem; }
+  .field strong { white-space: nowrap; }
   .field i { grid-row: 2; grid-column: 1 / -1; }
   .field li > :is(strong, span, b, time) { position: relative; z-index: 1; text-shadow: 0 0 0.25rem var(--color-black), 0 0 0.75rem var(--color-black); } /* (the thread and the vessel pass behind the words) */
   .op { grid-template-columns: 3.5rem repeat(3, minmax(0, 1fr)); align-items: baseline; row-gap: 0; column-gap: var(--space-2); min-height: 0; }
@@ -385,6 +386,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   :is(#hands, #speed, #race) { --text-head: clamp(3.5rem, min(8.4vw, 13.5svh), 9.5rem); padding-top: 4.875rem; }
   :is(#hands, #race) .wide { gap: 0.625rem; }
   .field { gap: 0.25rem; }
+  .field li { line-height: 1.5; }
   .field li > b { font-size: 1.5rem; }
   .field .us > b { font-size: 2.25rem; }
   .which { padding-block: 0; }
