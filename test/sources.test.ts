@@ -47,7 +47,9 @@ test("sources are absent by default, including when credentials exist, and canno
   const args = { source: "treg", job: "web", subject: "ice" };
   assert.ok((await call(args, {})).error);
   assert.ok((await call(args, { sources: ["monid"] })).result.isError);
-  assert.ok((await call({ ...args, paid: true }, { sources: ["treg"] })).error);
+  const extra = (await call({ ...args, paid: true }, { sources: ["treg"] })).result;
+  assert.equal(extra.isError, true);
+  assert.match(extra.content[0].text, /knows no .*paid/);
   assert.equal(seen.length, 0);
 });
 
@@ -74,7 +76,7 @@ test("a free post question sends only its canonical address and preserves distin
 test("saved, library, CLI and agent answers carry the same facts, including text-only agents", async (t) => {
   const seen = offline(t, Response.json(comments));
   const q = question("monid", "comments", thread);
-  const { saved, ...expected } = savedSource(q, JSON.stringify(comments));
+  const { saved, ...expected } = JSON.parse(JSON.stringify(savedSource(q, JSON.stringify(comments))));
   assert.equal(saved, true);
   const folder = mkdtempSync(join(tmpdir(), "source-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
