@@ -478,6 +478,7 @@ footer a { display: inline-flex; align-items: center; min-height: 2.75rem; text-
   .races .all svg { width: 1.5rem; height: 1.5rem; }
   .which { margin-bottom: -0.375rem; }
   #race .wide { gap: 0.5rem; }
+  #race { padding-bottom: 0.25rem; }
 }
 @media (max-height: 44rem) and (min-width: 62.01rem) {
   #cold .low { gap: 0.625rem; }
