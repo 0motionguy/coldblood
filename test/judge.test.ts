@@ -20,6 +20,15 @@ const facts = factsOf(
   40_000,
 );
 
+test("sharp reads a fenced example containing other fences as a single block", () => {
+  for (const code of ["````md\n```js\n\nx\n```\n\ny\n````", "~~~\n```\n\nx\n~~~text\n\ny\n   ~~~~ \t"]) {
+    const { rows, blocks } = traitsOf(code + "\nafter", "", facts);
+    assert.equal(blocks, 2);
+    assert.equal(rows[71], code.length);
+    assert.equal(rows[73 + 70], code.length + 1);
+  }
+});
+
 test("what a page says of itself becomes eleven numbers; an offer in a menu does not make a page one of a shop's goods", () => {
   assert.deepEqual([...facts], [40, 6, 3, 1, 0, 0, 0, 0, 0, 2, 0]);
   assert.deepEqual(
