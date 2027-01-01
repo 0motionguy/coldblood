@@ -2,6 +2,7 @@ name: test
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch: # (a branch of one's own, before anybody is asked to look at it)
 permissions: { contents: read }
 concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 
@@ -61,3 +62,7 @@ jobs:
             console.log(`${name}.wasm\n  kept   ${kept}\n  built  ${built}`);
             process.exit(kept === built ? 0 : 1);
           ' ${{ matrix.name }}
+      - name: The file that this source gives, for whoever changed it
+        if: ${{ failure() && hashFiles('built/*.wasm.br') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ matrix.name }}.wasm.br", path: "built/${{ matrix.name }}.wasm.br", retention-days: 5 }

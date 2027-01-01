@@ -27,7 +27,7 @@ They are written in [Blood](https://blood-lang.org) and stand in `engine/`, one 
 docker build -f engine/page/Dockerfile -o wasm engine
 ```
 
-The files in `wasm/` are what these sources give, byte for byte; a check on GitHub builds them anew with every change. A change to how pages are read comes with the count before and after on the 511 test pages ([`bench/`](bench/) says how): it may not lose a page.
+The files in `wasm/` are what these sources give, byte for byte; a check on GitHub builds them anew with every change. Without Docker, change the source alone: that check then fails and hands you the file that belongs to it (at the foot of its page, under "Artifacts"). A change to how pages are read comes with the count before and after on the 511 test pages ([`bench/`](bench/) says how): it may not lose a page.
 
 ## What a change needs
 
