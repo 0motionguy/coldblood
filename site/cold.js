@@ -965,7 +965,7 @@ function sides() {
 const autopsies = await early[1],
   SAYS = [
     $("#finds-says").textContent,
-    "what its programs talk to, carry and keep. The page is opened once, no address found is tried. In fifteen sites: 385 addresses for data, LinkFinder 312.",
+    "what its programs talk to, carry and keep. The page is opened once, no address found is tried. In a test over fifteen tech sites it found 385 addresses for data, LinkFinder 312.",
   ];
 let deep = 0,
   drills,
