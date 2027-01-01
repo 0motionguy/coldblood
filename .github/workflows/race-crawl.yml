@@ -18,10 +18,12 @@ jobs:
         with: { node-version: "22" }
       - name: Coldblood
         run: npm ci --ignore-scripts && npm run build
-      - name: Coldblood as it was in the race before
+      - name: Coldblood's branches, each built by itself
         run: |
-          git fetch -q --depth 1 origin d9a43c886190d160d00f267b75b395b426717de1 && git worktree add -q /tmp/before FETCH_HEAD && cd /tmp/before && npm ci --ignore-scripts && npm run build
-          mkdir "$GITHUB_WORKSPACE/bench/race-crawl/before" && cp -r dist wasm package.json "$GITHUB_WORKSPACE/bench/race-crawl/before/"
+          for v in main:e5097bd31c6181a34ab1aab633dc43b8a4a807c9 links:fadac77a616854d903af1fc6f6c58f824f526b1b reads:92cf2f22d7448f13dac2e6d1e50080ea17d5bcfc; do n=${v%%:*}
+            git fetch -q --depth 1 origin ${v#*:} && git worktree add -q /tmp/$n FETCH_HEAD && (cd /tmp/$n && npm ci --silent --ignore-scripts && npm run --silent build)
+            mkdir -p bench/race-crawl/v/$n && cp -r /tmp/$n/dist /tmp/$n/wasm /tmp/$n/package.json bench/race-crawl/v/$n/
+          done
       - name: The others
         shell: bash # (with pipefail)
         run: docker build --progress=plain -t race bench/race-crawl 2>&1 | grep -vE "^#[0-9]+ [0-9.]+ *$" | tail -n 120
@@ -31,7 +33,7 @@ jobs:
           echo "3a3eb2b6e9c795d7b0b4500c651ea6a5de20975882dcdf37f8575ac70549dfb5  docs.zip" | sha256sum -c -
           unzip -q docs.zip -d docs && ls docs
       - name: The race
-        run: bash bench/race-crawl/race.sh docs/* 7 rows.jsonl coldblood coldblood-before firecrawl-blood spider
+        run: bash bench/race-crawl/race.sh docs/* 11 rows.jsonl coldblood v-main v-links v-reads
       - name: The count
         if: always()
         run: node bench/race-crawl/count.mjs rows.jsonl docs/* race-crawl.json | tee -a "$GITHUB_STEP_SUMMARY"

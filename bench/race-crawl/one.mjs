@@ -15,7 +15,7 @@ const [name, url, pages, at, most = "300", judge] = process.argv.slice(2),
 mkdirSync(OUT, { recursive: true });
 const WAYS = {
   coldblood: ["node", "/coldblood/dist/cli.js", "crawl", url, "--max", pages, "--depth", "50", "--private", "--no-browser", "--out", OUT, ...own("--at-once")],
-  "coldblood-before": ["node", "/race/before/dist/cli.js", "crawl", url, "--max", pages, "--depth", "50", "--private", "--no-browser", "--out", OUT, ...own("--at-once")],
+  ...Object.fromEntries(["main", "links", "reads"].map((v) => [`v-${v}`, ["node", `/race/v/${v}/dist/cli.js`, "crawl", url, "--max", pages, "--depth", "50", "--private", "--no-browser", "--out", OUT, ...own("--at-once")]])),
   "firecrawl-blood": ["fcb", "crawl", url, "--limit", pages, "--max-depth", "50", "--out", OUT, ...own("--concurrency")],
   spider: py("with_spider.py"),
   katana: ["katana", "-u", url, "-d", "50", "-fs", "fqdn", "-sr", "-srd", OUT, "-duc", "-silent", ...own("-c"), ...(at === "0" ? [] : ["-rl", "100000"])],
