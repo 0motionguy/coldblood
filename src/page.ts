@@ -96,6 +96,11 @@ const words = (html: string | Uint8Array, url: string): Page => {
   return { url, title, markdown: text, links: [], meta: {}, data: [], kind: "words" };
 };
 
+const withoutFragment = (url: string) => {
+  const hash = url.indexOf("#");
+  return hash < 0 ? url : url.slice(0, hash);
+};
+
 function finished(
   html: string | Uint8Array,
   url: string,
@@ -107,14 +112,22 @@ function finished(
     ({ page, left, hidden, letters, size } = pageTold<Page>(html, absolute(base, url) ?? url, { ...how, settled: true, work }));
   const from = page.url; // where its links start: at its own address, or at the one it names in <base>
   if (left & LEFT.LINKS) {
-    const seen = new Set<string>(),
-      pages = new Set<string>();
+    let seen = new Set<string>(),
+      byPage = false;
     page.links = page.links.filter((l) => {
-      const to = l.url[0] === "\0" ? absolute(l.url.slice(1), from) : l.url,
-        at = to?.split("#", 1)[0];
-      if (!to || seen.has(to) || (seen.size >= 1000 && pages.has(at!))) return false; // (from a thousand on, only those to a page that is not among them)
-      seen.add((l.url = to));
-      pages.add(at!);
+      const to = l.url[0] === "\0" ? absolute(l.url.slice(1), from) : l.url;
+      if (!to) return false;
+      // After a thousand distinct links, we only need to know which pages they lead to.
+      if (!byPage && seen.size === 1000) {
+        const pages = new Set<string>();
+        for (const url of seen) pages.add(withoutFragment(url));
+        seen = pages;
+        byPage = true;
+      }
+      const key = byPage ? withoutFragment(to) : to;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      l.url = to;
       return true;
     });
   }
