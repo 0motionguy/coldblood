@@ -17,6 +17,9 @@ jobs:
           gh run download 53116150942 -n offline-reader-linux-amd64
           echo "807d818f27f15c24b536995487300d83286d3f23a3c72bfcc07ad04e9ad3fe1b  reader-linux-amd64.tar.gz" | sha256sum -c -
           docker load -i reader-linux-amd64.tar.gz
+          gh run download 53116446592 -n offline-reader-linux-amd64 --dir revised
+          echo "8860165f8d52d9c9acdffd64486b4d0853a59223dc54c5ec4bce74ec15fdbc10  revised/reader-linux-amd64.tar.gz" | sha256sum -c -
+          docker load -i revised/reader-linux-amd64.tar.gz
       - name: Build the library and check the documentation
         run: |
           npm ci --ignore-scripts && npm run build
@@ -26,6 +29,7 @@ jobs:
       - name: Compare saved files with one CPU, 512 MiB and no network
         run: |
           export SEAT=1
-          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-2
-          trap 'docker stop -t 20 coldblood-reader-078a && docker rm coldblood-reader-078a' EXIT
+          docker run -d --name saved-before --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=saved-before,target=/jobs coldblood-reader:offline-2
+          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-3
+          trap 'docker stop -t 20 coldblood-reader-078a && docker rm coldblood-reader-078a && docker stop -t 20 saved-before && docker rm saved-before' EXIT
           node bench/check-offline.mjs

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import "../dist/engines.js";
 import { seen } from "../dist/seen.js";
-const container = "coldblood-reader-078a";
+let container = "coldblood-reader-078a";
 const docker = (...args) => execFileSync("docker",["exec",container,...args],{encoding:"utf8"}).trim();
 const usage = () => Number(docker("cat","/sys/fs/cgroup/cpu.stat").match(/usage_usec (\d+)/)[1])/1000;
 const dir=join("docs",readdirSync("docs")[0]);
@@ -25,6 +25,7 @@ const direct=`
    console.log(JSON.stringify({id,...seen(html,url,200)}));
  }`;
 async function run(keep) {
+  container=keep===1?"saved-before":"coldblood-reader-078a";
   const t=performance.now(), u=usage();
   const args=keep?["worker/client.mjs"]:["--input-type=module","-e",direct];
   const process=spawn("docker",["exec","-i",container,"node",...args],{stdio:["pipe","pipe","inherit"]});
@@ -62,17 +63,20 @@ async function run(keep) {
   process.stdin.end();
   assert.equal((await done)[0],0);
   const wall=performance.now()-t,cpu=usage()-u;
-  console.log("OFFLINE",keep?"journal":"direct","ok",ok,"refused",refused,"changed",changed,"ack",ack,"ms",wall.toFixed(1),"cpu",cpu.toFixed(1),"peak",docker("cat","/sys/fs/cgroup/memory.peak"),"storage",docker("du","-s","/jobs"));
+  console.log("OFFLINE",["direct","original","revised"][keep],"ok",ok,"refused",refused,"changed",changed,"ack",ack,"ms",wall.toFixed(1),"cpu",cpu.toFixed(1),"peak",docker("cat","/sys/fs/cgroup/memory.peak"),"storage",docker("du","-s","/jobs"));
   assert.equal(ok,595);
   if (keep) assert.equal(ack,595);
   return [wall,cpu];
 }
-const saved=[],plain=[];
-for(let i=0;i<4;i++){
-  for(const keep of i%2?[true,false]:[false,true]){
-    const sample=await run(keep);
-    if(i)(keep?saved:plain).push(sample);
+const sets=[[],[],[]];
+for(let i=0;i<6;i++){
+  for(const mode of [[0,1,2],[2,1,0],[1,2,0],[0,2,1],[2,0,1],[1,0,2]][i]){
+    const sample=await run(mode);
+    if(i)sets[mode].push(sample);
   }
 }
-const mid=(rows,col)=>rows.map(r=>r[col]).sort((a,b)=>a-b)[1].toFixed(2);
-console.log("SERIES","direct and journal, wall / CPU ms",mid(plain,0),mid(plain,1),mid(saved,0),mid(saved,1));
+const mid=(rows,col)=>rows.map(r=>r[col]).sort((a,b)=>a-b)[2].toFixed(2);
+for(const [k,set] of sets.entries())
+  console.log("SERIES",["direct","original","revised"][k],"wall / CPU ms",mid(set,0),mid(set,1));
+const wins = col=>sets[2].filter((v,i)=>v[col]<sets[1][i][col]).length;
+console.log("PARITY",pages.length,"all matches, revised wall and CPU wins",wins(0),wins(1));
