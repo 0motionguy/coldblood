@@ -2,6 +2,7 @@
 //   node --import ./test/stand-in.mjs src/cli.ts ...   the program under test starts this file whenever it would start a browser
 //   STAND_IN=silent    it is there and never answers
 //   STAND_IN=stalled   only the first start is silent
+//   STAND_IN=cold      starting the browser advances the clock by twenty seconds
 //   STAND_IN=broken    it ends as soon as it is started
 //   STAND_IN_LOG=...   a file that gets a line with every start, and one with what a page's box is opened with
 import cp from "node:child_process";
@@ -26,6 +27,10 @@ if (process.argv[2] !== "as-browser") {
         )
       : spawn(program, args, options);
   syncBuiltinESMExports();
+  if (how === "cold") {
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, "now", { value: () => now() + (existsSync(log) ? 20_000 : 0) });
+  }
   // Shorten only a silent handshake, once the child has actually started, even on a busy runner.
   if (how === "silent" || how === "stalled") {
     let starts = 0;
@@ -59,6 +64,7 @@ if (process.argv[2] !== "as-browser") {
     for (const one of all) {
       const { id, method, params, sessionId } = JSON.parse(one),
         back = (result = {}) => say({ id, result, ...(sessionId && { sessionId }) });
+      if (how === "cold" && method === "Runtime.evaluate" && params.expression.includes("innerText.length")) appendFileSync(log, "checked\n");
       if (method === "Target.createBrowserContext") {
         if (process.env.STAND_IN_LOG) appendFileSync(process.env.STAND_IN_LOG, `box ${JSON.stringify(params)}\n`);
         back({ browserContextId: "c" });

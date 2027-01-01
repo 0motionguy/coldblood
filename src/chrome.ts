@@ -224,7 +224,8 @@ export async function render(
     /** Open it a second time and measure that as well. */ twice?: boolean;
   } = {},
 ): Promise<{ url: string; status: number; html: string }> {
-  const ends = performance.now() + (o.timeoutMs ?? 20_000);
+  const timeout = o.timeoutMs ?? 20_000,
+    deadline = performance.now() + timeout;
   if (!o.private) await mustBePublic(u);
   let b: Browser;
   for (;;) {
@@ -241,7 +242,7 @@ export async function render(
       running = undefined;
       void b.close(true);
     }
-    if (performance.now() > ends) throw new Problem("unreadable", "the browser ended");
+    if (performance.now() > deadline) throw new Problem("unreadable", "the browser ended");
   }
   // everything it asks for goes through a gate that knows no address inside a private network; without "<-loopback>" it would go to this computer by itself
   const { browserContextId } = await b.send(
@@ -310,7 +311,9 @@ export async function render(
     // the same browser as with a window; "Headless" in its name alone makes some sites send an empty page
     const { userAgent } = await b.send("Browser.getVersion");
     await ask("Network.setUserAgentOverride", { userAgent: userAgent.replace("Headless", "") });
-    const went = await within(ask("Page.navigate", { url: u.href }, 0), ends);
+    // A measured visit starts at navigation. Ordinary reads keep their original deadline, including startup.
+    const ends = o.opened ? performance.now() + timeout : deadline,
+      went = await within(ask("Page.navigate", { url: u.href }, 0), ends);
     if (went?.errorText)
       throw new Problem(
         /NAME_NOT_RESOLVED/.test(went.errorText) ? "unknown-host" : /CERT/.test(went.errorText) ? "certificate" : "connection",
