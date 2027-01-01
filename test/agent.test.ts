@@ -241,6 +241,18 @@ test("a piped read and a crawl agree with the library and the agent, including e
   assert.match(part.text, /read_page with from=200 links=false sharp=true foot=true/);
 });
 
+test("a part of an address that Git Bash on Windows has turned into a folder is taken as it was meant, or said to be wrong", async () => {
+  const cli = (...argv: string[]) =>
+    promisify(execFile)(process.execPath, ["--no-warnings", "src/cli.ts", "crawl", `${at}/cores`, "--private", "--no-browser", "--json", ...argv]);
+  for (const part of ["/core/3", "C:/Program Files/Git/core/3", "D:/tools/PortableGit/core/3", "c:/msys64/core/3"])
+    assert.deepEqual(
+      JSON.parse((await cli("--include", part)).stdout).pages.map((p: { url: string }) => p.url),
+      [`${at}/cores`, `${at}/core/3`],
+      part,
+    );
+  await assert.rejects(cli("--include", "E:/shell/core/3"), (e: any) => e.code === 2 && /without its first slash/.test(e.stderr));
+});
+
 test("a continuation reuses only the matching reading and the cache evicts old pages", async () => {
   const url = at + "/options", small = { url, max_chars: 125 };
   asked.length = 0;
