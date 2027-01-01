@@ -896,9 +896,10 @@ export async function hands(tab: Tab, o: { sites: string[]; left(): number }): P
           const at = await look("wheel");
           await mouse("mouseMoved", at);
           let grew = 0;
-          if (way === "end" && (await look("below", true)) !== undefined)
-            // a list that goes on as one scrolls: to its end again and again, until nothing more comes
-            for (; grew < 60 && o.left() > 6_000; grew++) {
+          if (way !== "up" && (await look("below", true)) !== undefined)
+            // The whole page is seen without scrolling, so whoever scrolls wants what only comes then: to the end again and again, until nothing more comes, twelve times at the most
+            // unless the end was asked for
+            for (const most = way === "end" ? 60 : 12; grew < most && o.left() > 6_000; grew++) {
               await settle();
               if (!(await look("below", false))) break;
               await look("below", true);

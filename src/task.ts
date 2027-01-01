@@ -17,7 +17,7 @@ Steps, at most five, done in this order until one fails or another page opens:
 {"do":"type","on":5,"text":"words","enter":true}
 {"do":"choose","on":7,"text":"Price"} for a list
 {"do":"key","text":"Escape"}
-{"do":"scroll","text":"down"}, or "end": down until nothing more comes, for a list that goes on as one scrolls
+{"do":"scroll","text":"down"} brings what only comes as one scrolls, for a list that goes on; what stands on the page you see without it. "end": until nothing more comes
 {"do":"wait","text":"words that will appear"}
 {"do":"open","on":12} or {"do":"open","text":"/path"} on this website
 {"do":"back"}
@@ -423,7 +423,7 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     if (data !== null && last?.do === "scroll" && /: the page goes on /.test(last.said) && !whole && left() > 15_000 && turns < most) {
       whole = true;
       hint =
-        'your last scroll did not reach the end, the page goes on. If the answer is about a whole list, scroll to its "end" first; if you have seen all that was asked for, give the same answer again';
+        'your last scroll did not reach the end, the page goes on. If the answer is about a whole list, do {"do":"scroll","text":"end"} first; if you have seen all that was asked for, give the same answer again';
       return false;
     }
     Object.assign(out, { done: data !== null, answer: turn.answer, data, values, notSeen });

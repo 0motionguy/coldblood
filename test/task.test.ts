@@ -868,7 +868,7 @@ const PAGES: Record<string, () => string> = {
     <form action="${OTHER}/search"><input type="search" name="q" value="x" aria-label="Partner search"><button>Search there</button></form><base target="_blank"><a href="/blank">In a window of its own</a>`,
   "/sent-on": () => `<title>Sent on</title><meta http-equiv="refresh" content="0;url=${OTHER}/refresh"><p>One moment</p>`,
   "/goes-on": () =>
-    `<title>Goes on</title><div id="l"></div><p>The foot</p><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; addEventListener("scroll", () => innerHeight + scrollY > document.body.scrollHeight - 50 && more()); more();</script>`,
+    `<title>Goes on</title><div id="l"></div><p>The foot</p><script>let n = 0, busy = false; const more = async () => { if (busy || n >= (new URLSearchParams(location.search).get('n') ?? 7)) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; addEventListener("scroll", () => innerHeight + scrollY > document.body.scrollHeight - 50 && more()); more();</script>`,
   "/in-a-box": () =>
     `<title>In a box</title><style>html,body{margin:0;height:100%}</style><nav style="position:absolute;left:0;top:0;width:250px;height:100%;overflow:auto"><p style="height:4000px">The menu</p></nav><main id="b" style="position:absolute;right:0;top:0;width:45%;height:100%;overflow-y:auto"><div id="l"></div></main><script>let n = 0, busy = false; const more = async () => { if (busy || n >= 7) return; busy = true; await fetch("/api/prices"); n++; l.insertAdjacentHTML("beforeend", "<p style='height:1300px'>Part " + n + "</p>"); busy = false; }; b.addEventListener("scroll", () => b.clientHeight + b.scrollTop > b.scrollHeight - 50 && more()); more();</script>`,
   "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
@@ -1224,12 +1224,12 @@ test(
       () => ({ done: true, answer: "Two.", data: [{ parts: 2 }] }),
       () => ({ steps: [{ do: "scroll", text: "end" }] }),
       () => ({ steps: [{ do: "find", text: "Part " }] }),
-      () => ({ done: true, answer: "Seven.", data: [{ parts: 7 }] }),
+      () => ({ done: true, answer: "Sixteen.", data: [{ parts: 16 }] }),
     );
-    const v = await run("/goes-on", "How many parts does the whole list hold?", { want: '{ "parts": number }' });
-    assert.deepEqual([v.data, v.notSeen, v.asked.length], [{ parts: 7 }, [], 5]);
+    const v = await run("/goes-on?n=16", "How many parts does the whole list hold?", { want: '{ "parts": number }' });
+    assert.deepEqual([v.data, v.notSeen, v.asked.length], [{ parts: 16 }, [], 5]);
     assert.match(shown[2], /Mind: your last scroll did not reach the end, the page goes on/);
-    assert.match(shown[4], /looked for "Part ": 7 lines, 1, 2, 3, 4, 5, 6 and further down/);
+    assert.match(shown[4], /looked for "Part ": 16 lines, 1, 2, 3, 4, 5, 6 and further down/);
   },
 );
 
@@ -1394,14 +1394,22 @@ test(
 );
 
 test(
-  "a list that goes on as one scrolls: to its true end in one step, and a single scroll says how much is still below",
+  "a list that goes on as one scrolls comes whole in one step; a very long one in several, and it is said that it goes on",
   opts,
   async () => {
     await inHands("/goes-on", async ({ by, view }) => {
-      assert.match(await by("scroll", undefined, "down"), /^scrolled down: (?:the page goes on for \d+ more screens?|this is its end)$/);
-      assert.match(await by("scroll", undefined, "up"), /^scrolled up$/);
-      assert.match(await by("scroll", undefined, "end"), /^scrolled to the end, where more came [4-7] times: this is its end$/);
+      assert.match(await by("scroll", undefined, "down"), /^scrolled down, where more came [5-7] times: this is its end$/);
       for (const n of [1, 4, 7]) assert.match(await view(), new RegExp(`Part ${n}\\b`));
+      assert.match(await by("scroll", undefined, "up"), /^scrolled up$/);
+      assert.match(await by("scroll", undefined, "end"), /^scrolled to the end: this is its end$/);
+    });
+    await inHands("/goes-on?n=16", async ({ by, view }) => {
+      assert.match(
+        await by("scroll", undefined, "down"),
+        /^scrolled down, where more came 12 times: the page goes on for \d+ more screens?$/,
+      );
+      assert.match(await by("scroll", undefined, "end"), /^scrolled to the end, where more came [2-4] times: this is its end$/);
+      assert.match(await view(), /Part 16\b/);
     });
     await inHands("/blank", async ({ by }) => assert.equal(await by("scroll", undefined, "end"), "scrolled to the end"));
   },
@@ -1409,9 +1417,7 @@ test(
 
 test("where the page stands still and a box in it scrolls, as in most apps, the largest box is what is scrolled", opts, async () => {
   await inHands("/in-a-box", async ({ by, view }) => {
-    assert.match(await by("scroll", undefined, "down"), /^scrolled down: (?:the page goes on for \d+ more screens?|this is its end)$/);
-    assert.match(await view(), /Part 2\b/); // the wheel was turned over the list, and it asked for more
-    assert.match(await by("scroll", undefined, "end"), /^scrolled to the end, where more came [3-6] times: this is its end$/);
+    assert.match(await by("scroll", undefined, "down"), /^scrolled down, where more came [5-7] times: this is its end$/);
     for (const n of [1, 4, 7]) assert.match(await view(), new RegExp(`Part ${n}\\b`));
   });
 });
