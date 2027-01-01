@@ -135,6 +135,7 @@ function begun(a: Args, o: Around, here: Here): Run {
     keepReaderMs: here.goesOn ? 15_000 : 0,
     max: a.max_pages,
     depth: a.depth,
+    robots: a.robots,
     sharp: a.sharp,
     foot: a.foot,
     include: a.include,
