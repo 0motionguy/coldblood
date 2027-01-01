@@ -12,10 +12,13 @@ jobs:
         with: { path: candidate, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { path: before, ref: aed5be054ff33c290d933e35eb6a2150656f38b0, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { path: twice, ref: 52b1b5e0d9b06d7cbcc9b10f977f96e96e8641ac, persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: "24" }
       - run: |
           (cd before && npm ci --ignore-scripts && npm run build)
+          (cd twice && npm ci --ignore-scripts && npm run build)
           (cd candidate && npm ci --ignore-scripts && npm run typecheck && npm run build)
       - name: Public archive of saved pages
         run: |
@@ -27,6 +30,7 @@ jobs:
           node --input-type=module <<'JS'
           import { pagesOf, score } from './candidate/bench/wcxb-count.mjs';
           import { readPage as original } from './before/dist/index.js';
+          import { readPage as twoPass } from './twice/dist/index.js';
           import { readPage as next } from './candidate/dist/index.js';
           import { documentKind } from './candidate/dist/office.js';
           import assert from 'node:assert/strict';
@@ -45,6 +49,7 @@ jobs:
             assert.equal(changed,0);
           }
           let found=0, extra=0, sites=0, local=0, pdf=0, different=0, incomplete=0, misclassified=0;
+          const unique=new Set(),same=new Set();
           for(const {html,url} of pages){
             const page=next(Buffer.from(html),url,{attachments:true});
             if (['rss','atom'].includes(documentKind(Buffer.from(html),'text/html',''))) misclassified++;
@@ -54,19 +59,19 @@ jobs:
             for(const item of page.attachments??[]){
               found++;
               if(old.has(item.url)) continue;
-              more=true; extra++;
-              if (new URL(item.url).hostname===URL.parse(url)?.hostname) local++;
+              more=true; extra++; unique.add(item.url);
+              if (new URL(item.url).hostname===URL.parse(url)?.hostname) {local++; same.add(item.url);}
               if (/\.pdf$/i.test(new URL(item.url).pathname)) pdf++;
             }
             sites+=+more;
             const {attachments,attachmentNote,...rest}=page;
             if(JSON.stringify(rest)!==JSON.stringify(original(Buffer.from(html),url)))different++;
           }
-          console.log('DISCOVERY',JSON.stringify({found,extra,local,pdf,sites,incomplete,different,misclassified}));
+          console.log('DISCOVERY',JSON.stringify({found,extra,unique:unique.size,local,sameHostUnique:same.size,pdf,sites,incomplete,different,misclassified}));
           assert.equal(different+misclassified,0);
-          const times={before:[],after:[],withFiles:[]};
-          for(let i=0;i<7;i++) for(const which of i%2===0 ? ['before','after','withFiles'] : ['withFiles','after','before']){
-            const read=which==='before'?original:next, options=which==='withFiles'?{attachments:true}:{};
+          const times={before:[],after:[],twice:[],withFiles:[]};
+          for(let i=0;i<7;i++) for(const which of i%2===0 ? ['before','after','withFiles','twice'] : ['twice','withFiles','after','before']){
+            const read=which==='before'?original:which==='twice'?twoPass:next, options=['withFiles','twice'].includes(which)?{attachments:true}:{};
             const t=performance.now();
             for (const {html,url} of pages) read(html,url,options);
             if(i) times[which].push(Math.round(performance.now()-t));
@@ -110,6 +115,8 @@ jobs:
             }
           } finally {server.close(); before.closeConnections(); after.closeConnections();}
           JS
+      - name: Prepare installed Chrome
+        run: timeout 120 google-chrome --headless=new --dump-dom about:blank > /dev/null
       - name: Full offline suite
         if: success() || failure()
         run: cd candidate && npm test
