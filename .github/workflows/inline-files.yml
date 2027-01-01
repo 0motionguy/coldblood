@@ -1,0 +1,16 @@
+name: Build the page reader
+on:
+  push:
+    branches: [try-inline-files-078a]
+permissions: { contents: read }
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: docker build --progress=plain -o built -f engine/page/Dockerfile engine
+      - run: wc -c wasm/page.wasm.br built/page.wasm.br
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "page.wasm.br", path: "built/page.wasm.br", retention-days: 2 }
