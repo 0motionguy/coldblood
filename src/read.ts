@@ -237,19 +237,26 @@ function office(body: Uint8Array, what: OfficeKind, url: string, status: number,
   } catch (e) {
     throw new Problem("unreadable", `this document cannot be read: ${(e as Error).message}`);
   }
-  const long = got.markdown.length > MOST_LETTERS,
+  const text = got.markdown;
+  let keep = text.length;
+  if (keep > MOST_LETTERS) {
+    const line = text.lastIndexOf("\n", MOST_LETTERS);
+    keep = line >= MOST_LETTERS - 4096 ? line : MOST_LETTERS;
+    if (/[\ud800-\udbff]/.test(text[keep - 1])) keep--;
+  }
+  const long = keep < text.length,
     notes = [
       ...got.notes,
       ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
       ...(long
-        ? [`only the first ${MOST_LETTERS.toLocaleString("en-US")} of ${got.markdown.length.toLocaleString("en-US")} letters are here`]
+        ? [`only the first ${keep.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} letters are here`]
         : []),
       ...(got.markdown ? [] : ["this document holds no text"]),
     ];
   return {
     url,
     title: got.title || decodeURIComponentSafe(new URL(url).pathname.split("/").at(-1) ?? ""),
-    markdown: long ? got.markdown.slice(0, got.markdown.lastIndexOf("\n", MOST_LETTERS)) : got.markdown,
+    markdown: text.slice(0, keep),
     links: [],
     meta: {},
     data: [],

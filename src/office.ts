@@ -58,12 +58,25 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
     out = hold(n);
   }
   if (e.office_write(text, out, n) !== n) throw new Error("the text of this file is incomplete");
-  const said = new TextDecoder().decode(new Uint8Array(e.memory.buffer, out, n));
-  if (!said.startsWith("+")) throw new Error(said.slice(1) || "this file cannot be read");
-  const [first, ...texts] = said.slice(1).split("\0");
-  if (kind === "epub")
-    return { title: first.replace(/\s+/g, " ").trim(), markdown: texts.map(chapter).filter(Boolean).join("\n\n"), notes: [] };
-  const markdown = texts.join("").trim();
+  const bytes = new Uint8Array(e.memory.buffer, out, n),
+    decode = new TextDecoder("utf-8", { ignoreBOM: true });
+  if (bytes[0] !== "+".charCodeAt(0)) throw new Error(decode.decode(bytes.subarray(1)) || "this file cannot be read");
+  const split = bytes.indexOf(0, 1);
+  if (split < 0) throw new Error("the text of this file is incomplete");
+  const first = decode.decode(bytes.subarray(1, split));
+  if (kind === "epub") {
+    // The two Blood engines already agree on UTF-8. Each chapter can stay in the first one's memory.
+    const chapters: string[] = [];
+    for (let i = split + 1; i < n; ) {
+      const next = bytes.indexOf(0, i),
+        text = chapter(bytes.subarray(i, next < 0 ? n : next));
+      if (text) chapters.push(text);
+      if (next < 0) break;
+      i = next + 1;
+    }
+    return { title: first.replace(/\s+/g, " ").trim(), markdown: chapters.join("\n\n"), notes: [] };
+  }
+  const markdown = decode.decode(bytes.subarray(split + 1)).replaceAll("\0", "").trim();
   return {
     title:
       /^#{1,2} (.+)$/m
@@ -77,7 +90,7 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
 
 const BOOK = "https://book.invalid/";
 /** A chapter is a page; its addresses lead to other parts of the book and are only their words. */
-const chapter = (html: string): string =>
+const chapter = (html: Uint8Array): string =>
   readPage(html, BOOK)
     .markdown.replace(/!\[((?:\\.|[^[\]\\])*)\]\(https:\/\/book\.invalid\/[^)\s]*\)/g, (_, words: string) =>
       words.trim() ? `(picture: ${words.trim()})` : "",
