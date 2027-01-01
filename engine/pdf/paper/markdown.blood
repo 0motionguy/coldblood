@@ -47,13 +47,33 @@ pub fn of_document(d: bpypdf.Doc, mut fonts: bpypdf.FontCache, most: u64) -> Vec
     for i in 0..sheets.len() {
         let use: Vec<u32> = []
         for k in 0..sheets[i].words.len() { if !gone[i].contains(sheets[i].words[k].line) { use.push(k.to_u32()) } }
-        match sheets[i].plain {
-            .Some(s) if use.len() > MOST || use.is_empty() => { let (a, b) = trimmed(s); push_all(mut out, s, a, b) }
-            _ => { let s = page(sheets[i].words, use, body); push_all(mut out, s, 0, s.len()) }
+        let text = match sheets[i].plain {
+            .Some(s) if use.len() > MOST || use.is_empty() => s.clone()
+            _ => page(sheets[i].words, use, body)
         }
+        let (a, b) = trimmed(text)
+        if tells_little(text) && shows_sheet(d, d.pages[i]) { out.push_byte(SHOWS) }
+        push_all(mut out, text, a, b)
         out.push_byte(0)
     }
     out.into_vec()
+}
+
+/// Whether the pictures of a page are as large together as a sheet of paper that somebody scanned, in one piece or in strips.
+priv fn shows_sheet(d: bpypdf.Doc, num: u32) -> bool {
+    let page = d.page_dict(num) catch { _ => return false }
+    let .Some(res) = d.get_dict(page, "Resources") else { return false }
+    let .Some(all) = d.get_dict(res, "XObject") else { return false }
+    let points: i64 = 0
+    for e in all.items {
+        let .Stream(s) = d.resolve(e.val) else { continue }
+        if d.get_name(s.dict, "Subtype") != "Image" { continue }
+        let w = d.get_int(s.dict, "Width") ?? 0
+        let h = d.get_int(s.dict, "Height") ?? 0
+        if w > 0 && h > 0 && w < 100_000 && h < 100_000 { points += w * h }
+        if points >= 500_000 { return true }
+    }
+    false
 }
 
 /// A text without the zero bytes that a broken font may put in it: they tell the pages apart.

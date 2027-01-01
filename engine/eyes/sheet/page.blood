@@ -12,17 +12,24 @@ priv struct Item { x0: f64, x1: f64, y: f64, h: f64, s: str, letters: u64, digit
 /// A page or a picture whose lines are found, and how many of its points are one of the page.
 pub struct Laid { pub found: eyes.Found, pub k: f64 }
 
-/// A page of a PDF with its lines found; none when there is nothing on it.
-pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32) -> Option<Laid> fails { bpypdf.Error } {
+/// A page of a PDF with its lines found; none when there is nothing on it. One that holds some letters already (`stamped`) is worth the time only when it is a sheet of paper that somebody scanned.
+pub fn page_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, d: bpypdf.Doc, num: u32, stamped: bool) -> Option<Laid> fails { bpypdf.Error } {
     let (s, k) = sheet_of(d, num)?
-    let Sheet { w, h, p, .. } = move s
-    if !painted(p) { return .None }
+    let Sheet { w, h, p, shown, .. } = move s
+    if !painted(p) || (stamped && (shown < w.to_f64() * h.to_f64() * 0.5 || !is_paper(p))) { return .None }
     laid(e, mut fields, image.Image { w, h, pixels: p }, k)
 }
 
 priv fn laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, move pic: image.Image, k: f64) -> Option<Laid> {
     let found = e.find_lines(mut fields, move pic) catch { _ => return .None }
     .Some(Laid { found, k })
+}
+
+/// Is most of it as bright as paper? A photograph behind a title is not.
+priv fn is_paper(p: [u8]) -> bool {
+    let n: u64 = 0
+    for i in 0..p.len() / 4 { if p[i * 4] >= 190 && p[i * 4 + 1] >= 190 && p[i * 4 + 2] >= 170 { n += 1 } }
+    n * 8 >= p.len()
 }
 
 /// Is there more on it than a speck?

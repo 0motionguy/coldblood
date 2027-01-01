@@ -3,6 +3,7 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { compiled } from "./engine.ts";
+import type { Bare } from "./eyes.ts";
 import type { PageOptions } from "./page.ts";
 import type { Found, Question } from "./hand.ts";
 import { bareOf, readLetters, together, type Pages, type Pdf } from "./pdf.ts";
@@ -101,7 +102,7 @@ const withEyes = (
     return next(Math.min(n - 1, forPictures.free()));
   });
 /** A page or a picture by one thread or by several: the first finds its lines, each reads its share of them, and the first tells what they say. */
-async function told([first, ...others]: Ask[], find: number | Uint8Array): Promise<string> {
+async function told([first, ...others]: Ask[], find: Bare | Uint8Array): Promise<string> {
   const say = <B>(ask: Ask, question: Question) => ask<B>(question),
     { lines, page } = await say<Found>(first, { find, share: others.length > 0 }),
     all = page ? [first, ...others] : [first];
