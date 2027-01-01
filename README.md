@@ -50,21 +50,24 @@ The public benchmark [WCXB](https://github.com/Murrough-Foley/web-content-extrac
 
 | Reader | F1 | Pages with 0.8 or more | All 511 in |
 |---|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.888 | 425 | 1.3 s |
-| bleedability | 0.886 | 422 | 4.8 s |
-| **Coldblood** | 0.881 | 418 | 1.0 s |
-| trafilatura | 0.867 | 401 | 12 s |
-| Defuddle | 0.863 | 409 | 101 s |
-| rs-trafilatura | 0.856 | 411 | |
-| firecrawl-blood | 0.842 | 383 | 1.0 s |
-| Readability (Mozilla) | 0.837 | 387 | 106 s |
-| bloodstream | 0.817 | 363 | 0.2 s |
-| Crawl4AI | 0.795 | 346 | 72 s |
-| MarkItDown (Microsoft) | 0.721 | 251 | 44 s |
+| **Coldblood, `--sharp`** | 0.888 | 425 | 0.84 s |
+| bleedability | 0.886 | 422 | 3.2 s |
+| **Coldblood** | 0.881 | 418 | 0.64 s |
+| trafilatura | 0.867 | 401 | 9.4 s |
+| Defuddle | 0.863 | 409 | 63 s |
+| firecrawl-blood | 0.842 | 383 | 0.65 s |
+| Readability (Mozilla, Firefox's reader) | 0.837 | 387 | 64 s |
+| bloodstream | 0.817 | 363 | 0.15 s |
+| Crawl4AI | 0.795 | 346 | 42 s |
+| Docling (IBM) | 0.756 | 306 | 40 s |
+| MarkItDown (Microsoft) | 0.721 | 251 | 23 s |
+| LangChain | 0.720 | 253 | 8.6 s |
+| Jina Reader, a cloud | 0.714 | 253 | 178 s |
+| Beautiful Soup | 0.714 | 247 | 5.9 s |
 
 With the pages drawn anew two thousand times, `--sharp` is ahead of trafilatura and Defuddle in more than 99 of a hundred draws and of all below them in every one. With bleedability it is level (60 to 40); Coldblood as it comes is a little behind that one (24 to 76). As plain text, without Markdown, rs-trafilatura reaches 0.891.
 
-The seconds: one Ryzen 9 5950X, each reader alone, one page after the other, out of memory, with as many cores as it wants (only MarkItDown takes more than one). [bench/](bench/) says how to repeat all of it, how each reader was called, and what others publish about themselves.
+The race runs in the open: [the run](https://github.com/0motionguy/coldblood/actions/runs/53084210580) on one of GitHub's own machines, each reader alone, one page after the other, out of memory. Anyone can start it again. [bench/](bench/) says how each reader was called, and holds the other races: PDFs, whole websites, what a site is built with, its addresses for data.
 
 **PDFs:** the public benchmark [olmOCR-bench](https://huggingface.co/datasets/allenai/olmOCR-bench) asks whether a text is there, in the right order, with its tables. These are 237 of its pages that nobody here has looked at, in per cent of 960 questions answered right:
 

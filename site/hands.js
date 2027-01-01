@@ -179,7 +179,7 @@ export function hands({ data, root, inks, quiet, say }) {
       g.globalAlpha = 1;
       g.fillStyle = inks.thaw;
       g.textAlign = s ? "center" : "left";
-      g.fillText(s ? `${s} s` : "0", at(0, s) + (lines ? (lines[0](first - h * 0.5 - 11) - lines[0](first)) : 0), first - h * 0.5 - 11);
+      g.fillText(s ? `${s} s` : "0", at(0, s) + (lines ? lines[0](first - h * 0.5 - 11) - lines[0](first) : 0), first - h * 0.5 - 11);
     }
     runs.forEach((r, i) => {
       const [, , y, , right] = boxes[i],

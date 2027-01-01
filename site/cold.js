@@ -1036,7 +1036,7 @@ early[2].then((m) => {
   if (!opening.from) dissected();
 }); // (the logos are the larger file: nothing waits for them)
 
-// ── the race: nine readers, the same 511 pages in the same order, one after the other, at the speed that was measured ──
+// ── the race: the same 511 pages in the same order for every reader, one after the other, at the speed that was measured ──
 // The blade is our own place in it, like the line of the record in a swimming pool. Whoever is through lets its blood run to the left: how long the red is, is what it has lost. Then the clock
 // runs faster, and says so, until the slowest is home.
 const thread = $("#thread polyline"),
