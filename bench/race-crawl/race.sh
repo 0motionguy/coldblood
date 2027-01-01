@@ -2,6 +2,8 @@
 # The crawl race: one website in a box, each crawler alone in a box of its own beside it, and no way to the internet for any of them.
 #   npm run build && docker build -t race bench/race-crawl && bench/race-crawl/race.sh <folder of the documentation> <rounds> <file for the rows> [only these crawlers ...]
 # The website has one processor for itself, the crawler the other three. Every round turns the order round, once as each of them comes and once with 16 requests at once.
+# REPLY_MS defaults to 50. Use /race/headers.json for the 67 times to headers measured on 1 January 2027 (run 53120418865).
+# /race/uneven.json stretches their ranks to 150–400 ms, with ten 2–4 s delays and one broken connection per 200 pages.
 set -u
 DOCS=$(realpath "$1") ROUNDS=$2 ROWS=$3
 shift 3
@@ -10,7 +12,7 @@ ALL=("$@")
 [ $# -gt 0 ] || ALL=(coldblood firecrawl-blood spider katana colly crawlee scrapy scrapy-html2text crawl4ai-http crawl4ai wget)
 docker rm -f docs >/dev/null 2>&1
 docker network inspect race >/dev/null 2>&1 || docker network create --internal race >/dev/null
-docker run -d --rm --name docs --network race --network-alias docs.race.test --cpuset-cpus 0 -v "$DOCS:/docs:ro" race node /race/site.mjs /docs 50 >/dev/null
+docker run -d --rm --name docs --network race --network-alias docs.race.test --cpuset-cpus 0 -v "$DOCS:/docs:ro" race node /race/site.mjs /docs "${REPLY_MS:-50}" >/dev/null
 for _ in $(seq 100); do docker logs docs 2>/dev/null | grep pages && break || sleep 0.2; done
 for r in $(seq 0 $((ROUNDS - 1))); do
   for at in 0 16; do

@@ -91,11 +91,15 @@ const crawlers = Object.entries(WHO)
     at_16: told(name, 16),
   }))
   .sort((a, b) => a.as_it_comes.seconds - b.as_it_comes.seconds);
-const of = runs.find((r) => r.right)?.right[1],
+const profiles = new Set(runs.map((r) => JSON.stringify(r.answer_ms ?? 50)));
+if (profiles.size !== 1) throw new Error("use one file of rows for each set of delays");
+const answer_ms = runs[0].answer_ms ?? 50,
+  timing = Array.isArray(answer_ms) ? `The site cycles through ${answer_ms.length} delays by page` : `Every answer takes ${answer_ms} ms`,
+  of = runs.find((r) => r.right)?.right[1],
   machine = `${cpus()[0].model.trim()}, three processors for the crawler and one for the website`;
 writeFileSync(
   out,
-  JSON.stringify({ at: new Date().toISOString().slice(0, 10), site: "the documentation of Python 3.15.0", answer_ms: 50, with_a_sentence: of, machine, crawlers }),
+  JSON.stringify({ at: new Date().toISOString().slice(0, 10), site: "the documentation of Python 3.15.0", answer_ms, with_a_sentence: of, machine, crawlers }),
 );
 console.log(
   `| Crawler | Version | Hands over | Seconds | Pages | Right of ${of} | Processor | Memory | At once | Seconds with 16 at once | robots.txt |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|`,
@@ -104,4 +108,4 @@ for (const { name, version, hands_over, as_it_comes: a, at_16: b } of crawlers)
   console.log(
     `| ${name} | ${version} | ${hands_over} | ${a.seconds} | ${a.pages} | ${a.right ?? ""} | ${a.processor_s} s | ${a.memory_mb} MB | ${a.at_once} | ${b?.seconds ?? ""} | ${a.obeys_robots ? "kept" : "not kept"} |${a.ended_with ? ` ended with ${a.ended_with}` : ""}`,
   );
-console.log(`\n${machine}. Every answer takes 50 ms. The middle of ${Math.max(...crawlers.map((c) => c.as_it_comes.runs.length))} runs.`);
+console.log(`\n${machine}. ${timing}. The middle of ${Math.max(...crawlers.map((c) => c.as_it_comes.runs.length))} runs.`);

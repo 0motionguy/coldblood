@@ -49,7 +49,7 @@ clearInterval(look);
 const took = performance.now() - t0,
   mine = process.cpuUsage(mine0),
   used = processor() - p0 - (mine.user + mine.system) / 1e6,
-  { log, most: atOnce, closed } = await book("/log");
+  { log, most: atOnce, closed, answer_ms } = await book("/log");
 
 const files = [];
 (function walk(d) {
@@ -86,6 +86,7 @@ console.log(
     processor_s: Math.round(used * 100) / 100,
     memory_mb: Math.round(top),
     at_once_seen: atOnce,
+    answer_ms,
     obeys_robots: log.some((x) => x[1] === "/robots.txt") && !log.some((x) => x[1] === closed),
     files: files.length,
     bytes: files.reduce((n, f) => n + statSync(f).size, 0),
