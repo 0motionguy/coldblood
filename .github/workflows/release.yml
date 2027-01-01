@@ -18,6 +18,8 @@ jobs:
       - name: The tag names the version that is in the package
         run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
       - run: npm ci --ignore-scripts
+      - name: The browser once out of the cold disk # (as in test.yml)
+        run: timeout 120 google-chrome --headless=new --dump-dom about:blank > /dev/null
       - run: npm run typecheck && npm run build && npm test
       - run: npm publish --access public --ignore-scripts
       - name: One file for Claude Desktop
