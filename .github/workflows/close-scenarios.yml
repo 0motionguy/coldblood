@@ -1,0 +1,45 @@
+name: Test the browser shutdown assertion under four conditions
+on:
+  push: { branches: [try-close-scenarios-078a] }
+permissions: { contents: read }
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, ubuntu-latest], node: [24] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "${{ matrix.node }}" }
+      - run: node -v
+      - name: Exercise timing and process boundaries
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {spawnSync,execFileSync} from "node:child_process";
+          const [test,mock,chrome]=["test/browser.test.ts","test/stand-in.mjs","src/chrome.ts"];
+          const read=path=>readFileSync(path,"utf8");
+          const [t,m,c]=[test,mock,chrome].map(read);
+          const orig=path=>execFileSync("git",["show","bcf23a5:"+path],{encoding:"utf8"});
+          const lag=src=>src.replace('const s = server("stays");','const s = server("stays"); s.p.once("exit",()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5200));');
+          function check(name,testSource,standIn,engine,expected){
+            writeFileSync(test,testSource);writeFileSync(mock,standIn);writeFileSync(chrome,engine);
+            const started=Date.now();
+            const r=spawnSync(process.execPath,["--test","--test-reporter=spec","--test-name-pattern","a browser that does not end",test],{timeout:48000,encoding:"utf8"});
+            const out=r.stdout+" "+r.stderr;
+            console.log("TRIAL", name,Date.now()-started,r.status,out.split("\n").filter(s=>/AssertionError|timed out|shutdown ended|test timeout/i.test(s)).slice(0,2));
+            if(r.error||Boolean(r.status)!==Boolean(expected)||(expected&&!expected.test(out))) {console.log(out.slice(-1400));throw Error(name);}
+          }
+          try{
+            check("normal",t,m,c);
+            check("old delayed notification",lag(orig(test)),orig(mock),c,/\d+ ms/);
+            check("new delayed notification",lag(t),m,c);
+            check("wait for child",t,m.replace("process.exit(0), 10_000","process.exit(0), 7_500"),c.replace("this.child.unref();",""),/shutdown ended/);
+            check("over nine seconds",t,m.replace("process.exit(0), 10_000","process.exit(0), 16_000"),c.replace("setTimeout(done, 5000, false)","setTimeout(done, 9500, false)"),/9\d{3}(?:\.\d+)? ms|1\d{4}(?:\.\d+)? ms/);
+            check("never reaches shutdown",t,m.replace("child.kill = () => true;","child.kill = () => true; setInterval(()=>{},500);"),c,/timed out|test timeout|testTimeoutFailure/i);
+          }finally{writeFileSync(test,t);writeFileSync(mock,m);writeFileSync(chrome,c)}
+          EOF
