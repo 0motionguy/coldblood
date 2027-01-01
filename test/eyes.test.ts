@@ -54,8 +54,17 @@ const ALL = LINES.map(([t]) => t).join(" ");
 
 /** A page with so many lines that it is worth more than one thread. */
 const MANY = Array.from({ length: 18 }, (_, i): [string, number, number] => [LINES[i % 3][0], 50 + i * 38, 16]);
-type Kind = "text" | "shapes" | "many" | "nothing";
-/** A PDF whose pages hold text, or the lines above as shapes, or nothing. */
+type Kind = "text" | "shapes" | "many" | "nothing" | "stamped" | "titled" | "twice";
+/** A page as one picture, two points wide and high for one of the page: the lines above, black on `paper`. */
+function photograph(paper: number): string {
+  const [w, h] = [1224, 1584],
+    dots = Buffer.alloc(w * h, paper);
+  for (const [x, y, bw, bh] of LINES.flatMap(([t, y, s]) => bars(t, 120, y * 2 + 200, s * 2)))
+    for (let r = Math.round(y); r < Math.round(y + bh); r++) dots.fill(0, r * w + Math.round(x), r * w + Math.round(x + bw));
+  const data = deflateSync(dots).toString("latin1");
+  return `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h}/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/Length ${data.length}>>stream\n${data}\nendstream`;
+}
+/** A PDF whose pages hold text, or the lines above as shapes, or nothing; or a line of letters on a sheet that was scanned, or on a dark photograph. */
 function pdf(...pages: Kind[]): Buffer {
   const shapes = (lines: [string, number, number][]) =>
     lines
@@ -67,15 +76,20 @@ function pdf(...pages: Kind[]): Buffer {
     shapes: shapes(LINES),
     many: shapes(MANY),
     nothing: "",
+    stamped: "q 612 0 0 792 0 0 cm /Paper Do Q BT /F 9 Tf 60 775 Td (Case 12, page 3 of 10) Tj ET",
+    titled: "q 612 0 0 792 0 0 cm /Dark Do Q BT /F 30 Tf 60 400 Td (The North) Tj ET",
+    twice: "q 612 0 0 792 0 0 cm /Paper Do Q BT /F 9 Tf 60 500 Td (TILE THE HILL) Tj ET",
   };
+  const held = `/Font<</F 3 0 R>>/XObject<</Paper ${4 + pages.length * 2} 0 R/Dark ${5 + pages.length * 2} 0 R>>`;
   const objects = [
     "<</Type/Catalog/Pages 2 0 R>>",
     `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ")}]>>`,
     "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
     ...pages.flatMap((p, i) => [
-      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R>>>>/Contents ${5 + i * 2} 0 R>>`,
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<${held}>>/Contents ${5 + i * 2} 0 R>>`,
       `<</Length ${draw[p].length}>>stream\n${draw[p]}\nendstream`,
     ]),
+    ...(pages.some((p) => p === "stamped" || p === "titled" || p === "twice") ? [photograph(255), photograph(60)] : []),
   ];
   let out = "%PDF-1.4\n";
   const at = objects.map((o, i) => {
@@ -128,6 +142,14 @@ test("letters drawn as shapes are read off the page; one that holds text is read
   assert.equal(words(got.text.slice(got.text.indexOf("\n"))), ALL);
   assert.deepEqual({ ...got, text: "" }, { text: "", pages: 3, read: 3, seen: 1 });
   assert.deepEqual(readPdf(pdf("text")), { text: "Every word of this page is set in a font.", pages: 1, read: 1 });
+});
+
+test("a scanned sheet with a line of letters stamped on it is read as well; a title on a photograph stays a title", () => {
+  const got = readPdf(pdf("stamped", "titled", "text"));
+  assert.equal(words(got.text), `CASE PAGE OF ${ALL} THE NORTH EVERY WORD OF THIS PAGE IS SET IN A FONT`);
+  assert.deepEqual([got.seen, got.unseen], [1, undefined]);
+  assert.match(got.text, /^(?:# )?Case 12, page 3 of 10\n\n/);
+  assert.equal(words(readPdf(pdf("twice")).text), ALL, "what a program wrote over the scan, out of the scan, is told once");
 });
 
 test("what is written on a picture file; one that is damaged, or none at all, says so", () => {
@@ -199,7 +221,7 @@ test("pages that are pictures are read side by side and come in their order; whe
   const short = await read(file, { timeoutMs: 1 });
   assert.equal(short.markdown, "Every word of this page is set in a font.");
   assert.deepEqual(short.notes, [
-    "3 pages without letters were not looked at in time: they may be pictures, and more time reads more of them (--timeout, lookMs)",
+    "3 pages that may be pictures were not looked at in time: more time reads more of them (--timeout, lookMs)",
   ]);
   assert.equal(readPdf(pdf("shapes"), 0).unseen, 1);
   const off = new AbortController(),

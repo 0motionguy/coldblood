@@ -1,8 +1,9 @@
 // A PDF as Markdown, page by page. Two engines read it: `paper` (engine/paper) knows tables, columns, heads and feet best, but takes no page that it does not understand in full, and
 // `pdf` (engine/pdf) reads nearly everything. So every page has a second reader, and its page is told where the first one left it, lost its letters, or tore its words or prices apart, and
-// where it is a price list: that is decided inside of the engine as well (engine/pdf/paper/choose.blood). A page on which both find no letter is a picture, or empty: that one is looked at (eyes.ts).
+// where it is a price list: that is decided inside of the engine as well (engine/pdf/paper/choose.blood). A page on which both find no letter is a picture, or empty: that one is looked at (eyes.ts),
+// and so is a scanned sheet on which a court or a library has stamped a line of letters.
 import { start, type Common, type PdfEngine } from "./engine.ts";
-import { hasEyes, pictured } from "./eyes.ts";
+import { hasEyes, pictured, type Bare } from "./eyes.ts";
 
 type PaperEngine = Common & {
   paper_read(file: number, fileBytes: number, out: number, outBytes: number, first: number, most: number): number;
@@ -19,9 +20,9 @@ export type Pdf = {
   text: string;
   pages: number;
   read: number;
-  /** So many pages hold no letters and were read off their pictures. */
+  /** So many pages are pictures and were read off them. */
   seen?: number;
-  /** So many more hold none, and there was no time to look at them. */
+  /** So many more may be, and there was no time to look at them. */
   unseen?: number;
 };
 /** A word: its box in points from the page's lower left corner, the line it is in, and the direction it runs. */
@@ -127,14 +128,15 @@ export function readPdf(file: Uint8Array, ms?: number): Pdf {
   return together(letters, bare, seen);
 }
 
-/** The pages by their letters, undefined in the place of one that nobody came to; and which of them hold none. */
-export type Pages = { out: (string | undefined)[]; bare: number[]; pages: number };
+/** The pages by their letters, undefined in the place of one that nobody came to; and those that are to be looked at. */
+export type Pages = { out: (string | undefined)[]; bare: Bare[]; pages: number };
 /** Which pages are to be looked at, when there is somebody to do it. */
-export const bareOf = ({ bare }: Pages): number[] => (bare.length && hasEyes() ? bare : []);
+export const bareOf = ({ bare }: Pages): Bare[] => (bare.length && hasEyes() ? bare : []);
 /** The whole of it. `seen`: what stands on the pages `bare`, one after the other, undefined where nobody looked. */
-export function together({ out, pages }: Pages, bare: number[], seen: (string | undefined)[]): Pdf {
+export function together({ out, pages }: Pages, bare: Bare[], seen: (string | undefined)[]): Pdf {
   const all = [...out];
-  for (const [k, i] of bare.entries()) all[i] = seen[k] || all[i];
+  for (const [k, { page, stamped }] of bare.entries())
+    if (seen[k]) all[page] = stamped && !isIn(all[page]!, seen[k]) ? `${all[page]}\n\n${seen[k]}` : seen[k];
   const read = all.filter((page) => page !== undefined),
     found = seen.filter(Boolean).length,
     left = bare.length - seen.filter((page) => page !== undefined).length;
@@ -145,6 +147,12 @@ export function together({ out, pages }: Pages, bare: number[], seen: (string | 
     ...(found && { seen: found }),
     ...(left && { unseen: left }),
   };
+}
+
+/** Whether most words of a stamp were read off the sheet as well: some programs write over a scan what they have read in it. */
+function isIn(stamp: string, seen: string): boolean {
+  const words = stamp.match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return words.filter((word) => seen.includes(word)).length > words.length * 0.6;
 }
 
 /** Throws with the reason when the file cannot be read. The slower of the two readers leaves off after half of the time. */
@@ -159,12 +167,12 @@ export function readLetters(file: Uint8Array, ms = Infinity): Pages {
   // (nothing by one of them, or the two count the pages of a damaged file in two ways)
   const one = mine.pages && (!theirs.done || theirs.left) ? mine : theirs,
     alike = theirs.pages === mine.pages,
-    out = alike ? chosen(theirs.text, mine.text) : chosen(one.text, NOTHING.text),
-    bare = out.flatMap((page, i) => (page[0] === "\x02" ? [i] : []));
-  return { out: out.map((page) => (page === "\x01" ? undefined : page.replace(/^\x02/, ""))), bare, pages: one.pages };
+    out = alike ? chosen(theirs.text, mine.text) : chosen(NOTHING.text, one.text),
+    bare = out.flatMap((page, i) => (/^[\x02\x03]/.test(page) ? [{ page: i, stamped: page[0] === "\x03" }] : []));
+  return { out: out.map((page) => (page === "\x01" ? undefined : page.replace(/^[\x02\x03]/, ""))), bare, pages: one.pages };
 }
 
-/** Of each page what the better of the two says, in the form in which the engine tells it: "\x01" for one that nobody read, and "\x02" before one that holds no letter. */
+/** Of each page what the better of the two says, in the form in which the engine tells it: "\x01" for one that nobody read, "\x02" before one that holds no letter, "\x03" before one that holds few and a large picture. */
 function chosen(theirs: Uint8Array, mine: Uint8Array): string[] {
   const e = start<PdfEngine>("pdf", MEMORY, WORK),
     size = theirs.length + mine.length + 65_536,

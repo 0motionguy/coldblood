@@ -28,14 +28,14 @@ pub fn eyes_open(nets: [u8], file: [u8]) -> u64 {
     match move std.hot.try_box_new_shared<Reader>(Reader { eyes: move e, fields: [], doc: move doc, page: .None }) { .Ok(h) => h, .Err(_) => 0 }
 }
 
-/// Paints the page with the number `i`, the first one is 0, and finds its lines. Tells how many.
+/// Paints the page with the number `i`, the first one is 0, and finds its lines. Tells how many. `stamped`: it holds some letters, and is to be read only when it is a scanned sheet beside them.
 @export("eyes_page")
-pub fn eyes_page(reader: u64, i: u32) -> u32 {
+pub fn eyes_page(reader: u64, i: u32, stamped: u32) -> u32 {
     let .Some(r) = std.hot.try_box_take<Reader>(reader) else { return UNREADABLE }
     let t = move r
     let laid: Result<Option<sheet.Laid>, bpypdf.Error> = try {
         if i.to_u64() >= t.doc.pages.len() { fail bpypdf.Error.Argument("there is no such page") }
-        sheet.page_laid(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()])?
+        sheet.page_laid(t.eyes, mut t.fields, t.doc, t.doc.pages[i.to_u64()], stamped != 0)?
     }
     keep(reader, move t, move laid)
 }
@@ -111,7 +111,7 @@ pub fn eyes_take(reader: u64, page: [u8]) -> u32 {
     t.page = .None
     let n: u32 = 0
     if eyes.taken(page) is .Some(found) {
-        t.page = .Some(sheet.Laid { found, k: 1.0 })
+        t.page = .Some(sheet.Laid { found, k: 1.0, bound: false })
         n = 1
     }
     let _ = std.hot.try_box_put<Reader>(reader, move t)
