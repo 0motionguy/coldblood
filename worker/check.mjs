@@ -43,7 +43,7 @@ try {
   const client = ["exec", "-i", container, "node", "worker/client.mjs"];
   const request = (s) => run(client, s).trim().split("\n").map(l => JSON.parse(l));
   const ask = (rows) => request(rows.map(line).join(""));
-  const bad = request("bad\n" + "x".repeat(2 ** 21 + 1) + "\n" +
+  const bad = request("bad\n" + "x".repeat(2 ** 23 + 1) + "\n" +
     line({ id: "bad", url: "file:///missing", html: "x" }) +
     line({ id: "missing", url: "https://example.org" }) + line({ id: "bad id" }) + "{}");
   assert.deepEqual(bad.map(x => x.error), ["invalid JSON", "line too long", "invalid base URL", "invalid page", "invalid id", "missing newline"]);
@@ -60,6 +60,10 @@ try {
   const removed = ask(pages.map(p => op(p.id, "ack")));
   assert(removed.every(r => r.acknowledged));
   assert.equal(ask([op(pages[0].id, "get")])[0].error, "unknown id");
+  assert.equal(ask([op(pages[0].id, "ack")])[0].acknowledged, false);
+  const large = { ...pages[0], html: "<!--" + "a".repeat(7_500_000) + "--><p>End of the document.</p>" };
+  assert.equal(ask([large])[0].page.markdown, "End of the document.");
+  assert(ask([op(large.id, "ack")])[0].acknowledged);
   console.log("RESTART", removed.length, "recovered, acknowledged and removed");
 
   // Seed the two durable states an interrupted parse can leave before its result commits.

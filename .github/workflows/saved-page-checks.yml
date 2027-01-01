@@ -16,9 +16,9 @@ jobs:
       - name: Verify the offline image on a single pinned core
         run: |
           set -eu
-          docker tag coldblood-reader:local coldblood-reader:offline-1
+          docker tag coldblood-reader:local coldblood-reader:offline-2
           export SEAT=1
-          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-1
+          docker run -d --name coldblood-reader-078a --init --network none --read-only --user node --cpuset-cpus "${SEAT:?}" --cpus 1 --cpu-shares 2 --memory 512m --memory-swap 512m --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --restart no --log-driver json-file --log-opt max-size=1m --log-opt max-file=2 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 --mount type=volume,source=coldblood-reader-078a,target=/jobs coldblood-reader:offline-2
           for i in $(seq 1 15); do
             if docker exec coldblood-reader-078a test -S /tmp/reader.sock; then break; fi
             sleep 1
@@ -27,7 +27,7 @@ jobs:
           printf '%s\n' '{"id":"sample","url":"https://example.org/","html":"<main><p>Field notes from the coast.</p></main>"}' | docker exec -i coldblood-reader-078a node worker/client.mjs | jq -e '.page.markdown | contains("Field notes")'
           printf '%s\n' '{"id":"sample","op":"ack"}' | docker exec -i coldblood-reader-078a node worker/client.mjs | jq -e '.acknowledged'
           docker stop -t 20 coldblood-reader-078a && docker rm coldblood-reader-078a
-          docker save coldblood-reader:offline-1 | gzip -1 > reader-linux-amd64.tar.gz
+          docker save coldblood-reader:offline-2 | gzip -1 > reader-linux-amd64.tar.gz
           sha256sum reader-linux-amd64.tar.gz | tee SHA256SUMS
           wc -c reader-linux-amd64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

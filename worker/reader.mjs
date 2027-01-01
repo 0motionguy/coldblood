@@ -9,7 +9,7 @@ import { seen } from "../dist/seen.js";
 
 process.umask(0o077);
 useEngines({}, { memoryMB: 128 });
-const maxLine = 2 * 1024 * 1024;
+const maxLine = 8 * 1024 * 1024;
 const db = new DatabaseSync("/jobs/reader.db");
 db.exec(`
   PRAGMA journal_mode=WAL;
@@ -34,7 +34,7 @@ function finish({ id, input, answer, attempts }) {
     try {
       const { html, url, status, sharp, foot } = JSON.parse(input);
       answer = JSON.stringify({ id, ...seen(html, url, status, { sharp, foot }) });
-      if (Buffer.byteLength(answer) > 4 * 1024 * 1024) answer = JSON.stringify({ id, error: "answer too large" });
+      if (Buffer.byteLength(answer) > maxLine) answer = JSON.stringify({ id, error: "answer too large" });
     } catch {
       answer = JSON.stringify({ id, error: "could not read page" });
     }
@@ -48,8 +48,7 @@ function handle(request) {
   if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return '{"error":"invalid id"}';
   const error = (message) => JSON.stringify({ id, error: message });
   if (op === "ack") {
-    ack.run(id);
-    return JSON.stringify({ id, acknowledged: true });
+    return JSON.stringify({ id, acknowledged: ack.run(id).changes === 1 });
   }
   const old = lookup.get(id);
   if (op === "get") return old ? finish(old) : error("unknown id");
