@@ -32,26 +32,26 @@ jobs:
             f.writeFileSync("b/get.txt", [...want].map((p) => `url = "${process.argv[1]}/pdfs/${p.split("/").map(encodeURIComponent).join("/")}"\noutput = "b/data/pdfs/${p}"\n`).join("")); console.log(want.size, "PDFs");
           ' "$H"
           curl -fsSL --create-dirs --parallel --parallel-max 16 --retry 3 --config b/get.txt && find b/data/pdfs -name '*.pdf' | wc -l
-      - name: The counter
+      - name: Describe rows near the margins on the known pages
         run: |
-          python3 -m venv b/py && b/py/bin/pip install -q numpy beautifulsoup4 tqdm rapidfuzz fuzzysearch pypdf pillow playwright
-          R=https://raw.githubusercontent.com/allenai/olmocr/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d/olmocr
-          for f in bench/benchmark bench/tests bench/table_parsing bench/report bench/utils bench/katex/render data/renderpdf repeatdetect; do curl -fsSL --create-dirs --retry 3 -o b/code/olmocr/$f.py $R/$f.py; done
-          for d in . bench bench/katex data; do touch b/code/olmocr/$d/__init__.py; done
-      - name: A single sheet with and without the new rule
-        run: |
-          git worktree add -q --detach r HEAD && cd r
-          npm ci --ignore-scripts && npm run build
-          if node --test --test-name-pattern='a PDF: isolated rows' test/coldblood.test.ts > ../original.log 2>&1; then echo "Already passes"; exit 1; fi
-          grep -F 'FIELD NOTES FROM THE NORTH' ../original.log
-          cp ../candidate/paper.wasm.br wasm/
-          node --test --test-name-pattern='a PDF' test/coldblood.test.ts
-      - name: The reader
-        working-directory: r
-        run: node bench/pdf.mjs ../b/data
-      - name: Counted
-        run: |
-          PYTHONPATH=b/code b/py/bin/python -W ignore -m olmocr.bench.benchmark --dir b/data --candidate coldblood --skip_baseline --bootstrap_samples 50 > b/count.txt 2>&1 || true; tail -n 5 b/count.txt
-          mkdir out && cp b/count.txt candidate/paper.wasm.br out/ && cp -r b/data/coldblood out/answers
+          cp candidate/paper.wasm.br wasm/
+          node --input-type=module <<'NODE'
+          import {readFileSync as read, writeFileSync as write} from 'node:fs';
+          import './src/engines.ts';
+          import {start} from './src/engine.ts';
+          const report = {};
+          for (const pdf of read('bench/pdf-seen.txt','utf8').split(/\r?\n/).filter(Boolean)) {
+            try {
+              const file=read('b/data/pdfs/'+pdf), e=start('paper',384<<20,8000000000n);
+              const at=e.blood_alloc(file.length,16), out=e.blood_alloc(1<<20,16);
+              new Uint8Array(e.memory.buffer,at,file.length).set(file);
+              const n=e.paper_read(at,file.length,out,1<<20,0,1);
+              if (n>1 && n<(1<<20)) report[pdf]=Buffer.from(e.memory.buffer,out,n).toString();
+            } catch { continue }
+          }
+          console.log(Object.keys(report).length);
+          if (!Object.keys(report).length) process.exit(1);
+          write('rows.json',JSON.stringify(report));
+          NODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "pdf-${{ matrix.name }}", path: out, retention-days: 5 }
+        with: { name: "rows", path: rows.json, retention-days: 1 }

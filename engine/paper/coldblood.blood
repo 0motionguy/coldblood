@@ -46,6 +46,24 @@ priv fn read_paper(data: [u8], first: u32, most: u32, mut all: std.bytes.Bytes) 
         let laid = lay_out_page(move p, true, true, false)
         parsed.push(move laid.page)
     }
+    if most == 1 {
+        mark_typed_text(mut parsed)
+        let body = compute_body_size(parsed)
+        for p in parsed {
+            all.push_str("$body ${p.page_width} ${p.page_height}\n")
+            let gone = page_chrome(p, body, false)
+            for i in 0..p.projected_lines.len() {
+                let l: view ProjectedLine = p.projected_lines[i]
+                let b = l.bbox
+                if b.y < p.page_height * 0.20 || b.y + b.height > p.page_height * 0.80 {
+                    let skip = gone.contains(i)
+                    let turned = is_rotated_line(l)
+                    all.push_str("${b.x} ${b.y} ${b.width} ${b.height} ${l.dominant_font_size} ${l.all_bold} ${l.all_italic} ${l.in_figure} $turned $skip ${l.text}\n")
+                }
+            }
+        }
+        return true
+    }
     let _ = apply_layout(mut parsed, outline, config, true)
     leave_out_page_numbers(mut parsed, total == 1)
     all.push_str("+$total")
