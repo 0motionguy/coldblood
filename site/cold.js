@@ -334,6 +334,7 @@ function measure() {
 }
 
 // ── scrolling moves the camera ─────────────────────────────────────────────
+let second = 0; // the second picture of a screen that stands still
 function scrolled() {
   if (!tops.length) return;
   const y = scrollY,
@@ -372,10 +373,13 @@ function scrolled() {
     if (id() === "cold") ask().catch(() => {}); // (what the page says without asking stays there)
     if (frozen[id()]) picture?.text(frozen[id()]);
   }
-  if (calm) {
-    picture?.once();
-    picture?.once();
-  } // (twice: what a picture hands to the shaders, the veins of the crawl among it, is seen in the next one)
+  if (calm && picture) {
+    picture.once();
+    cancelAnimationFrame(second);
+    second = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => picture.once());
+    });
+  } // (and once more when the screen has come: until then the browser still says that nothing of it is seen, and the race would stand there without its cells. What a picture hands to the shaders, the veins of the crawl among it, is seen in the next one too)
 }
 /** What stands in the ice at which screen, and puts it there when that one is in front. */
 const frozen = { top: ROWS };
@@ -960,6 +964,7 @@ const bodies = autopsies.sites.map((a, i) => {
     b.addEventListener("click", () => {
       site = i;
       dissected();
+      if (quiet()) picture?.once(); // (a picture that stands still opens the ribs when it is drawn, and nobody else asks for it here)
     });
     $("#bodies").append(b);
     return b;
@@ -970,6 +975,7 @@ depths.forEach((b, i) =>
     if (i) drills ??= new Map((await json("drills.json")).sites.map((s) => [s.site, s]));
     deep = i;
     dissected();
+    if (quiet()) picture?.once();
   }),
 );
 function dissected() {
