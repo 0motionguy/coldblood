@@ -1,0 +1,103 @@
+/// RSS 2.0 and Atom. One byte names each field, zero ends it. The page reader takes the HTML fields.
+namespace bloodparse;
+
+priv fn feed_field(mut out: std.bytes.Bytes, key: u8, value: [u8]) {
+    out.push_byte(key)
+    push_field_text(mut out, value)
+    out.push_byte(0)
+}
+
+/// The text of one element. XML escapes are resolved once, except inside CDATA.
+priv fn feed_value(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, key: u8) fails { OfficeError } {
+    let text = std.bytes.Bytes.new()
+    let start = x.from
+    let end = x.to
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Done => fail .Unreadable("the feed ends inside a field")
+            .Start => { depth += 1 }
+            .End => {
+                depth -= 1
+                if depth > 0 { text.push_byte(' ') }
+            }
+            .Text => push_xml_text(mut text, s[x.from..x.to], x.raw)
+        }
+    }
+    if s[start..end] != s[x.from..x.to] { fail .Unreadable("mismatched fields in the feed") }
+    feed_field(mut out, key, text)
+}
+
+priv fn feed_author(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => { if x.is(s, "name") { feed_value(s, mut x, mut out, 'a')? } else { x.skip(s) } }
+            .End => return
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside an author")
+        }
+    }
+}
+
+priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool) fails { OfficeError } {
+    feed_field(mut out, 'i', b"")
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "link") && atom {
+                    let rel = x.text_of(s, "rel")
+                    if rel == "alternate" || rel.is_empty() { feed_field(mut out, 'l', x.text_of(s, "href")) }
+                    x.skip(s)
+                } else if x.is(s, "link") && x.attribute(s, "href").is_none() {
+                    feed_value(s, mut x, mut out, 'l')?
+                } else if x.is(s, "title") { feed_value(s, mut x, mut out, 't')? }
+                else if x.is(s, "author") && atom { feed_author(s, mut x, mut out)? }
+                else if x.is(s, "author") || x.is(s, "creator") { feed_value(s, mut x, mut out, 'a')? }
+                else if x.is(s, "published") || x.is(s, "pubDate") || x.is(s, "date") { feed_value(s, mut x, mut out, 'd')? }
+                else if x.is(s, "updated") { feed_value(s, mut x, mut out, 'u')? }
+                else if x.is(s, "id") || x.is(s, "guid") { feed_value(s, mut x, mut out, 'g')? }
+                else if x.is(s, "encoded") { feed_value(s, mut x, mut out, 'h')? }
+                else if x.is(s, "description") { feed_value(s, mut x, mut out, 's')? }
+                else if atom && (x.is(s, "content") || x.is(s, "summary")) && x.text_of(s, "url").is_empty() {
+                    let html = x.text_of(s, "type") == "html"
+                    let key: u8 = if x.is(s, "summary") { if html { 's' } else { 'b' } } else if html { 'h' } else { 'p' }
+                    feed_value(s, mut x, mut out, key)?
+                } else { x.skip(s) }
+            }
+            .End => {
+                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) { return }
+                fail .Unreadable("mismatched entry in the feed")
+            }
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside an entry")
+        }
+    }
+}
+
+fn read_feed(s: [u8], mut out: std.bytes.Bytes) fails { OfficeError } {
+    let x = XmlScan {}
+    if !x.next_element(s) { fail .Unreadable("no feed was found") }
+    let atom = x.is(s, "feed")
+    if !atom && (!x.is(s, "rss") || !x.next_element(s) || !x.is(s, "channel")) { fail .Unreadable("no RSS channel was found") }
+    out.push_byte('+')
+    let count: u64 = 0
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "title") { feed_value(s, mut x, mut out, 'T')? }
+                else if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
+                    if count == 500 { feed_field(mut out, '!', b""); return }
+                    feed_entry(s, mut x, mut out, atom)?
+                    count += 1
+                } else { x.skip(s) }
+            }
+            .End => {
+                if (atom && x.is(s, "feed")) || (!atom && x.is(s, "channel")) { return }
+                fail .Unreadable("mismatched end of the feed")
+            }
+            .Text => {}
+            .Done => fail .Unreadable("the feed is incomplete")
+        }
+        if out.len() > 8 * 1024 * 1024 { fail .TooLarge("more than 8 MB of feed text") }
+    }
+}

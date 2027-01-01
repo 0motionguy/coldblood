@@ -212,6 +212,10 @@ The answer comes as data, and every value in it is looked for on the pages that 
 
 It never signs in, buys, sends a message, writes anybody's details or leaves the website it was given, whoever steers it. That is judged before every step, by what a control is (the form it stands in, what its fields ask for, where it leads) and by its words in sixteen languages. It is care and no wall; what protects you is that this browser has no name, no login and no cookies of yours.
 
+### RSS and Atom
+
+Give a feed URL to `coldblood`, `read(url)` or `read_page`. Each entry keeps its source link, date and author when supplied. The reader prefers the entry's content and labels summaries. A feed may hold only the newest entries. Reading it makes no requests for the articles. To follow their links on the same site, start a crawl at the feed URL.
+
 ### Public posts
 
 X previews show the text of short posts and may cut long ones short. Reddit previews show the title, author and community. Neither includes replies.
