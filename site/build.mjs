@@ -108,7 +108,7 @@ const files = () => {
       .replaceAll("{{lanes}}", NUMBER[lanes.length])
       .replaceAll(
         "{{quick}}",
-        `${big(NUMBER[quick])} of ${NUMBER[lanes.length]} ${quick === 1 ? "is" : "are"} quicker than Coldblood${quick ? ` and ${quick === 1 ? "loses" : "lose"} more` : ""}, ${better ? `${NUMBER[better]} ${better === 1 ? "loses" : "lose"}` : "none loses"} less.`,
+        `${big(NUMBER[quick])} ${quick === 1 ? "is" : "are"} quicker${quick ? ` and ${quick === 1 ? "loses" : "lose"} more` : ""}, ${better ? `${NUMBER[better]} ${better === 1 ? "loses" : "lose"}` : "none loses"} less.`,
       )
       .replace('id="beside"></dl>', () => {
         // (on the same machine as the race: names one knows, the quickest first)

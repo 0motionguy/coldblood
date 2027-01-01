@@ -9,7 +9,7 @@ const [run, ...files] = process.argv.slice(2),
 const SHOWN = [
   ["coldblood-sharp", "Coldblood", "Blood", "blood", "--sharp"],
   ["bleedability", "bleedability", "Blood", "blood"],
-  ["defuddle", "Defuddle", "Obsidian’s clipper", "obsidian"],
+  ["defuddle", "Defuddle", "Obsidian", "obsidian"],
   ["trafilatura", "trafilatura", "FineWeb’s reader", "huggingface"],
   ["readability", "Readability", "Firefox’s reader", "firefox"],
   ["firecrawl-blood", "firecrawl-blood", "Firecrawl", "firecrawl"],

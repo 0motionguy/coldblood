@@ -57,9 +57,9 @@ export function hands({ data, root, inks, quiet, say }) {
     span = longest * 1.02;
     Object.assign(race, { step, longest });
     for (const b of tabs) b.setAttribute("aria-pressed", String(b.value === task.id));
-    const order = `coldblood do ${task.site} "${task.task}"`;
-    say($("#order"), order);
-    $("#order").closest("[data-copy]").dataset.copy = `npx coldblood do ${task.url} ${JSON.stringify(task.task)}`;
+    const words = task.task.includes('"') ? `'${task.task}'` : `"${task.task}"`;
+    say($("#order"), `coldblood do ${task.site} ${words}`);
+    $("#order").closest("[data-copy]").dataset.copy = `npx coldblood do ${task.url} ${words}`;
     cells.forEach((c, i) => {
       // (what the picture says, for whoever does not see it)
       c.querySelector("ol").replaceChildren(
@@ -80,7 +80,7 @@ export function hands({ data, root, inks, quiet, say }) {
     if (asked === lane + data.tasks.indexOf(task) * 100) return;
     asked = lane + data.tasks.indexOf(task) * 100;
     const r = runs[lane];
-    say($("#came-who"), `${r.name} after ${r.took.toFixed(1)} s, ${r.right ? "right" : "not right"}`);
+    say($("#came-who"), `${r.name}\n${r.right ? "right" : "not right"} after ${r.took.toFixed(1)} s`);
     say($("#came"), r.answer ?? "no answer");
     $("#came").classList.toggle("lost", !r.right);
   }
@@ -149,9 +149,10 @@ export function hands({ data, root, inks, quiet, say }) {
   function text(words, x, y, colour, align = "left") {
     g.textAlign = align;
     const w = g.measureText(words).width,
+      tall = boxes[0][3] * 0.44,
       left = align === "left" ? x : x - w;
     g.fillStyle = inks.veil;
-    g.fillRect(left - 4, y - 9, w + 8, 18);
+    g.fillRect(left - 4, y - tall, w + 8, 2 * tall);
     g.fillStyle = colour;
     g.fillText(words, x, y + 0.5);
   }
@@ -179,7 +180,8 @@ export function hands({ data, root, inks, quiet, say }) {
       g.globalAlpha = 1;
       g.fillStyle = inks.thaw;
       g.textAlign = s ? "center" : "left";
-      g.fillText(s ? `${s} s` : "0", at(0, s) + (lines ? lines[0](first - h * 0.5 - 11) - lines[0](first) : 0), first - h * 0.5 - 11);
+      const x = at(0, s) + (lines ? lines[0](first - h * 0.5 - 11) - lines[0](first) : 0);
+      if (x + 20 < boxes[0][4]) g.fillText(s ? `${s} s` : "0", x, first - h * 0.5 - 11);
     }
     runs.forEach((r, i) => {
       const [, , y, , right] = boxes[i],
