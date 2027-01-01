@@ -690,6 +690,8 @@ test("a zipped page, a PDF under a wrong name, plain JSON, and what is said when
     [pdf.kind, pdf.pages, pdf.title, pdf.markdown.split("\n")[0]],
     ["pdf", 1, "feeds.pdf", "| Ice cores, one year | 6.50 |"],
   );
+  const part = await read(at + "/feeds.pdf", { ...open, pdf: async () => ({ text: "The first three", pages: 12, read: 3 }) });
+  assert.deepEqual([part.markdown, part.pages, part.notes], ["The first three", 12, ["only 3 of 12 pages were read"]]);
   assert.ok(
     (await read(at + "/data.json", open)).markdown.includes('{"a":"<b>"}') || (await read(at + "/data.json", open)).markdown.includes("a"),
   );
@@ -733,16 +735,17 @@ test("a longer crawl reads on other threads what it would read itself: each page
 test("a crawl asks beside its reading: the site never has more than was allowed, its own list is asked for at once and still comes before what stands two links away", async () => {
   const page = (title: string, links: string[]) =>
     `<!doctype html><title>${title}</title><main><h1>${title}</h1><p>${`The words of ${title} are not those of another page. `.repeat(12)}</p>${links.map((l) => `<a href="${l}">${l}</a> `).join("")}</main>`;
-  const when: [string, number][] = [];
+  const told: string[] = [];
   let now = 0,
     most = 0;
   const own = http.createServer((q, a) => {
     const u = q.url!,
       late = u.startsWith("/sitemap") ? 200 : 20,
       listed = u === "/sitemap.xml";
-    when.push([u, performance.now()]);
+    told.push(`asked ${u}`);
     if (/^\/[a-z]\d*$/.test(u)) most = Math.max(most, ++now);
     setTimeout(() => {
+      told.push(`answered ${u}`);
       if (/^\/[a-z]\d*$/.test(u)) now--;
       const body = listed
         ? `<urlset>${["s1", "s2"].map((x) => `<url><loc>${base}/${x}</loc></url>`).join("")}</urlset>`
@@ -761,14 +764,15 @@ test("a crawl asks beside its reading: the site never has more than was allowed,
   });
   await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`,
-    at = (u: string) => when.find(([x]) => x === u)![1];
+    titles = async (max: number, atOnce: number) =>
+      (await crawl(`${base}/`, { private: true, browser: "never", max, atOnce })).pages.map((p) => p.title);
   try {
-    const c = await crawl(`${base}/`, { private: true, browser: "never", max: 40, atOnce: 6 });
-    const asked = when.map(([u]) => u).filter((u) => /^\/(?:[a-z]\d*)?$/.test(u)); // (in the order of the questions: which answer is through first is the computer's affair)
-    assert.deepEqual([c.pages.length, asked.slice(0, 5).sort()], [40, ["/", "/a", "/b", "/s1", "/s2"]]);
-    assert.ok(at("/a") < at("/sitemap.xml") + 150, "the first links do not wait for the list");
-    assert.ok(at("/d0") > at("/s2"), "what is two links away does");
+    const many = await titles(40, 6);
+    assert.deepEqual([many.length, ["Front", "A", "B", "S1", "S2"].filter((t) => !many.includes(t))], [40, []]);
+    assert.ok(told.indexOf("asked /a") < told.indexOf("answered /sitemap.xml"), "the first links do not wait for the list");
     assert.ok(most <= 6 && most > 3, `${most} at once`);
+    // (one at a time, for of six that are asked at once any may be answered first)
+    assert.deepEqual(await titles(6, 1), ["Front", "A", "B", "S1", "S2", "D0"], "what is two links away does");
   } finally {
     own.close();
     own.closeAllConnections();
