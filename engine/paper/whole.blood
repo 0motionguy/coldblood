@@ -53,11 +53,14 @@ pub fn whole_sentences(md: str) -> str {
     let fenced = false
     for line in md.split("\n") {
         if line.starts_with("```") || line == "$$" { fenced = !fenced }
-        if fenced || is_blank(line) || line == "---" { kept.push(line.clone()); continue }
+        if fenced || is_blank(line) || line == "---" || line.starts_with(FIGURE) { kept.push(line.clone()); continue }
         if last is .Some(k) && stands_alone_behind(kept, k) && breaks_off_before(kept[k], line) {
             let whole = joined_to(kept[k], line)
-            while kept.len() > k { let _ = kept.try_pop() }
+            let pictures: Vec<str> = []
+            while kept.len() > k { if kept.try_pop() is .Some(l) && l.starts_with(FIGURE) { pictures.push(l) } }
             kept.push(whole)
+            // (a picture between its two halves goes behind it)
+            for n in 0..pictures.len() { kept.push(""); kept.push(pictures[pictures.len() - 1 - n].clone()) }
             continue
         }
         last = .Some(kept.len())
@@ -66,10 +69,10 @@ pub fn whole_sentences(md: str) -> str {
     std.text.join(kept, "\n")
 }
 
-/// Whether nothing but blank lines stands behind line `k`, one of them at the least, and one drawn line at the most.
+/// Whether nothing but blank lines and pictures stands behind line `k`, one of them at the least, and one drawn line at the most.
 priv fn stands_alone_behind(kept: Vec<str>, k: u64) -> bool {
     let drawn: u64 = 0
-    for i in k + 1..kept.len() { if kept[i] == "---" { drawn += 1 } else if !is_blank(kept[i]) { return false } }
+    for i in k + 1..kept.len() { if kept[i] == "---" { drawn += 1 } else if !is_blank(kept[i]) && !kept[i].starts_with(FIGURE) { return false } }
     kept.len() > k + 1 && drawn < 2
 }
 
@@ -130,6 +133,7 @@ test "a sentence that the column cut is one again, and what only stands beside i
     let half = "It has been shown before that extremely small and very cold"
     assert whole_sentences("$half grains of it\n\n---\n\nquantities can be found.\n\nNext.") == "$half grains of it quantities can be found.\n\nNext."
     assert whole_sentences("$half grains of it,\n\nand more of them.") == "$half grains of it, and more of them."
+    assert whole_sentences("$half grains of it,\n\n![](img_p1_1.png)\n\n![](img_p1_2.png)\n\nand more of them.") == "$half grains of it, and more of them.\n\n![](img_p1_1.png)\n\n![](img_p1_2.png)"
     assert whole_sentences("$half grains of mate-\n\nrials that we know.") == "$half grains of materials that we know."
     assert whole_sentences("**$half grains**\n\n**of the winter.** And so on.") == "**$half grains of the winter.** And so on."
     for md in [

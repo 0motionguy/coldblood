@@ -36,7 +36,7 @@ export type PdfEngine = Common & {
   bpdf_markdown(doc: bigint, most: bigint): bigint;
   /** Of the pages that two readers told, a zero byte behind each, the better ones (engine/pdf/paper/choose.blood). `every`: each page that holds a large picture is marked. */
   bpdf_choose(theirs: number, theirBytes: number, mine: number, myBytes: number, out: number, outBytes: number, every: number): number;
-  /** 1 when what was read off a scan is better than the letters that lie under it. */
+  /** 1 when what was read off a scan is better than the letters that lie under it, 2 when it is not and says something else. */
   bpdf_better(seen: number, seenBytes: number, layer: number, layerBytes: number): number;
   bpdf_words(doc: bigint, page: number): bigint;
   bpdf_waiting(doc: bigint): bigint;

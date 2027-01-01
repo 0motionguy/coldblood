@@ -76,7 +76,12 @@ function open(file: Uint8Array): Eyes {
       const n =
         work(() =>
           "page" in what
-            ? e.eyes_page(reader, what.page, Number(what.stamped ?? false), ...((what.part ?? [0, 0, 0, 0]) as [number, number, number, number]))
+            ? e.eyes_page(
+                reader,
+                what.page,
+                Number(what.stamped ?? false),
+                ...((what.part ?? [0, 0, 0, 0]) as [number, number, number, number]),
+              )
             : given(what, (at) => e.eyes_picture(reader, at, what.length)),
         ) >>> 0;
       return n === UNREADABLE ? no("it is damaged, too large, or of a kind that is not known here") : n;

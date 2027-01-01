@@ -184,10 +184,14 @@ async function pdf(
     ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
     ...(got.read < got.pages ? [`only ${got.read} of ${got.pages} pages were read`] : []),
     ...(got.seen
-      ? [`${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it${took(got)}, ${MAY_BE_WRONG}`]
+      ? [
+          `${got.seen} of ${got.pages} pages ${got.seen === 1 ? "is a picture and was" : "are pictures and were"} read off it${took(got)}, ${MAY_BE_WRONG}`,
+        ]
       : []),
     ...(got.pictures
-      ? [`${got.pictures} ${got.pictures === 1 ? "picture among its text was" : "pictures among its text were"} read as well${took(got)}, ${MAY_BE_WRONG}`]
+      ? [
+          `${got.pictures} ${got.pictures === 1 ? "picture among its text was" : "pictures among its text were"} read as well${took(got)}, ${MAY_BE_WRONG}`,
+        ]
       : []),
     ...(got.unseen
       ? [

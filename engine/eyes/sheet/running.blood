@@ -4,14 +4,21 @@ namespace sheet
 
 /// Takes them out of `rows`, two above and two below at the most. `high`: how high the page is; `usual`: the size in which most of it is set.
 priv fn leave_out_running(items: Vec<Item>, mut rows: Vec<Vec<u32>>, high: f64, usual: f64) {
+    if usual <= 0.0 { return }
+    leave_out_imprint(items, mut rows, high, usual)
     for top in [true, false] {
         for _ in 0..2 {
             let n = rows.len()
-            if n < 6 || usual <= 0.0 { return }
+            if n < 6 { return }
             let row = if top { 0u64 } else { n - 1 }
             let a = reach(items, rows[row])
             let b = reach(items, rows[if top { 1 } else { n - 2 }])
             let (text, pieces, second) = said(items, rows[row], usual)
+            let edge = (if top { high - a.b } else { a.a }) / high
+            if edge < 0.15 && (is_known_head(text) || counts_columns(items, rows[row], usual)) {
+                let _ = rows.try_remove(row)
+                continue
+            }
             // the outermost row of a list or of a table is one like the others: they end in a number as well, or their second piece begins at the same place
             let numbers: u64 = 0
             let alike: u64 = 0
@@ -24,7 +31,7 @@ priv fn leave_out_running(items: Vec<Item>, mut rows: Vec<Vec<u32>>, high: f64, 
             if rows[row].len() > 1 && (numbers > 2 || alike > 2) { break }
             let mark = MarginRow {
                 top, bold: false, italic: false, pieces
-                edge: ((if top { high - a.b } else { a.a }) / high).to_f32()
+                edge: edge.to_f32()
                 gap: ((if top { a.a - b.b } else { b.a - a.b }) / usual).to_f32()
                 size: (size_of_row(items, rows[row]) / usual).to_f32()
                 numbered: has_number(items, rows[row])
@@ -33,6 +40,44 @@ priv fn leave_out_running(items: Vec<Item>, mut rows: Vec<Vec<u32>>, high: f64, 
             let _ = rows.try_remove(row)
         }
     }
+}
+
+/// An article begins with the name of its journal, the volume and the number, in rows that stand close to each other and apart from the text.
+priv fn leave_out_imprint(items: Vec<Item>, mut rows: Vec<Vec<u32>>, high: f64, usual: f64) {
+    if rows.len() < 8 { return }
+    let all = reach(items, rows[0])
+    if high - all.b > high * 0.075 { return }
+    let k: u64 = 1
+    while k < 5 {
+        let next = reach(items, rows[k])
+        if all.a - next.b > usual * 0.45 { break }
+        all.a = std.f64.min(all.a, next.a)
+        k += 1
+    }
+    if k < 2 || k == 5 || all.a - reach(items, rows[k]).b < usual * 1.25 { return }
+    let named = false
+    for r in 0..k {
+        let (text, _, _) = said(items, rows[r], usual)
+        if text.len() > 150 || caption_label(text) || size_of_row(items, rows[r]) > usual * 1.1 { return }
+        if publication_line(text) { named = true }
+    }
+    if named { for _ in 0..k { let _ = rows.try_remove(0) } }
+}
+
+/// "13" above one column and "14" above the other.
+priv fn counts_columns(items: Vec<Item>, row: Vec<u32>, usual: f64) -> bool {
+    if row.len() != 2 { return false }
+    let a: view Item = items[row[0].to_u64()]
+    let b: view Item = items[row[1].to_u64()]
+    if a.letters + b.letters > 0 || a.digits > 4 || b.digits > 4 || a.s.len() != a.digits || b.s.len() != b.digits || b.x0 - a.x1 < usual * 5.0 { return false }
+    value_of(a.s) + 1 == value_of(b.s)
+}
+
+priv fn value_of(s: str) -> u32 {
+    let n: u32 = 0
+    let d: [u8] = s
+    for c in d { n = n * 10 + (c - '0').to_u32() }
+    n
 }
 
 /// From where to where a row reaches, measured from below.
@@ -110,4 +155,17 @@ test "a running head with its number goes, and so does a number alone; the first
         list.push(item_at("$k", 400.0, 412.0, y, 2))
     }
     assert left_of(list).len() == 12
+}
+
+test "the number of a patent, those of its columns, and the name of a journal in three rows go" {
+    let page = page_with("text", "x")
+    page[0] = item_at("US 8,980,155 B2", 260.0, 340.0, 770.0, 9)
+    page[1] = item_at("13", 170.0, 180.0, 756.0, 2)
+    page.push(item_at("14", 420.0, 430.0, 756.0, 2))
+    assert left_of(page).len() == 12
+    let article = page_with("BULLETIN OF THE", "x")
+    article[0].y = 786.0
+    article[1] = item_at("NORTHERN SOCIETY FOR ICE", 60.0, 300.0, 776.0, 0)
+    article.push(item_at("Volume 81, Number 6, November 1975", 60.0, 300.0, 766.0, 0))
+    assert left_of(article).len() == 12
 }

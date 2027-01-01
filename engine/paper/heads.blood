@@ -6,12 +6,27 @@ fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
     if keep_running { return detect_margin_line_numbers(page, body) }
     let out = if page.page_height <= 0.0 { detect_margin_line_numbers(page, body) } else { detect_single_page_chrome(page, body) }
     for i in model_chrome(page).items_view() { out.insert(i) }
+    leave_out_known_heads(page, mut out)
     if page.projected_lines.len() >= 6 && body > 0.0 && page.page_height > 0.0 {
         let foot: Option<u64> = .None
         outer_row(page, body, false, mut foot, mut out)
         outer_row(page, body, true, mut foot, mut out)
     }
     out
+}
+
+/// A row that says what it is goes with all that stands beside it, however near the text begins.
+priv fn leave_out_known_heads(page: ParsedPage, mut out: Set<u64>) {
+    let lines: view Vec<ProjectedLine> = page.projected_lines
+    for i in 0..lines.len() {
+        let b = lines[i].bbox
+        let y = b.y + b.height * 0.5
+        if b.height <= 0.0 || (y > page.page_height * 0.25 && y < page.page_height * 0.85) || is_rotated_line(lines[i]) || !is_known_head(trim_both(lines[i].text)) { continue }
+        for k in 0..lines.len() {
+            let o = lines[k].bbox
+            if (o.y + o.height * 0.5 - y).abs() < b.height * 0.4 { out.insert(k) }
+        }
+    }
 }
 
 @derive(Copy)
@@ -185,7 +200,7 @@ priv fn leave_out_heads(mut texts: Vec<str>, numbers: Vec<u64>, single: bool) {
     let lines: Vec<Vec<str>> = []
     let edges: Vec<Vec<Edge>> = []
     for t in texts {
-        let l = t.split("\n")
+        let l = without_stamps(t.split("\n"))
         edges.push(edges_of(l))
         lines.push(move l)
     }
@@ -203,6 +218,38 @@ priv fn leave_out_heads(mut texts: Vec<str>, numbers: Vec<u64>, single: bool) {
         for k in 0..lines[i].len() { if !gone[i].contains(k) { kept.push(lines[i][k].clone()) } }
         texts[i] = std.text.join(kept, "\n")
     }
+}
+
+/// The lines of a page without what a publisher prints on every copy that somebody takes: who took it, when and from where. It stands at an edge, or upright beside the text, and comes first or last.
+priv fn without_stamps(move lines: Vec<str>) -> Vec<str> {
+    if !(lines.any { l => is_stamp(l) }) { return lines }
+    let full: u64 = 0
+    for l in lines { if says_something(l) { full += 1 } }
+    let out: Vec<str> = []
+    let k: u64 = 0
+    for l in lines {
+        if says_something(l) {
+            k += 1
+            if is_stamp(l) && (k <= 2 || k + 3 > full) {
+                // (one blank line stays of the two around it)
+                if out.len() > 0 && is_blank(out[out.len() - 1]) { let _ = out.try_pop() }
+                continue
+            }
+        }
+        out.push(l.clone())
+    }
+    out
+}
+
+/// Neither blank nor the place of a picture.
+priv fn says_something(line: str) -> bool { !is_blank(line) && !line.starts_with(FIGURE) }
+
+priv fn is_stamp(line: str) -> bool {
+    if line.len() < 20 || line.len() > 260 || !is_of_words(trim_front(line)) { return false }
+    for mark in ["This content downloaded from", "Authorized licensed use limited to", "copyright restrictions may apply", "Electronic copy available at: http", "All use subject to http"] { if line.contains(mark) { return true } }
+    let from = line.contains("Downloaded from") || line.contains("Downloaded From: ")
+    if !from && !line.contains("Downloaded by ") { return false }
+    line.contains("http") || line.contains(" on ") || line.contains(" at ") || (from && line.contains(" by "))
 }
 
 /// The first or the last line of a page, and its words.
@@ -248,7 +295,7 @@ priv fn outer_of(lines: Vec<str>, top: bool) -> Option<Outer> {
     let at: Option<u64> = .None
     let full: u64 = 0
     for i in 0..lines.len() {
-        if is_blank(lines[i]) { continue }
+        if !says_something(lines[i]) { continue }
         full += 1
         if !top || at.is_none() { at = .Some(i) }
     }
@@ -313,7 +360,7 @@ priv fn counts_on(numbers: Vec<u64>, edges: Vec<Vec<Edge>>, i: u64, number: Opti
 priv fn edges_of(lines: Vec<str>) -> Vec<Edge> {
     let out: Vec<Edge> = []
     let full: Vec<u64> = []
-    for i in 0..lines.len() { if !is_blank(lines[i]) { full.push(i) } }
+    for i in 0..lines.len() { if says_something(lines[i]) { full.push(i) } }
     if full.len() <= 3 { return out }
     for top in [true, false] {
         for k in 0u64..2 {
@@ -543,6 +590,12 @@ test "a page number goes by itself, or with what it can only stand in" {
     for line in ["- 15 -", "Page 3", "Page 3 of 12", "3 of 12", "3/12", "iv", "A-3", "**PAGE 15**", "Miller et al."] { assert stays([line.clone()], []).is_empty() }
     for line in ["Chapter", "3.5 percent", "Call 555 0142", "Total 15"] { assert stays([line.clone()], []).len() == 1 }
     assert stays(["", "", ""], ["CHAPTER TWO PAGE 15", "Page 16 of 90", "Page 17"]).is_empty()
+}
+
+test "what a publisher prints on a copy goes, and a sentence about a download stays" {
+    assert stays(["Downloaded from https://ice.example/ by guest on March 3, 2020"], ["on June 25, 2017 http://ice.example/ Downloaded from"]).is_empty()
+    assert stays([""], ["License or copyright restrictions may apply to redistribution; see https://ice.example/terms"]).is_empty()
+    assert stays(["The sequences were downloaded from the library on March 3, 2020, by hand"], ["Downloaded by nobody"]).len() == 2
 }
 
 test "a head with a number goes when the pages around it count on, and stays when they do not" {

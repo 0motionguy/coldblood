@@ -153,7 +153,8 @@ export function together({ out, pages }: Pages, bare: Bare[], seen: (string | un
       pictures++;
     } else {
       const now = stamped ? withScan(was, text) : text;
-      if (now !== was) found++;
+      if (now !== was && hasText(was) && now.startsWith(was)) pictures++;
+      else if (now !== was) found++;
       all[page] = now;
     }
   }
@@ -172,16 +173,17 @@ export function together({ out, pages }: Pages, bare: Bare[], seen: (string | un
 /** The line that stands for a picture (engine/paper/pictures.blood). */
 const PICTURE = /^\uE000(\d+) (\d+) (\d+) (\d+)$/gm;
 
-/** A page that holds letters, and what was read off the scan on it. A stamp stays above that, unless it was read off the sheet as well. Many letters are those that somebody has read in the scan before: then the better of the two is told. */
+const wordsOf = (page: string): string[] => page.replace(PICTURE, "").match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+/** More than a stamp, a title or a page number. */
+const hasText = (page: string): boolean => wordsOf(page).length > 60;
+/** A page that holds letters, and what was read off the scan on it. A stamp stays above that, unless it was read off the sheet as well. Many letters are those that somebody has read in the scan before: then the better of the two is told. Or they are the text, and the picture has print of its own: that comes behind it, unless it has a place among the text already. */
 function withScan(page: string, seen: string): string {
-  const words = page.replace(PICTURE, "").match(/[\p{L}\p{N}]{3,}/gu) ?? [];
-  if (words.length > 60) return better(seen, page) ? seen : page;
-  return words.filter((word) => seen.includes(word)).length > words.length * 0.6 ? seen : `${page}\n\n${seen}`;
-}
-function better(seen: string, page: string): boolean {
+  const both = `${page}\n\n${seen}`;
+  if (!hasText(page)) return wordsOf(page).filter((word) => seen.includes(word)).length > wordsOf(page).length * 0.6 ? seen : both;
   const e = start<PdfEngine>("pdf", MEMORY, WORK),
-    [a, b] = [new TextEncoder().encode(seen), new TextEncoder().encode(page)];
-  return e.bpdf_better(put(e, a), a.length, put(e, b), b.length) === 1;
+    [a, b] = [new TextEncoder().encode(seen), new TextEncoder().encode(page)],
+    told = e.bpdf_better(put(e, a), a.length, put(e, b), b.length);
+  return told === 1 ? seen : told === 2 && !page.includes("\uE000") ? both : page;
 }
 
 /** Throws with the reason when the file cannot be read. The slower of the two readers leaves off after half of the time. */

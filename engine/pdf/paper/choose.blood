@@ -52,12 +52,22 @@ priv fn next_page(d: [u8], mut at: u64) -> Option<[u8]> {
     .Some(page[a..b])
 }
 
+/// Without the signs that no reader sees, and some others as everybody types them: three dots for "…", and one mark of quotation for two single ones (‘‘so’’).
 priv fn push_seen(mut out: std.bytes.Bytes, d: [u8]) {
     let i: u64 = 0
     while i < d.len() {
         let c = d[i]
         if (c < 0x20 && c != '\t' && c != '\n') || c == 0x7F { i += 1; continue }
         if c == 0xC2 && i + 1 < d.len() && d[i + 1] < 0xA0 { i += 2; continue }
+        if c == 0xE2 && i + 2 < d.len() && d[i + 1] == 0x80 {
+            let e = d[i + 2]
+            if e == 0xA6 { out.push_str("..."); i += 3; continue }
+            if (e == 0x98 || e == 0x99) && i + 5 < d.len() && d[i + 3] == 0xE2 && d[i + 4] == 0x80 && d[i + 5] == e {
+                out.push_str(if e == 0x98 { "“" } else { "”" })
+                i += 6
+                continue
+            }
+        }
         out.push_byte(c)
         i += 1
     }
@@ -384,7 +394,86 @@ pub fn is_better(seen: [u8], layer: [u8]) -> bool {
     let b = words_in(layer)
     if a.all.len() < 20 || b.all.len() < 20 { return false }
     // (in parts of a thousand, for the two have not the same number of words)
-    broken(seen, b) * 1000 / a.all.len() + 5 < broken(layer, a) * 1000 / b.all.len()
+    let (mine, theirs) = (broken(seen, b) * 1000 / a.all.len(), broken(layer, a) * 1000 / b.all.len())
+    if mine + 5 < theirs { return true }
+    if mine > theirs + 5 { return false }
+    let (one, other) = (small_words(a), small_words(b))
+    let both = in_both(one, other)
+    both * 10 >= std.num.min(one.sum, other.sum) * 6 && ill_made(one, other) + 5 < ill_made(other, one)
+}
+
+/// Whether a picture on the page has print of its own, which stands nowhere among the letters.
+pub fn says_more(seen: [u8], layer: [u8]) -> bool {
+    let a = words_in(seen)
+    let b = words_in(layer)
+    let new: u64 = 0
+    let long: u64 = 0
+    for w in a.all {
+        if w.len() <= 3 { continue }
+        long += 1
+        if (b.many.get(w) ?? 0) == 0 { new += 1 }
+    }
+    new >= 10 && new * 2 > long
+}
+
+/// The words of a page without their large letters, and how many of each there are.
+priv struct Small { all: Vec<str>, many: Map<str, u32>, sum: u64 }
+
+priv fn small_words(page: Words) -> Small {
+    let out = Small { all: [], many: Map.new(), sum: 0 }
+    for w in page.all {
+        let b = std.bytes.Bytes.with_capacity(w.len())
+        let d: [u8] = w
+        for c in d { b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+        let s = b.into_str_lossy()
+        let n = page.many.get(w) ?? 0
+        let before = out.many.get(s) ?? 0
+        if before == 0 { out.all.push(s.clone()) }
+        out.many.insert(s, before + n)
+        out.sum += n.to_u64()
+    }
+    out
+}
+
+priv fn in_both(a: Small, b: Small) -> u64 {
+    let n: u64 = 0
+    for w in a.all { n += std.num.min(a.many.get(w) ?? 0, b.many.get(w) ?? 0).to_u64() }
+    n
+}
+
+/// How ill the words are made that only `own` has: each counts by the share of its threes of letters that are in none of the words that both have, and the sum is told for a thousand of those.
+/// Where one has "composltron" and the other "composition", the threes of the second one are found in other words of the page as well.
+priv fn ill_made(own: Small, other: Small) -> u64 {
+    let known: Set<u32> = Set.new()
+    for w in own.all {
+        if (other.many.get(w) ?? 0) == 0 { continue }
+        for t in threes(w) { let _ = known.insert(t) }
+    }
+    let sum: u64 = 0
+    for w in own.all {
+        let n = own.many.get(w) ?? 0
+        let m = other.many.get(w) ?? 0
+        if n <= m || !has_word(w) { continue }
+        let all = threes(w)
+        let missing: u64 = 0
+        for t in all { if !known.contains(t) { missing += 1 } }
+        sum += (n - m).to_u64() * missing * 1000 / all.len()
+    }
+    sum / std.num.max(1, in_both(own, other))
+}
+
+/// The threes of a word, with a blank before and behind it.
+priv fn threes(w: str) -> Vec<u32> {
+    let d: [u8] = w
+    let out: Vec<u32> = []
+    let (a, b): (u32, u32) = (0, 32)
+    for k in 0..d.len() + 1 {
+        let c: u32 = if k < d.len() { d[k].to_u32() } else { 32 }
+        if k > 0 { out.push(a << 16 | b << 8 | c) }
+        a = b
+        b = c
+    }
+    out
 }
 
 /// How many words of `page` are none.
@@ -427,6 +516,18 @@ test "what was read again is taken when the letters under the scan were bad, and
     let bad = "Unfortunately, conventional Speculative execution typi cally provides a limited performance improve ment because only a Small number of instructionS can be speculatively executed in Such a sySteM by then."
     assert is_better(good, bad) && !is_better(bad, good) && !is_better(good, good)
     assert !is_better("a few words only", bad)
+}
+
+test "a word that is made like no other on the page tells the bad reading, and print that the letters lack is told beside them" {
+    let good = "The composition of the glass and the position of its phases in a solution show that the transition of the condition is the result of a reaction and no addition of another portion of it at the station."
+    let bad = good.replace("composition", "composltron").replace("reaction", "rcaetlon")
+    assert is_better(good, bad) && !is_better(bad, good)
+    assert says_more("accuracy 95.00% precision 96.15% specificity 96.25% recall 93.75% sensitivity 0.9494 score 0.9003 matrix", good) && !says_more(good, good) && !says_more("two words", good)
+}
+
+test "three dots and a mark of quotation are told as they are typed" {
+    let all = chosen("He said ‘‘so…’’ and ‘no’.\u{0}", "\u{0}", false)
+    assert (all.to_str() ?? "") == "He said “so...” and ‘no’.\u{0}"
 }
 
 test "a page that lost most of its letters, or whose prices stand in a row, is told by the other" {

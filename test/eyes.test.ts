@@ -172,7 +172,11 @@ test("a picture among the text is read when somebody asks for it, and what it sa
     const looked = readPdf(file, undefined, true);
     assert.equal(words(looked.text), `ABOVE IT AND A LITTLE MORE ${ALL} BELOW IT`);
     assert.deepEqual([looked.pictures, looked.seen, looked.unseen], [1, undefined, undefined]);
-    assert.equal(readPdf(file, 0, true).text, "Above it, and a little more.\n\n\n\nBelow it.", "no time: the line that stood for it is gone");
+    assert.equal(
+      readPdf(file, 0, true).text,
+      "Above it, and a little more.\n\n\n\nBelow it.",
+      "no time: the line that stood for it is gone",
+    );
   } finally {
     WebAssembly.Instance = Real;
   }
@@ -227,7 +231,10 @@ test("a PDF of which one page is a picture comes whole and says what was read of
   const both = await read(`${at}/both.pdf`, open);
   assert.equal(words(both.markdown), `EVERY WORD OF THIS PAGE IS SET IN A FONT ${ALL}`);
   assert.deepEqual([both.kind, both.pages, both.notes.length], ["pdf", 2, 1]);
-  assert.match(both.notes[0], /^1 of 2 pages is a picture and was read off it, in \d+\.\d s, so a letter or a figure here and there may be wrong$/);
+  assert.match(
+    both.notes[0],
+    /^1 of 2 pages is a picture and was read off it, in \d+\.\d s, so a letter or a figure here and there may be wrong$/,
+  );
   const sheet = await read(`${at}/sheet.png`, open);
   assert.deepEqual([words(sheet.markdown), sheet.kind, sheet.title, sheet.notes.length], [ALL, "picture", "sheet.png", 1]);
   await assert.rejects(

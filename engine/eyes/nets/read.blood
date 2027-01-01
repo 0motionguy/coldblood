@@ -3,8 +3,8 @@ namespace eyes
 
 /// A word and where on its line it stands: parts of the line's length, from its left end on.
 pub struct Said { pub s: str, pub from: f64, pub to: f64 }
-/// What a line says. `sure`: the mean over its letters, from 0 to 1.
-pub struct Line { pub at: Box, pub words: Vec<Said>, pub sure: f64 }
+/// What a line says. `sure`: the mean over its letters, from 0 to 1. `standing`: it runs from below to above, or the other way.
+pub struct Line { pub at: Box, pub words: Vec<Said>, pub sure: f64, pub standing: bool }
 
 priv const HIGH: u64 = 40
 /// The network makes four places of the line into one; the line's length is a multiple of eight.
@@ -59,12 +59,37 @@ priv fn turned(c: u32) -> u32 {
 
 // --- cutting out ---
 
-/// The line `b` of the picture as the field that the second network reads, and how many places of it the line fills; none when it is too small or too long to be one. What stands upright is laid down.
-priv fn cut(pic: image.Image, b: Box, mut fields: Vec<Field>) -> Option<u64> {
+/// How much higher than wide a line is.
+priv fn tallness(b: Box) -> f64 { std.f64.max(length(b, 0, 3), length(b, 1, 2)) / std.f64.max(0.1, std.f64.max(length(b, 0, 1), length(b, 3, 2))) }
+
+/// What is higher than this is a letter by itself, or a line that stands on its end; and no letter is as high as that.
+priv const TALL: f64 = 1.5
+priv const TALLEST_LETTER: f64 = 4.0
+
+/// What the line `b` says. One that is tall is read as it stands, laid down from above and laid down from below, as the title at the side of a chart is, and the reading counts of which the network is surest.
+pub fn Eyes.said_at(e: Eyes, mut fields: Vec<Field>, pic: image.Image, b: Box) -> Option<Line> {
+    let tall = tallness(b)
+    let best: Option<Line> = .None
+    let sure: f64 = 0.0
+    for way in 0u32..3 {
+        if (way == 0 && tall > TALLEST_LETTER) || (way > 0 && tall < TALL) { continue }
+        let .Some(n) = cut(pic, b, way > 0, mut fields) else { continue }
+        if way == 2 { round(mut fields[0], n) }
+        e.read.run(mut fields)
+        let l = spell(e, fields[e.read.out], n, b)
+        if best.is_some() && (l.words.is_empty() || l.sure <= sure + 0.02) { continue }
+        l.standing = way > 0
+        sure = l.sure
+        best = .Some(l)
+    }
+    best
+}
+
+/// The line `b` of the picture as the field that the second network reads, and how many places of it the line fills; none when it is too small or too long to be one. `upright`: it stands on its end and is laid down.
+priv fn cut(pic: image.Image, b: Box, upright: bool, mut fields: Vec<Field>) -> Option<u64> {
     let wide = std.f64.max(length(b, 0, 1), length(b, 3, 2))
     let high = std.f64.max(length(b, 0, 3), length(b, 1, 2))
     if wide < 2.0 || high < 2.0 { return .None }
-    let upright = high / wide >= 1.5
     let (long, low) = if upright { (high, wide) } else { (wide, high) }
     if long / low > MOST_LONG { return .None }
     let f = HIGH.to_f64() / low
@@ -214,5 +239,5 @@ priv fn spell(e: Eyes, x: Field, places: u64, b: Box) -> Line {
         to = std.f64.min(1.0, (until[i] + 1).to_f64() / length)
     }
     if s.len() > 0 { words.push(Said { s, from, to }) }
-    Line { at: b, words, sure: if which.is_empty() { 0.0 } else { sum / which.len().to_f64() } }
+    Line { at: b, words, sure: if which.is_empty() { 0.0 } else { sum / which.len().to_f64() }, standing: false }
 }

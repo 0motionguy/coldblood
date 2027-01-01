@@ -166,7 +166,11 @@ export async function pdfAside(
   if (home) letters = readLetters(file, ms, every);
   else
     await forLetters(() =>
-      onThread({ file, ms, every, paper: compiled("paper"), pdf: compiled("pdf") }, async (ask) => void (letters = await ask<Pages>()), off),
+      onThread(
+        { file, ms, every, paper: compiled("paper"), pdf: compiled("pdf") },
+        async (ask) => void (letters = await ask<Pages>()),
+        off,
+      ),
     );
   const bare = bareOf(letters!),
     seen: (string | undefined)[] = bare.map(() => undefined);

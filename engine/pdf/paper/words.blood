@@ -5,7 +5,9 @@ namespace paper
 pub fn of_words(words: [bpypdf.Word]) -> str {
     let sizes: Vec<f64> = [w.size for w in words]
     let use: Vec<u32> = [i.to_u32() for i in 0..words.len()]
-    page(words, use, middle(move sizes))
+    let out = std.bytes.Bytes.new()
+    push_seen(mut out, page(words, use, middle(move sizes)))
+    out.into_str_lossy()
 }
 
 // --- the lines of a price list ---

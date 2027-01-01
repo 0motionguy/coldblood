@@ -1,25 +1,98 @@
-/// Where the pictures of a page stand in its text, for somebody who can read what is written in them. Ours, like coldblood.blood.
+/// The pictures of a page among its text, for somebody who can read what is written in them. Ours, like coldblood.blood.
 namespace bloodparse;
 
 /// The sign that begins a line in the place of a picture. It belongs to nobody, so no text means anything by it. Behind it stand the edges of the picture, left, top, right and bottom, in points from
 /// the upper left corner of the page.
 const PICTURE: str = "\u{E000}"
+/// How bloodparse writes a picture.
+const FIGURE: str = "![](img_"
 /// A picture smaller than this holds a mark or a name.
 const LEAST_WIDE: f32 = 90.0
 const LEAST_HIGH: f32 = 30.0
+/// What ends above this part of the sheet, or begins below that one, is the sign of a house, as a running head is no part of the text.
+const HEAD_ENDS: f32 = 0.145
+const FOOT_BEGINS: f32 = 0.88
 
-/// bloodparse writes a picture as "![](img_p1_2.png)". Each becomes such a line; a small one goes.
+/// Finds the blocks of a page and writes its Markdown. It stands in for bloodparse's own, which keep.txt leaves out: that one puts a picture where its height on the sheet falls among the lines, and so it cuts
+/// a heading or a sentence that stands beside it, in the other column as well. Here the text is what it is without pictures, and they go between its blocks.
+priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: Vec<OutlineTarget>, config: LiteParseConfig, markdown: bool) {
+    let options = BlockOptions {
+        sizes: rules.sizes.clone()
+        running: rules.running.clone()
+        chrome: page_chrome(page, rules.body, config.keep_headers_footers)
+        outline: outline.filter { o => o.page_index >= 0 && o.page_index.to_u64() + 1 == page.page_number }
+        image_mode: .Off
+        old_tables: config.old_tables
+    }
+    let blocks = page_blocks(mut page, options)
+    page.projected_lines = []
+    if !markdown { return }
+    let pictures: Vec<ImageRef> = if config.image_mode == .Off { [] } else { placed_images(page).filter { r => belongs_to_text(r.bbox, page.page_height) } }
+    if !pictures.is_empty() && blocks is .Some(b) {
+        page.markdown = page_markdown(page, .Some(with_pictures(b, pictures)))
+        return
+    }
+    page.markdown = page_markdown(page, blocks)
+    for r in pictures { page.markdown.push("\n\n$FIGURE${r.id}.png)") }
+}
+
+priv fn belongs_to_text(b: Rect, high: f32) -> bool { b.width >= LEAST_WIDE && b.height >= LEAST_HIGH && b.y + b.height > high * HEAD_ENDS && b.y < high * FOOT_BEGINS }
+
+/// The blocks with the pictures among them, those that go to one place from above to below.
+priv fn with_pictures(blocks: Vec<PositionedBlock>, pictures: Vec<ImageRef>) -> Vec<PositionedBlock> {
+    let right: f32 = 0.0
+    for b in blocks { if b.bbox is .Some(o) { right = right.max(o.x + o.width) } }
+    let at: Vec<u64> = pictures.map { r => place_among(blocks, r.bbox, r.bbox.width > right * 0.6) }
+    let order: Vec<u64> = Vec.from_fn(pictures.len()) { k => k }
+    order.sort_by { a, b => total_cmp(pictures[a].bbox.y + pictures[a].bbox.x * 0.01, pictures[b].bbox.y + pictures[b].bbox.x * 0.01) }
+    let out: Vec<PositionedBlock> = []
+    for i in 0..=blocks.len() {
+        for k in order {
+            if at[k] == i { out.push(PositionedBlock { block: .Figure { id: pictures[k].id.clone(), format: pictures[k].format.clone() }, bbox: .Some(pictures[k].bbox) }) }
+        }
+        if i < blocks.len() { out.push(blocks[i].clone()) }
+    }
+    out
+}
+
+/// Before which block a picture goes: behind the lowest of those that stand above it in its column, else before the highest of those below it, else where its height puts it. One that is `wide` stands below
+/// both columns, and so it goes behind the last of all that are above it.
+priv fn place_among(blocks: Vec<PositionedBlock>, b: Rect, wide: bool) -> u64 {
+    let above: Option<u64> = .None
+    let below: Option<u64> = .None
+    let lowest = -std.f32.INFINITY
+    let highest = std.f32.INFINITY
+    for i in 0..blocks.len() {
+        let .Some(o) = blocks[i].bbox else { continue }
+        if (o.x + o.width).min(b.x + b.width) - o.x.max(b.x) <= 0.3 * o.width.min(b.width) { continue }
+        // (what is written on the picture itself stands behind it)
+        let on_it = o.y >= b.y - 2.0 && o.y + o.height <= b.y + b.height + 2.0
+        if !on_it && o.y + o.height * 0.5 <= b.y + b.height * 0.5 {
+            if wide || o.y + o.height > lowest { above = .Some(i) }
+            lowest = lowest.max(o.y + o.height)
+        } else if o.y < highest {
+            below = .Some(i)
+            highest = o.y
+        }
+    }
+    if above is .Some(i) { return i + 1 }
+    if below is .Some(i) { return i }
+    for i in 0..blocks.len() { if blocks[i].bbox is .Some(o) && o.y > b.y { return i } }
+    blocks.len()
+}
+
+/// bloodparse writes a picture as "![](img_p1_2.png)". Each becomes a line with its place.
 pub fn with_places(md: str, page: ParsedPage) -> str {
-    if !md.contains("![](img_") { return md.clone() }
+    if !md.contains(FIGURE) { return md.clone() }
     let out: Vec<str> = []
     for line in md.split("\n") {
-        if !line.starts_with("![](img_") {
+        if !line.starts_with(FIGURE) {
             out.push(line.clone())
             continue
         }
         for r in page.image_refs {
+            if !line.contains("img_${r.id}.") { continue }
             let b = r.bbox
-            if !line.contains("img_${r.id}.") || b.width < LEAST_WIDE || b.height < LEAST_HIGH { continue }
             out.push("$PICTURE${point_at(b.x)} ${point_at(b.y)} ${point_at(b.x + b.width) + 1} ${point_at(b.y + b.height) + 1}")
             break
         }
@@ -29,12 +102,38 @@ pub fn with_places(md: str, page: ParsedPage) -> str {
 
 priv fn point_at(x: f32) -> i64 { if x > 0.0 { x.to_i64() } else { 0 } }
 
-test "a picture becomes a line with its place, a small one goes, and the text stays" {
-    let page = ParsedPage { page_number: 1, page_width: 600.0, page_height: 800.0, text: "", text_items: [] }
-    page.image_refs = [
-        ImageRef { id: "p1_1", bbox: Rect { x: 60.4, y: 100.0, width: 200.2, height: 90.0 }, obj_index: 0, format: "png", pixel_width: 400, pixel_height: 180, rotation: 0.0, bits_per_pixel: 8, colorspace: 0 }
-        ImageRef { id: "p1_2", bbox: Rect { x: 60.0, y: 20.0, width: 40.0, height: 40.0 }, obj_index: 1, format: "png", pixel_width: 40, pixel_height: 40, rotation: 0.0, bits_per_pixel: 8, colorspace: 0 }
+priv fn paragraph_at(text: str, x: f32, y: f32, width: f32, height: f32) -> PositionedBlock {
+    PositionedBlock { block: .Paragraph { text: text.clone(), bold: false, italic: false }, bbox: .Some(Rect { x, y, width, height }) }
+}
+
+priv fn picture_at(id: str, x: f32, y: f32, width: f32, height: f32) -> ImageRef {
+    ImageRef { id: id.clone(), bbox: Rect { x, y, width, height }, obj_index: 0, format: "png", pixel_width: 0, pixel_height: 0, rotation: 0.0, bits_per_pixel: 0, colorspace: 0 }
+}
+
+test "a picture goes into its own column, between two blocks, and a wide one behind all that is above it" {
+    let blocks: Vec<PositionedBlock> = [
+        paragraph_at("title", 50.0, 60.0, 500.0, 20.0), paragraph_at("left above", 50.0, 100.0, 240.0, 100.0), paragraph_at("left below", 50.0, 500.0, 240.0, 100.0)
+        paragraph_at("right above", 310.0, 100.0, 240.0, 200.0), paragraph_at("right below", 310.0, 500.0, 240.0, 100.0)
     ]
-    assert with_places("one\n\n![](img_p1_1.png)\n\ntwo\n\n![](img_p1_2.png)", page) == "one\n\n\u{E000}60 100 261 191\n\ntwo\n"
+    assert place_among(blocks, Rect { x: 310.0, y: 310.0, width: 240.0, height: 150.0 }, false) == 4
+    assert place_among(blocks, Rect { x: 50.0, y: 210.0, width: 240.0, height: 250.0 }, false) == 2
+    assert place_among(blocks, Rect { x: 50.0, y: 320.0, width: 500.0, height: 150.0 }, true) == 4
+    assert place_among(blocks, Rect { x: 50.0, y: 30.0, width: 500.0, height: 20.0 }, true) == 0
+    let pictures: Vec<ImageRef> = [picture_at("p1_1", 310.0, 310.0, 240.0, 150.0), picture_at("p1_2", 50.0, 210.0, 240.0, 250.0)]
+    let all = with_pictures(blocks, pictures)
+    assert all.len() == 7 && all[2].block is .Figure { .. } && all[5].block is .Figure { .. }
+}
+
+test "the sign of a house at the edge of the sheet is no picture of the text, and neither is a small one" {
+    assert belongs_to_text(Rect { x: 60.0, y: 100.0, width: 200.0, height: 90.0 }, 800.0)
+    assert !belongs_to_text(Rect { x: 60.0, y: 20.0, width: 200.0, height: 90.0 }, 800.0)
+    assert !belongs_to_text(Rect { x: 60.0, y: 720.0, width: 200.0, height: 60.0 }, 800.0)
+    assert !belongs_to_text(Rect { x: 60.0, y: 300.0, width: 40.0, height: 40.0 }, 800.0)
+}
+
+test "a picture becomes a line with its place, and the text stays" {
+    let page = ParsedPage { page_number: 1, page_width: 600.0, page_height: 800.0, text: "", text_items: [] }
+    page.image_refs = [picture_at("p1_1", 60.4, 100.0, 200.2, 90.0)]
+    assert with_places("one\n\n![](img_p1_1.png)\n\ntwo", page) == "one\n\n\u{E000}60 100 261 191\n\ntwo"
     assert with_places("only text", page) == "only text"
 }

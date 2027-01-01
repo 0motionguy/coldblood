@@ -16,6 +16,6 @@ pub fn c_choose(theirs: [u8], mine: [u8], mut out: [u8], every: u32) -> u32 {
     all.len().to_u32()
 }
 
-/// 1 when what was read off a scan is better than the letters that lie under it (choose.blood).
+/// 1 when what was read off a scan is better than the letters that lie under it, 2 when it is not and says something else (choose.blood).
 @export("bpdf_better")
-pub fn c_better(seen: [u8], layer: [u8]) -> u32 { if paper.is_better(seen, layer) { 1 } else { 0 } }
+pub fn c_better(seen: [u8], layer: [u8]) -> u32 { if paper.is_better(seen, layer) { 1 } else if paper.says_more(seen, layer) { 2 } else { 0 } }

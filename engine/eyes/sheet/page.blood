@@ -73,7 +73,7 @@ pub fn picture_laid(e: eyes.Eyes, mut fields: Vec<eyes.Field>, file: [u8]) -> Op
     laid(e, mut fields, move right, k, false)
 }
 
-/// The words of it, as they are to be read, out of what was read of its lines.
+/// The words of it, as they are to be read, out of what was read of its lines. What belongs to no row, the title at the side of a chart and the numbers of its axis, comes behind them.
 pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, mut l: Laid, read: [u8]) -> Vec<bpypdf.Word> {
     let lines = e.settled(mut fields, mut l.found, read, LEAST) catch { _ => return [] }
     let high = l.found.pic.h.to_f64() / l.k
@@ -84,7 +84,9 @@ pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, mut l: Laid, read: [u
     // most of a page is set in one size; the network's boxes are not so exact
     let sizes: Vec<f64> = [i.h for i in items]
     let usual = eyes.middle(move sizes)
-    let rows = rows_of(items, all)
+    let axes = axes_of(items, all, usual)
+    for a in axes { all.retain { i => !a.contains(i) } }
+    let rows = rows_of(items, without_line_numbers(items, move all, usual))
     if l.bound { leave_out_running(items, mut rows, high, usual) }
     let order = sorted(items, rows)
     let out: Vec<bpypdf.Word> = []
@@ -98,7 +100,26 @@ pub fn words_of(e: eyes.Eyes, mut fields: Vec<eyes.Field>, mut l: Laid, read: [u
             out.push(bpypdf.Word { text: mended(t.s, pounds > 1), x0: t.x0, y0: y - size * 0.5, x1: t.x1, y1: y + size * 0.5, size, line: n, font: 0, ux: 1.0, uy: 0.0 })
         }
     }
+    for l in lines { if l.standing { put_below(mut out, [w.s.clone() for w in l.words], usual) } }
+    for a in axes { put_below(mut out, [items[i.to_u64()].s.clone() for i in a], usual) }
     out
+}
+
+/// A line by itself below all others.
+priv fn put_below(mut out: Vec<bpypdf.Word>, words: Vec<str>, usual: f64) {
+    let size = std.f64.max(usual, 1.0)
+    let y = 0.0 - size * 4.0
+    let n: u64 = 0
+    if out.len() > 0 {
+        y = std.f64.min(0.0, out[out.len() - 1].y0) - size * 4.0
+        n = out[out.len() - 1].line + 1
+    }
+    let x: f64 = 0.0
+    for w in words {
+        let long = w.len().to_f64() * size * 0.5
+        out.push(bpypdf.Word { text: w.clone(), x0: x, y0: y, x1: x + long, y1: y + size, size, line: n, font: 0, ux: 1.0, uy: 0.0 })
+        x = x + long + size * 0.25
+    }
 }
 
 /// Where only figures can stand, the network now and then sees letters: beside the sign of a currency ("£ll.50" is "£11.50"), and a pound that looks like an E ("E4.95") where the page has others.
@@ -129,6 +150,7 @@ priv fn mended(s: str, pounds: bool) -> str {
 priv fn items_of(lines: Vec<eyes.Line>, k: f64, high: f64) -> Vec<Item> {
     let slopes: Vec<f64> = []
     for l in lines {
+        if l.standing { continue }
         let dx = (l.at.x[1] + l.at.x[2] - l.at.x[0] - l.at.x[3]) / 2.0
         let dy = (l.at.y[1] + l.at.y[2] - l.at.y[0] - l.at.y[3]) / 2.0
         if dx > 5.0 * eyes.length(l.at, 0, 3) { slopes.push(dy / dx) }
@@ -136,6 +158,7 @@ priv fn items_of(lines: Vec<eyes.Line>, k: f64, high: f64) -> Vec<Item> {
     let slope = eyes.middle(move slopes)
     let out: Vec<Item> = []
     for l in lines {
+        if l.standing { continue }
         let ax = (l.at.x[0] + l.at.x[3]) / 2.0
         let ay = (l.at.y[0] + l.at.y[3]) / 2.0
         let bx = (l.at.x[1] + l.at.x[2]) / 2.0
@@ -257,6 +280,7 @@ priv fn gutter(items: Vec<Item>, rows: Vec<Vec<u32>>, i: u64) -> Option<(u64, f6
     let tries: u64 = 0
     let j = seen.len()
     while j >= 4 && tries < 60 {
+        if is_wide_table(rows, i, i + j, seen[j - 1]) { j -= 1; continue }
         let best: Option<f64> = .None
         let wide: f64 = 0.0
         for s in seen[j - 1] {
@@ -269,6 +293,16 @@ priv fn gutter(items: Vec<Item>, rows: Vec<Vec<u32>>, i: u64) -> Option<(u64, f6
         j -= 1
     }
     .None
+}
+
+/// Four strips and more that nothing crosses, and few words between them: these are the columns of a table.
+priv fn is_wide_table(rows: Vec<Vec<u32>>, i: u64, j: u64, free: Vec<Strip>) -> bool {
+    let inner: u64 = 0
+    for s in free { if s.a > 0.0 - OUTSIDE && s.b < OUTSIDE { inner += 1 } }
+    if inner < 4 { return false }
+    let words: u64 = 0
+    for r in i..j { words += rows[r].len() }
+    words * 2 < (inner + 1) * (j - i) * 5
 }
 
 priv fn two_columns(items: Vec<Item>, rows: Vec<Vec<u32>>, i: u64, j: u64, x: f64, h: f64) -> bool {
