@@ -241,6 +241,18 @@ test("an index of thousands of entries leads to every page it names, not only to
   }
 });
 
+test("the first thousand links count resolved addresses before switching to distinct pages", () => {
+  const index = Array.from({ length: 998 }, (_, i) => `<a href="/${i}#one">Link ${i}</a>`).join("");
+  const { links } = readPage(
+    index + '<a href="https://münchen.example/">First</a><a href="https://xn--mnchen-3ya.example/">Same</a>' +
+      '<a href="/0#two">Thousandth</a><a href="/0#three">Old page</a><a href="/new#four">New page</a>' +
+      '<a href="/new#five">Same page</a>',
+    "https://docs.example/",
+  );
+  assert.equal(links.length, 1001);
+  assert.deepEqual(links.slice(-3).map((l) => l.text), ["First", "Thousandth", "New page"]);
+});
+
 test("links start where the page says they do", () => {
   const body = `<main><h1>Packages</h1><p>${"Twelve packages, built this morning and signed before noon. ".repeat(6)}<a href="crates/ice">The ice crate</a></p></main>`,
     of = (base: string) => readPage(`<html><head><title>T</title>${base}</head><body>${body}</body></html>`, "https://docs.example/a/b");
