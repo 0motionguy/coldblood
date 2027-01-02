@@ -54,6 +54,7 @@ code, pre { font: inherit; }
 .mark { display: inline-flex; align-items: center; gap: 0.16em; font: 900 1.875rem / 1 var(--font-display); text-transform: uppercase; }
 .mark svg { height: 0.86em; fill: currentColor; } /* (half a blood cell, half an ice crystal, cut by the page's own blade) */
 .mark path:first-child { fill: var(--color-blood); }
+@media (max-width: 22.4rem) { .mark { font-size: 1.5rem; } }
 .bar nav { display: flex; gap: clamp(0.25rem, 1.4vw, 1.25rem); font-size: var(--text-small); }
 .bar nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-1); }
 .bar nav a[aria-current] { color: var(--color-vein); }
