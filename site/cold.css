@@ -51,7 +51,9 @@ code, pre { font: inherit; }
 .tags span::after { content: ""; position: absolute; right: 0; bottom: 0; width: 1px; height: calc(var(--long) + 0.8125rem); background: var(--color-line); }
 .bar { position: fixed; inset: 0 0 auto; z-index: 3; display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: max(var(--space-2), env(safe-area-inset-top)) var(--edge) var(--space-2); }
 .bar::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(var(--color-veil), var(--color-dusk) 55%, var(--color-clear)); }
-.mark { font: 900 1.875rem / 1 var(--font-display); text-transform: uppercase; }
+.mark { display: inline-flex; align-items: center; gap: 0.16em; font: 900 1.875rem / 1 var(--font-display); text-transform: uppercase; }
+.mark svg { height: 0.86em; fill: currentColor; } /* (half a blood cell, half an ice crystal, cut by the page's own blade) */
+.mark path:first-child { fill: var(--color-blood); }
 .bar nav { display: flex; gap: clamp(0.25rem, 1.4vw, 1.25rem); font-size: var(--text-small); }
 .bar nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: var(--space-1); }
 .bar nav a[aria-current] { color: var(--color-vein); }
