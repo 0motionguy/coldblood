@@ -2,7 +2,7 @@
 
 ![A stream of blood, cut by a blade of light, comes out of it as ice with rows of data in it: scrape in cold blood](site/card.jpg)
 
-Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no Python, no Docker. It needs Node.js 22.11 or newer.
+Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no bill, no Python, no Docker. It needs Node.js 22.11 or newer.
 
 <!-- speed -->
 
@@ -291,3 +291,5 @@ for name in page paper pdf eyes office site places judge mcp; do docker build -f
 ## Whose work this builds on
 
 The page engine builds on [Blood Browser](https://github.com/context-dot-dev/blood-browser) (MIT) and the word lists of [Defuddle](https://github.com/kepano/defuddle) (MIT), the engines for PDFs are the reader of [bloodparse](https://github.com/doug-andrade/bloodparse) (Apache 2.0) and [pdfsheaf](https://github.com/Hilani/pdfsheaf) (BSD 3-Clause), and the one for Office files is that part of bloodparse. [NOTICES.md](NOTICES.md) says what is theirs and what is ours. Coldblood itself is MIT.
+
+Made by [@itsmiroko](https://x.com/itsmiroko), who also makes [PNL Terminal](https://terminal.pnl.social), for when there is blood on the charts.
