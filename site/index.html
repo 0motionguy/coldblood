@@ -51,8 +51,8 @@
     <button type="button" class="cmd" data-copy="npx coldblood crawl https://docs.python.org/3/ --include /3/ --max 400 --out pages/"><code><i>$</i> coldblood crawl docs.python.org/3/</code><span class="said">Copy</span></button>
     <div class="beside">
       <h3>A copy of this site on a GitHub machine, each crawler as it comes:</h3>
-      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.4 s</dd></div><div><dt>Firecrawl</dt><dd>3.9 s</dd></div><div><dt>Scrapy</dt><dd>22 s</dd></div><div><dt>Crawl4AI</dt><dd>61 s</dd></div></dl>
-      <p>Spider (2.1&nbsp;s), Scrapy and Crawlee (59&nbsp;s) bring HTML, the others clean text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All nine, on GitHub</a></p>
+      <dl class="facts less"><div><dt>Coldblood</dt><dd>{{took:coldblood}} s</dd></div><div><dt>Firecrawl</dt><dd>{{took:firecrawl-blood}} s</dd></div><div><dt>Scrapy</dt><dd>{{took:scrapy}} s</dd></div><div><dt>Crawl4AI</dt><dd>{{took:crawl4ai-http}} s</dd></div></dl>
+      <p>Spider ({{took:spider}}&nbsp;s), Scrapy and Crawlee ({{took:crawlee}}&nbsp;s) bring HTML, the others clean text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All nine, on GitHub</a></p>
     </div>
   </div>
 </section>
