@@ -1,5 +1,5 @@
 /// Five of Coldblood's nine engines, whose whole source lies here: `blood check && blood test`. No capabilities: none of them can open a file, the network or the clock.
-/// The other four (paper, pdf, eyes, mcp) fetch the sources they build on first: engine/<name>/Dockerfile. NOTICES.md says whose work is in which.
+/// The other four (paper, pdf, eyes, mcp) fetch the sources they build on first. All nine in one go: `node engine/lay.mjs check`. NOTICES.md says whose work is in which.
 Workspace {
     members: ["engine/page/*", "engine/judge", "engine/site", "engine/places", "engine/office"]
     toolchain: "0.0.30"

@@ -284,7 +284,13 @@ It has no telemetry and sends nothing home; [PRIVACY.md](PRIVACY.md) says what l
 
 There are nine engines, each in a file of its own: one reads pages, two read PDFs (where the first does not understand a page in full, or breaks its words apart, you get the second one's), one reads scans and images, one reads Office files and e-books, one knows websites (what they are built with, who is behind them, their `robots.txt` and sitemaps), one finds the endpoints in their scripts, one decides what is content, and one talks to your agent. `coldblood proof` takes them out of the package you installed and prints what they ask their host for. The answer is an empty list, and that is a property of a WebAssembly file, not a promise. A counter built into each file stops it after a fixed amount of work, and its memory is capped, so a page made to hang a reader does not hang this one.
 
-They are built from the sources in `engine/`, and a check on GitHub rebuilds them with every change and compares them with the ones in the package:
+The source of all nine lies open. With [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30) on your computer, one command checks and tests every one of them. Five lie here whole. The other four build on other people's work, so it first fetches their sources, each at one fixed commit:
+
+```sh
+node engine/lay.mjs check
+```
+
+The files in the package are built from these sources. A check on GitHub rebuilds them with every change and compares them byte for byte with the ones in the package. Here you need only Docker:
 
 ```sh
 for name in page paper pdf eyes office site places judge mcp; do docker build -f engine/$name/Dockerfile -o wasm engine; done
