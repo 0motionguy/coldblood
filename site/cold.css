@@ -317,7 +317,7 @@ html:not(.live) :is(#again, #beat-again) { display: none; } /* (without the pict
 .agents :focus-visible span { opacity: 1; }
 .sealed { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); }
 .sealed p { max-width: 58ch; }
-.sealed a { text-decoration: underline; text-underline-offset: 0.3em; }
+:is(.sealed, .lede) a { text-decoration: underline; text-underline-offset: 0.3em; }
 .source { max-width: 100%; padding: var(--space-1) var(--space-2); background: var(--color-ice); color: var(--color-black); font-weight: 700; line-height: 1.4; white-space: pre-wrap; }
 .source span { display: inline-block; }
 .lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: var(--space-2) var(--space-3); }
