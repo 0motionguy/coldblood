@@ -148,6 +148,7 @@ const files = () => {
       // (without a script the clock stands at what ours took)
       .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${took(ours.seconds)}</b> <span id="pacing">seconds, and Coldblood has the whole site</span>`)
       .replaceAll("{{home}}", took(ours.seconds))
+      .replace(/\{\{took:([\w-]+)\}\}/g, (_, id) => took(by(id).seconds))
       .replaceAll("{{finds}}", String(stack.finds.length))
       .replaceAll("{{stackday}}", stack.at)
       .replaceAll("{{siteday}}", site.at)
