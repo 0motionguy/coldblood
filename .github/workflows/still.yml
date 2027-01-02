@@ -1,0 +1,20 @@
+name: trailer stills
+on: { push: { branches: ["try-trailer-still**"] } }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  take:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { seg: ["vein,hair,cut,name", "crawl,table", "spine", "race", "agents,seal", "type,end"] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts && npm run build && npm i --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1 && node site/build.mjs
+      - run: |
+          (node site/build.mjs 8790 > /dev/null 2>&1) &
+          sleep 3; node .github/trailer/film.mjs http://127.0.0.1:8790/ still "${{ matrix.seg }}" "$(cat .github/trailer/shape)" "$(cat .github/trailer/times)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: "stills-${{ strategy.job-index }}", path: shots, retention-days: 3, if-no-files-found: ignore }
