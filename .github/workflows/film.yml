@@ -1,0 +1,54 @@
+name: trailer film
+on: { push: { branches: ["try-trailer-film**"] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  what:
+    runs-on: ubuntu-latest
+    outputs: { segs: "${{ steps.s.outputs.segs }}", shape: "${{ steps.s.outputs.shape }}", before: "${{ steps.s.outputs.before }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: s
+        run: echo "segs=$(cat .github/trailer/segs)" >> $GITHUB_OUTPUT; echo "shape=$(cat .github/trailer/shape)" >> $GITHUB_OUTPUT; echo "before=$(cat .github/trailer/before)" >> $GITHUB_OUTPUT
+  take:
+    needs: what
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { seg: "${{ fromJSON(needs.what.outputs.segs) }}" } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts && npm run build && npm i --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1 && node site/build.mjs
+      - run: |
+          (node site/build.mjs 8790 > /dev/null 2>&1) &
+          sleep 3; node .github/trailer/film.mjs http://127.0.0.1:8790/ film "${{ matrix.seg }}" "${{ needs.what.outputs.shape }}"; ls shots | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "film-${{ matrix.seg }}", path: shots, retention-days: 3, compression-level: 0 }
+  cut:
+    needs: [what, take]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "film-*", path: new, merge-multiple: true }
+      # (before: runs joined by +, the oldest first; a later one wins)
+      - if: ${{ needs.what.outputs.before != '0' }}
+        env: { GH_TOKEN: "${{ github.token }}", BEFORE: "${{ needs.what.outputs.before }}" }
+        run: |
+          mkdir -p a; for r in ${BEFORE//+/ }; do gh run download $r -p 'film-*' -D x; find x -name '*.jpg' -exec cp -f -t a {} +; rm -rf x; echo "$r $(ls a | wc -l)"; done
+      - run: mkdir -p a && cp -f new/*.jpg a/ && ls a | wc -l
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg python3-numpy python3-pil > /dev/null; pip install --break-system-packages -q opencv-python-headless 2>&1 | tail -1
+          ls a | wc -l; python3 .github/trailer/torn.py a; S=${{ needs.what.outputs.shape }}; mkdir -p film
+          python3 .github/trailer/cam.py a b $S; cp -f b/*.jpg a/; rm -rf b
+          F=$(ls a | head -1 | sed 's/^0*//; s/\..*//'); F=${F:-0}; T=$(python3 -c "print($F/60)")
+          ffmpeg -v error -y -framerate 60 -start_number $F -i a/%05d.jpg -ss $T -i .github/trailer/mix.flac -map 0:v -map 1:a -c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -vf "scale=in_range=pc:out_range=tv:out_color_matrix=bt709" -c:a aac -b:a 256k -shortest -movflags +faststart film/coldblood-trailer-$S-60.mp4 &
+          ffmpeg -v error -y -framerate 60 -start_number $F -i a/%05d.jpg -ss $T -i .github/trailer/mix.flac -map 0:v -map 1:a -r 30 -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -vf "fps=30,scale=in_range=pc:out_range=tv:out_color_matrix=bt709" -c:a aac -b:a 192k -shortest -movflags +faststart film/coldblood-trailer-$S-30.mp4 &
+          wait
+          for p in 0 1 2 3 4 5; do ffmpeg -v error -y -ss $((p*8)) -t 8 -i film/coldblood-trailer-$S-30.mp4 -vf "fps=4,scale=$([ $S = tall ] && echo 180 || echo 400):-1,tile=8x4:padding=4" -frames:v 1 -q:v 4 film/sheet-$p.jpg || true; done
+          ffprobe -v error -show_entries format=duration,size -of csv=p=0 film/coldblood-trailer-$S-60.mp4; ls -la film
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: cut, path: film, retention-days: 7, compression-level: 0 }
