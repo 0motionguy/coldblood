@@ -1,0 +1,73 @@
+name: outside
+on: { push: { branches: [try-outside] } }
+permissions: { contents: read }
+jobs:
+  new:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - run: |
+          mkdir -p ../new && cd ../new
+          npx -y coldblood@latest --version
+          npx -y coldblood proof | head -12
+          echo "--- a page"; npx -y coldblood https://example.com | head -5
+          echo "--- a PDF"; npx -y coldblood https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf > f.md; grep -m2 "ML-KEM-768" f.md; grep -o -m1 "https://csrc.nist.gov/projects/[a-z/-]*" f.md
+          echo "--- a crawl"; npx -y coldblood crawl https://docs.python.org/3/tutorial/ --include /3/tutorial --max 12 --out pages/ ; ls pages | wc -l
+          echo "--- a crawl by the site's rules"; npx -y coldblood crawl https://docs.python.org/3/tutorial/ --include /3/tutorial --max 3 --robots --out pages2/ ; ls pages2 | wc -l
+          if [ "$RUNNER_OS" = Linux ]; then echo "--- POST X"; npx -y coldblood https://x.com/jack/status/20 || true; echo "--- POST Reddit"; npx -y coldblood "https://www.reddit.com/r/IAmA/comments/z1c9z/i_am_barack_obama_president_of_the_united_states/" --embed || true; echo "--- POST end"; fi
+          echo "--- FEED"; npx -y coldblood https://github.com/0motionguy/coldblood/releases.atom | head -6; echo "--- FEED youtube"; npx -y coldblood "https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw" > y.md || true; grep -c "^## " y.md || true; grep -c "no body" y.md || true
+          echo "--- FILES"; npx -y coldblood https://arxiv.org/abs/1706.03762 --attachments | tail -5
+          echo "--- DATA without a key"; npx -y coldblood data --help | head -4; npx -y coldblood data treg web "blood language" || true
+          echo "--- SOURCES library"; npm init -y > /dev/null; npm i --no-audit --no-fund coldblood > /dev/null 2>&1; node --input-type=module -e 'import * as s from "coldblood/sources"; console.log(Object.keys(s).join(", "))'
+          echo "--- a mistyped option"; npx -y coldblood --bogus https://example.com || true
+          echo "--- what it is built with"; npx -y coldblood autopsy blood-lang.org | head -8
+      - run: |
+          cd ../new && npm install -g coldblood && cat > mcp.mjs <<'E'
+          import { spawn } from "node:child_process"; import { createInterface } from "node:readline";
+          const p = spawn("coldblood", ["mcp"], { shell: true, stdio: ["pipe", "pipe", "inherit"] }), open = new Map(); let n = 0;
+          createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l); open.get(m.id)?.(m); });
+          const ask = (method, params) => new Promise((done) => { const id = ++n; open.set(id, done); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+          const i = await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }); console.log(i.result.serverInfo.name, i.result.serverInfo.version);
+          p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+          const t = (await ask("tools/list", {})).result.tools; console.log(t.map((x) => `${x.name}${x.annotations.readOnlyHint ? "" : " (acts)"}`).join(", "));
+          const o = (await ask("tools/call", { name: "open_page", arguments: { url: "https://quotes.toscrape.com/" } })).result.content[0].text; console.log(o.slice(0, 260));
+          const page = /page="([0-9a-f]+)"/.exec(o)[1]; console.log((await ask("tools/call", { name: "use_page", arguments: { page, steps: ["find Einstein", "scroll end"] } })).result.content[0].text.slice(0, 400));
+          p.stdin.end(); setTimeout(() => process.exit(0), 1500);
+          E
+          node mcp.mjs
+  page:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          npm init -y > /dev/null && npm i --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          cat > live.mjs <<'E'
+          import { chromium } from "playwright-core"; import { mkdirSync } from "node:fs"; mkdirSync("shots");
+          const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+          for (const [name, w, h, o] of [["desk", 1440, 900, {}], ["phone", 390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+            const c = await b.newContext({ viewport: { width: w, height: h }, ...o }), p = await c.newPage(), said = [];
+            p.on("console", (m) => m.type() === "error" && said.push(m.text())); p.on("pageerror", (e) => said.push(String(e))); p.on("response", (r) => r.status() >= 400 && said.push(`${r.status()} ${r.url()}`));
+            const t = Date.now(); await p.goto("https://coldblood.dev/", { waitUntil: "load" }); console.log(name, "loaded in", Date.now() - t, "ms"); await p.waitForTimeout(3500); await p.screenshot({ path: `shots/${name}-top.jpg`, type: "jpeg", quality: 85 });
+            for (const id of ["crawl", "cut", "autopsy", "speed", "race", "cold"]) { await p.evaluate((x) => document.getElementById(x).scrollIntoView({ behavior: "instant" }), id); await p.waitForTimeout(id === "race" ? 9500 : 4000); await p.screenshot({ path: `shots/${name}-${id}.jpg`, type: "jpeg", quality: 85 }); }
+            console.log(name, "wide", await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), "| said:", said.join(" | ") || "nothing");
+            console.log(await p.evaluate(() => [...document.querySelectorAll("#field li")].map((l) => l.innerText.replace(/\s+/g, " ")).join(" / ")));
+          }
+          const c = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }), p = await c.newPage(); await p.goto("https://coldblood.dev/", { waitUntil: "load" }); await p.waitForTimeout(5000);
+          for (const [id, ms] of [["crawl", 6000], ["cut", 5000], ["autopsy", 7000], ["speed", 6000], ["race", 16000], ["cold", 7000]]) { await p.evaluate((x) => document.getElementById(x).scrollIntoView({ behavior: "instant" }), id); await p.waitForTimeout(ms); await p.screenshot({ path: `shots/post-${id}.png` }); }
+          for (const [name, o] of [["moves", {}], ["calm", { reducedMotion: "reduce" }], ["hand", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+            const k = await b.newContext({ viewport: { width: 1440, height: 900 }, ...o }), q = await k.newPage(), heard = []; q.on("pageerror", (e) => heard.push(String(e))); q.on("console", (m) => m.type() === "error" && heard.push(m.text()));
+            await q.goto("https://coldblood.dev/", { waitUntil: "load" }); await q.waitForTimeout(4000); await q.evaluate(() => document.getElementById("race").scrollIntoView({ behavior: "instant" })); await q.waitForTimeout(6000);
+            for (const v of ["site", "stack", "pages"]) { await q.locator(`#races button[value=${v}]`).click(); await q.waitForTimeout(13000); await q.screenshot({ path: `shots/races-${name}-${v}.jpg`, type: "jpeg", quality: 85 }); console.log("RACE", name, v, await q.evaluate(() => [document.querySelector("#h-race").getAttribute("aria-label") ?? document.querySelector("#h-race").textContent, document.querySelector("#clock").textContent, document.querySelector("#pacing").textContent, [...document.querySelectorAll("#race .field:not([hidden]) li")].map((l) => l.querySelector("b").textContent + "/" + l.querySelector("time").textContent).join(" ")].join(" | "))); }
+            console.log("RACE", name, "said:", heard.join(" | ") || "nothing"); await k.close();
+          }
+          const tab = p.getByRole("tab", { name: /Talks to/ }).or(p.getByRole("button", { name: /Talks to/ })).first(); await p.evaluate(() => document.getElementById("autopsy").scrollIntoView({ behavior: "instant" })); await p.waitForTimeout(3000); await tab.click({ timeout: 5000 }).catch((e) => console.log("no tab:", String(e).slice(0, 120))); await p.waitForTimeout(5000); await p.screenshot({ path: "shots/post-talks.png" });
+          await b.close();
+          E
+          node live.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: live, path: shots, retention-days: 3 }
