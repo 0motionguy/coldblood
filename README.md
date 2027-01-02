@@ -2,6 +2,8 @@
 
 ![A stream of blood, cut by a blade of light, comes out of it as ice with rows of data in it: scrape in cold blood](site/card.jpg)
 
+[![Awesome Blood](https://img.shields.io/badge/Awesome-Blood-7a1f2b)](https://ngmisl.github.io/awesome-blood/)
+
 Scrape in cold blood. It cuts web pages, PDFs and Office files down to clean Markdown, crawls whole sites and dissects what they are built with, on your own machine. No key, no account, no bill, no Python, no Docker. It needs Node.js 22.11 or newer.
 
 <!-- speed -->
