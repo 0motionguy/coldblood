@@ -996,6 +996,38 @@ test("duplicate articles contribute their different links, whichever arrives fir
   }
 });
 
+test("matching feed text keeps distinct enclosures only when requested, without fetching the files", async () => {
+  const asked: string[] = [];
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    asked.push(path);
+    if (path === "/index")
+      return void a.writeHead(200, { "content-type": "text/html" }).end(
+        '<main><h1>Radio stations</h1><p>Hear each morning forecast from the coast.</p>' +
+          '<a href="/east">East</a> <a href="/west">West</a> <a href="/copy">Copy</a></main>',
+      );
+    const recording = path === "/east" ? "east" : "west";
+    a.setHeader("content-type", "application/rss+xml");
+    a.end(`<rss version="2.0"><channel><item><title>Morning</title><enclosure url="/${recording}.mp3"/></item></channel></rss>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    for (const attachments of [false, true]) {
+      asked.length = 0;
+      const c = await crawl(base + "/index", { ...open, atOnce: 1, attachments });
+      assert.deepEqual(asked, ["/index", "/east", "/west", "/copy"]);
+      assert.equal(c.pages.length, attachments ? 3 : 2);
+      const files = c.pages.flatMap((p) => p.attachments?.map((f) => f.url) ?? []);
+      assert.deepEqual(files, attachments ? [base + "/east.mp3", base + "/west.mp3"] : []);
+      assert.equal(c.skipped.length, attachments ? 1 : 2);
+    }
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
 test("an endless calendar of copies stops even when every copy adds a fresh address", async () => {
   const max = 6;
   let requests = 0;
