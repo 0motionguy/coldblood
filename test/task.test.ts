@@ -1299,7 +1299,10 @@ test(
       /Mind: your answer came before the end of the page, so it was scrolled to its end: it has \d+ lines now and had \d+/,
     );
     assert.match(shown[3], /looked for "Part ": 16 lines, 1, 2, 3, 4, 5, 6 and further down/);
-    assert.match(shown[3], /Lines of one kind on this page: 16 like "Part 1"\. How many things/);
+    assert.match(
+      shown[3],
+      /Lines of one kind on this page, counted over all its lines: 16 like "Part 1" \(from "Part 1" to "Part 16"\)\. How many/,
+    );
   },
 );
 
