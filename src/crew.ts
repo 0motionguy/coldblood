@@ -3,7 +3,7 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { compiled } from "./engine.ts";
-import type { Bare } from "./eyes.ts";
+import { sheets, type Bare } from "./eyes.ts";
 import type { PageOptions } from "./page.ts";
 import type { Found, Question } from "./hand.ts";
 import { bareOf, readLetters, together, type Pages, type Pdf } from "./pdf.ts";
@@ -197,16 +197,26 @@ export async function pdfAside(
   );
   return together(letters!, bare, seen, performance.now() - began);
 }
-/** What is written on a picture, as Markdown. */
-export async function pictureAside(picture: Uint8Array, ms: number, { signal, lookMs = 0 }: Looking = {}): Promise<string> {
-  const ends = performance.now() + Math.max(ms, lookMs);
-  let text = "";
+/** What is written on a picture, as Markdown; of a TIFF file with many pages on each of them. `late`: the time was over before the last one. */
+export async function pictureAside(
+  picture: Uint8Array,
+  ms: number,
+  { signal, lookMs = 0 }: Looking = {},
+): Promise<{ text: string; pages: number; late: boolean }> {
+  const ends = performance.now() + Math.max(ms, lookMs),
+    said: string[] = [];
+  let late = false;
   try {
-    await withEyes(ASIDE, new Uint8Array(), async (asks) => void (text = await told(asks, picture)), signal, ends);
+    const look = async (asks: Ask[]) => {
+      for (const page of sheets(picture)) said.push((await told(asks, page)).trim());
+    };
+    await withEyes(ASIDE, new Uint8Array(), look, signal, ends);
   } catch (e) {
-    throw e instanceof Late ? new Error("there was no time to read it") : e;
+    if (!(e instanceof Late)) throw e;
+    if (!said.length) throw new Error("there was no time to read it");
+    late = true;
   }
-  return text;
+  return { text: said.filter(Boolean).join("\n\n"), pages: said.length, late };
 }
 let resting: ReturnType<typeof setTimeout> | undefined;
 /** Let go of the last reader between crawls. Another crawl may already have taken it. */

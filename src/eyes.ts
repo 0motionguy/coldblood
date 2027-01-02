@@ -137,5 +137,37 @@ export function pictured(file: Uint8Array): (page: Bare) => string {
   };
 }
 
+/** The pages of a TIFF file, which may hold many: each as a file of its own, the same bytes with the head pointing at that page. Any other picture is one page. */
+export function* sheets(file: Uint8Array): Generator<Uint8Array> {
+  const kind = String.fromCharCode(...file.subarray(0, 4));
+  if (kind !== "II*\0" && kind !== "MM\0*") return yield file;
+  const v = new DataView(file.buffer, file.byteOffset, file.byteLength),
+    little = kind[0] === "I",
+    lists: number[] = [];
+  let small = 0;
+  for (
+    let p = file.length > 8 ? v.getUint32(4, little) : 0;
+    p >= 8 && p + 2 <= file.length && lists.length + small < 1000 && !lists.includes(p);
+  ) {
+    const end = p + 2 + v.getUint16(p, little) * 12;
+    if (end + 4 > file.length) break;
+    // (its first entry may say that this is only a smaller copy of the page before)
+    if (v.getUint16(p + 2, little) === 254 && v.getUint32(p + 10, little) & 1) small++;
+    else lists.push(p);
+    p = v.getUint32(end, little);
+  }
+  if (lists.length < 2) return yield file;
+  for (const p of lists) {
+    const one = file.slice();
+    new DataView(one.buffer).setUint32(4, p, little);
+    yield one;
+  }
+}
+
 /** What is written on a picture, as Markdown. Throws with the reason when it is none, damaged, or takes too much work. */
-export const readPicture = (file: Uint8Array): string => eyesOn()((at) => whole(at, at.find(file)));
+export function readPicture(file: Uint8Array): string {
+  const eyes = eyesOn(),
+    said: string[] = [];
+  for (const page of sheets(file)) said.push(eyes((at) => whole(at, at.find(page))).trim());
+  return said.filter(Boolean).join("\n\n");
+}

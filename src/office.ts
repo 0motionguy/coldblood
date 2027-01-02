@@ -30,7 +30,9 @@ export function documentKind(file: Uint8Array, type: string, name: string): Offi
   if (head.startsWith("PK\x03\x04")) {
     if (head.includes("mimetypeapplication/epub+zip")) return "epub";
     // (the list of what lies in it stands at its end)
-    return /\[Content_Types\]\.xml|mimetypeapplication\/vnd\.oasis\.opendocument/.test(head + text(-65_536)) ? "office" : undefined;
+    const all = head + text(-65_536);
+    if (/\[Content_Types\]\.xml|mimetypeapplication\/vnd\.oasis\.opendocument/.test(all)) return "office";
+    return all.includes("META-INF/container.xml") ? "epub" : undefined; // (a book that was packed in another order than it should be)
   }
   if (head.startsWith("{\\rtf") || head.startsWith("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")) return "office";
   // Look only at the root, never at XML examples or feed links inside an HTML page.
@@ -99,7 +101,10 @@ export function readOffice(file: Uint8Array, kind: OfficeKind): Office {
     }
     return { title: first.replace(/\s+/g, " ").trim(), markdown: chapters.join("\n\n"), notes: [] };
   }
-  const markdown = decode.decode(bytes.subarray(split + 1)).replaceAll("\0", "").trim();
+  const markdown = decode
+    .decode(bytes.subarray(split + 1))
+    .replaceAll("\0", "")
+    .trim();
   return {
     title:
       /^#{1,2} (.+)$/m

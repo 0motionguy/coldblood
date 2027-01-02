@@ -79,6 +79,9 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
     const what = documentKind(body, "", target);
     if (what) return { ...office(body, what, url, 200, false, o.attachments), via: "file", ms: took() };
     if (isPicture(body)) return { ...(await picture(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
+    // (a zero byte stands in no text, but for the kinds that say by their first two bytes that two make a letter)
+    if (body.subarray(0, 4_096).includes(0) && !/^(?:fffe|feff)/.test(body.toString("hex", 0, 2)))
+      throw new Problem("unreadable", "this file is neither a page nor a document of a kind that is known here");
     const text = decode(body, ""),
       as = readPage(text, url, o),
       own = as.meta.canonical ?? as.meta["og:url"] ?? "";
@@ -116,7 +119,12 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       // A throttle applies even when the body is empty or has a file's content type.
       if (got.status === 429 || got.status === 503) {
         const wait = waitOf(got.headers);
-        if (wait !== undefined || !chrome || !/html/i.test(got.type) || (got.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge"))
+        if (
+          wait !== undefined ||
+          !chrome ||
+          !/html/i.test(got.type) ||
+          (got.status === 429 && got.headers["x-vercel-mitigated"] !== "challenge")
+        )
           throw refused(got.url, got.status, wait);
       }
       if (post) checkPost(post, got);
@@ -124,7 +132,11 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       const what = documentKind(got.body, got.type, new URL(got.url).pathname);
       if ((what === "rss" || what === "atom") && got.status >= 400) {
         if (got.status === 403 || got.status === 401) throw refused(got.url, got.status);
-        throw new Problem(got.status === 404 || got.status === 410 ? "not-found" : "site-error", `${u.hostname} answers HTTP ${got.status}`, got.status);
+        throw new Problem(
+          got.status === 404 || got.status === 410 ? "not-found" : "site-error",
+          `${u.hostname} answers HTTP ${got.status}`,
+          got.status,
+        );
       }
       if (what) return { ...office(got.body, what, got.url, got.status, got.cut, o.attachments, got.type), via: "plain", ms: took() };
       if (isPicture(got.body)) return { ...(await picture(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
@@ -160,7 +172,12 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (!s?.letters || s.wall) throw issue;
         if (r.status === 429 || r.status === 503) limited = { status: r.status, waitMs: r.waitMs };
         tried = `the browser could not show them: ${issue.message}`;
-      } else if (!s || s.wall || shown.letters > s.letters || (!s.letters && shown.page.attachments?.length && !s.page.attachments?.length)) {
+      } else if (
+        !s ||
+        s.wall ||
+        shown.letters > s.letters ||
+        (!s.letters && shown.page.attachments?.length && !s.page.attachments?.length)
+      ) {
         if (post && !o.html) checkText(post, shown.page, r.html);
         const notes = r.status >= 400 ? [`the site answers HTTP ${r.status} and shows this page`] : [];
         return { ...shown.page, status: r.status, via: "browser", ms: took(), notes, ...(o.html && { html: r.html }) };
@@ -209,7 +226,11 @@ function refused(url: string, status: number, waitMs?: number): Problem {
 function pageIssue(url: string, status: number, s: Seen, waitMs?: number): Problem | undefined {
   if (s.wall) return refused(url, status, waitMs);
   if (status >= 400 && s.letters < 200)
-    return new Problem(status === 404 || status === 410 ? "not-found" : "site-error", `${new URL(url).hostname} answers HTTP ${status}`, status);
+    return new Problem(
+      status === 404 || status === 410 ? "not-found" : "site-error",
+      `${new URL(url).hostname} answers HTTP ${status}`,
+      status,
+    );
 }
 
 async function pdf(
@@ -262,11 +283,10 @@ async function picture(
 ): Promise<Omit<Result, "via" | "ms">> {
   try {
     if (cut) throw new Error("it is larger than 25 MB");
-    const text = await pictureAside(body, ms, o);
-    return {
-      ...bare(url, text, status, [text ? `this was read off a picture, ${MAY_BE_WRONG}` : "no print was found on this picture"]),
-      kind: "picture",
-    };
+    const { text, pages, late } = await pictureAside(body, ms, o),
+      notes = [text ? `this was read off a picture, ${MAY_BE_WRONG}` : "no print was found on this picture"];
+    if (late) notes.push(`the time was over after ${pages} ${pages === 1 ? "page" : "pages"}, the rest of them is missing`);
+    return { ...bare(url, text, status, notes), kind: "picture", ...(pages > 1 && { pages }) };
   } catch (e) {
     throw new Problem("unreadable", `this picture cannot be read: ${(e as Error).message}`);
   }
@@ -283,7 +303,15 @@ const bare = (url: string, markdown: string, status: number, notes: string[]) =>
   notes,
 });
 const MOST_LETTERS = 4_000_000;
-function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string, status: number, cut: boolean, attachments = false, type = ""): Omit<Result, "via" | "ms"> {
+function office(
+  body: Uint8Array,
+  what: OfficeKind | "rss" | "atom",
+  url: string,
+  status: number,
+  cut: boolean,
+  attachments = false,
+  type = "",
+): Omit<Result, "via" | "ms"> {
   let got;
   try {
     if (cut && what !== "csv" && what !== "tsv") throw new Error("it is larger than 25 MB");
@@ -306,9 +334,7 @@ function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string
     notes = [
       ...got.notes,
       ...(cut ? ["the file is larger than 25 MB and was cut"] : []),
-      ...(long
-        ? [`only the first ${keep.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} letters are here`]
-        : []),
+      ...(long ? [`only the first ${keep.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} letters are here`] : []),
       ...(got.markdown ? [] : ["this document holds no text"]),
     ];
   return {

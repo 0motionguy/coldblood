@@ -443,6 +443,7 @@ priv fn picture(d: bpypdf.Doc, num: u32) -> Option<image.Image> {
 
 /// A picture out of its file. A very fine photograph is unpacked at half its size, or at a quarter; of any other kind that large there is no smaller one to be had, and it stays shut.
 priv fn photo(file: [u8]) -> Option<image.Image> {
+    if black_and_white(file) is .Some(scan) { return .Some(scan) }
     let any = image.Caps { max_pixels: 268_000_000, max_chunks: 4096 }
     let head = image.inspect(file, any) catch { _ => return .None }
     let n = head.w.to_u64() * head.h.to_u64()

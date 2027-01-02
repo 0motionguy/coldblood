@@ -80,3 +80,63 @@ test "figures that were taken for letters, only where nothing but figures can st
     assert mended("£ll.50", false) == "£11.50" && mended("$$l5+", false) == "$$15+" && mended("l2,5O€", false) == "12,50€"
     assert mended("E4.95", true) == "£4.95" && mended("E4.95", false) == "E4.95" && mended("East", true) == "East" && mended("$$limit", false) == "$$limit" && mended("ill", false) == "ill" && mended("€", false) == "€"
 }
+
+/// Sixteen points wide and three high: black from the third to the sixth and from the ninth to the sixteenth in the first and the last row, and white between them.
+priv fn small(little: bool, packed: u64, per: u64, backwards: bool, strips: Vec<Vec<u8>>) -> Vec<u8> {
+    let d: Vec<u8> = if little { ['I', 'I', 42, 0] } else { ['M', 'M', 0, 42] }
+    put(mut d, little, 0, 4)
+    let from: Vec<u64> = []
+    for s in strips { from.push(d.len()); d.push_bytes(s) }
+    let n = strips.len()
+    let a = d.len()
+    for v in from { put(mut d, little, v, 4) }
+    let b = d.len()
+    for s in strips { put(mut d, little, s.len(), 4) }
+    let list = d.len()
+    let tags: [(u64, u64, u64); 9] = [
+        (256, 1, 16), (257, 1, 3), (258, 1, 1), (259, 1, packed), (262, 1, 0), (266, 1, if backwards { 2 } else { 1 }),
+        (273, n, if n > 1 { a } else { from[0] }), (278, 1, per), (279, n, if n > 1 { b } else { strips[0].len() }),
+    ]
+    put(mut d, little, 9, 2)
+    for t in tags { put(mut d, little, t.0, 2); put(mut d, little, 4, 2); put(mut d, little, t.1, 4); put(mut d, little, t.2, 4) }
+    put(mut d, little, 0, 4)
+    for i in 0..4 { d[4 + i] = ((list >> ((if little { i } else { 3 - i }) * 8)) & 255).to_u8() }
+    d
+}
+
+/// Its points as letters: # is black.
+priv fn drawn(file: Vec<u8>) -> str {
+    let .Some(p) = black_and_white(file) else { return "none" }
+    let out = ""
+    for i in 0..p.w.to_u64() * p.h.to_u64() {
+        if i > 0 && i % p.w.to_u64() == 0 { out.push("/") }
+        out.push(if p.pixels[i * 4] == 0 { "#" } else if p.pixels[i * 4] == 255 { "." } else { "?" })
+    }
+    out
+}
+
+test "a scan of one bit a point is read whichever way its bytes stand and its strips are cut" {
+    let want = "..####..########/................/..####..########"
+    assert drawn(small(true, 1, 3, false, [[0x3C, 0xFF, 0, 0, 0x3C, 0xFF]])) == want
+    assert drawn(small(false, 1, 3, false, [[0x3C, 0xFF, 0, 0, 0x3C, 0xFF]])) == want
+    assert drawn(small(true, 1, 1, false, [[0x3C, 0xFF], [0, 0], [0x3C, 0xFF]])) == want
+    // PackBits: two bytes as they are, a zero twice, two bytes as they are
+    assert drawn(small(true, 32773, 3, false, [[1, 0x3C, 0xFF, 255, 0, 1, 0x3C, 0xFF]])) == want
+}
+
+test "a scan packed as a fax is read, from the left and from the right" {
+    // T.6: a pair of 2 white and 4 black, a pair of 2 white and 8 black | pass, a pair of 10 white and no black | the pairs again
+    let rows = bits("001 0111 011 001 0111 000101 0001 001 00111 0000110111 001 0111 011 001 0111 000101")
+    let want = "..####..########/................/..####..########"
+    assert drawn(small(true, 4, 3, false, [rows.clone()])) == want
+    let turned: Vec<u8> = []
+    for b in rows { turned.push(mirrored(b)) }
+    assert drawn(small(false, 4, 3, true, [move turned])) == want
+}
+
+test "what is no such scan is left to the others, and a damaged one is none" {
+    assert drawn([]) == "none"
+    assert drawn(small(true, 1, 3, false, [[0x3C, 0xFF, 0]])) == "none"
+    assert drawn(small(true, 7, 3, false, [[0x3C, 0xFF, 0, 0, 0x3C, 0xFF]])) == "none"
+    assert drawn(small(true, 1, 2, false, [[0x3C, 0xFF, 0, 0, 0x3C, 0xFF]])) == "none"
+}

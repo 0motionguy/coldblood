@@ -133,6 +133,48 @@ function png(w = 700, h = 260): Buffer {
     part("IEND", Buffer.alloc(0)),
   ]);
 }
+/** A scan as office scanners write it: a TIFF of one bit a point, a page for each of these lists of lines. `copies`: behind every page stands a smaller copy of it, which says so. */
+function tiff(pages: [string, number, number][][], copies = false, w = 700, h = 260): Buffer {
+  const parts = [Buffer.from("II*\0\0\0\0\0", "latin1")];
+  let size = 8,
+    link = 4;
+  const links: [number, number][] = [];
+  for (const [n, lines] of pages.flatMap((p) => (copies ? [p, []] : [p])).entries()) {
+    const small = copies && n % 2 === 1,
+      wide = Math.ceil(w / 8),
+      dots = Buffer.alloc(wide * h);
+    for (const [x, y, bw, bh] of lines.flatMap(([t, y, s]) => bars(t, 40, y - 30, s * 1.4)))
+      for (let r = Math.round(y); r < Math.round(y + bh); r++)
+        for (let c = Math.round(x); c < Math.round(x + bw); c++) dots[r * wide + (c >> 3)] |= 128 >> (c & 7);
+    const tags = [
+        [254, small ? 1 : 0],
+        [256, w],
+        [257, h],
+        [258, 1],
+        [259, 1],
+        [262, 0],
+        [273, size],
+        [277, 1],
+        [278, h],
+        [279, dots.length],
+      ],
+      list = Buffer.alloc(2 + tags.length * 12 + 4);
+    list.writeUInt16LE(tags.length, 0);
+    for (const [i, [tag, value]] of tags.entries()) {
+      list.writeUInt16LE(tag, 2 + i * 12);
+      list.writeUInt16LE(4, 4 + i * 12);
+      list.writeUInt32LE(1, 6 + i * 12);
+      list.writeUInt32LE(value, 10 + i * 12);
+    }
+    parts.push(dots, list);
+    links.push([link, size + dots.length]);
+    size += dots.length + list.length;
+    link = size - 4;
+  }
+  const out = Buffer.concat(parts);
+  for (const [at, to] of links) out.writeUInt32LE(to, at);
+  return out;
+}
 const words = (s: string) =>
   s
     .toUpperCase()
@@ -202,23 +244,36 @@ test("what is written on a picture file; one that is damaged, or none at all, sa
     assert.equal(isPicture(Buffer.from(head, "latin1")), is, head);
 });
 
+test("a scan in black and white is read, and of a file with many pages every one, without the smaller copies between them", () => {
+  assert.equal(words(readPicture(tiff([LINES]))), ALL);
+  assert.equal(words(readPicture(tiff([LINES, [LINES[1]], [], LINES], true))), `${ALL} ${LINES[1][0]} ${ALL}`);
+  const endless = tiff([LINES, LINES]);
+  endless.writeUInt32LE(endless.readUInt32LE(4), endless.length - 4); // (the last page says that the first one follows)
+  assert.equal(words(readPicture(endless)), `${ALL} ${ALL}`);
+  assert.throws(() => readPicture(tiff([LINES]).subarray(0, 400)), /damaged/);
+});
+
 let site: http.Server,
   at = "";
 const asked: string[] = [];
 const box = mkdtempSync(join(tmpdir(), "coldblood-eyes-"));
 before(async () => {
   const files: Record<string, [string, Buffer]> = {
-    "/article": ["text/html", Buffer.from(`<base href="/files/"><header><img src="/logo.png"></header>
+    "/article": [
+      "text/html",
+      Buffer.from(`<base href="/files/"><header><img src="/logo.png"></header>
       <main><p>The field report and a photograph of the printed results.</p>
       <object data="report.pdf#page=1" type="application/pdf"></object><iframe src="report.pdf"></iframe>
       <iframe src="/signup"></iframe><img alt="Tracker" width="1" src="/pixel.png"><img src="/decor.png" alt="">
       <figure><img alt="Sheet" src="../sheet.png"></figure><a href="/sheet.png">Full size</a>
-      <embed src="https://other.example/elsewhere.pdf"></main>`)],
+      <embed src="https://other.example/elsewhere.pdf"></main>`),
+    ],
     "/files/report.pdf": ["application/pdf", pdf("text")],
     "/robots.txt": ["text/plain", Buffer.from("User-agent: *\nDisallow: /sheet.png\n")],
     "/both.pdf": ["application/pdf", pdf("text", "shapes")],
     "/sheet.png": ["image/png", png()],
     "/broken.png": ["image/png", png().subarray(0, 300)],
+    "/scan.tif": ["image/tiff", tiff([LINES, [LINES[1]]])],
     "/blank.pdf": ["application/pdf", pdf("nothing")],
     "/three.pdf": ["application/pdf", pdf("shapes", "shapes", "shapes")],
   };
@@ -248,31 +303,45 @@ test("a crawl can read an embedded PDF and the print on a content image once eac
   const options = { ...open, attachments: true },
     found = await crawl(url, { ...options, depth: 0 });
   assert.deepEqual(asked.slice(start + 1), ["/article"]);
-  assert.deepEqual(found.pages[0].attachments?.map((f) => f.url).sort(),
-    [at + "/files/report.pdf", at + "/sheet.png", "https://other.example/elsewhere.pdf"].sort());
+  assert.deepEqual(
+    found.pages[0].attachments?.map((f) => f.url).sort(),
+    [at + "/files/report.pdf", at + "/sheet.png", "https://other.example/elsewhere.pdf"].sort(),
+  );
   assert.equal(found.pages[0].markdown, plain.pages[0].markdown);
   const r = await crawl(url, options);
   assert.deepEqual(asked.slice(start + 2).sort(), ["/article", "/files/report.pdf", "/sheet.png"]);
   assert.equal(r.pages.find((p) => p.kind === "pdf")?.markdown, "Every word of this page is set in a font.");
   assert.equal(words(r.pages.find((p) => p.kind === "picture")?.markdown ?? ""), ALL);
   const limited = await crawl(url, { ...options, robots: true, exclude: ["report"] });
-  assert.deepEqual(limited.pages.map((p) => p.url), [url]);
-  assert.deepEqual(limited.skipped.map((p) => p.url), [at + "/sheet.png"]);
+  assert.deepEqual(
+    limited.pages.map((p) => p.url),
+    [url],
+  );
+  assert.deepEqual(
+    limited.skipped.map((p) => p.url),
+    [at + "/sheet.png"],
+  );
   assert.deepEqual(asked.slice(start + 5).sort(), ["/article", "/robots.txt"]);
 });
 
 test("attachment discovery stays separate from reading in the CLI and both agent tools", async () => {
-  const url = at + "/article", start = asked.length;
-  const { stdout } = await promisify(execFile)(process.execPath,
-    ["src/cli.ts", "crawl", url, "--attachments", "--private", "--no-browser", "--max", "1", "--json"], { timeout: 30_000 });
+  const url = at + "/article",
+    start = asked.length;
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["src/cli.ts", "crawl", url, "--attachments", "--private", "--no-browser", "--max", "1", "--json"],
+    { timeout: 30_000 },
+  );
   const data = JSON.parse(stdout);
   assert.equal(data.pages.length, 1);
   assert.equal(data.pages[0].attachments.length, 3);
   assert.equal(data.left, 2);
   for (const name of ["read_page", "crawl_site"]) {
     const args = { url, attachments: true, ...(name === "crawl_site" && { max_pages: 1 }) };
-    const reply = await answer({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
-      { here: { browser: false, private: true } }) as any;
+    const reply = (await answer(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      { here: { browser: false, private: true } },
+    )) as any;
     const said = reply.result.content[0].text;
     assert.match(said, /Attachments found/);
     assert.ok(said.includes(at + "/files/report.pdf"), said);
@@ -282,22 +351,44 @@ test("attachment discovery stays separate from reading in the CLI and both agent
 });
 
 test("the page reader chooses one source per image, including lazy and responsive pictures", () => {
-  const page = readPage(`<article>
+  const page = readPage(
+    `<article>
     <img src="/real.png" data-src="data:," alt="First">
     <img data-original="/lazy.jpg" alt="Second">
     <img srcset="/small.jpg 200w, /big.jpg 800w" alt="Third">
     <picture><source srcset="/one.png 1x, /two.png 2x"><img alt="Fourth"></picture>
-    <div hidden><img src="/invisible.jpg"></div></article>`, at, { attachments: true });
-  assert.deepEqual(page.attachments?.map((f) => f.url), ["/real.png", "/lazy.jpg", "/big.jpg", "/two.png"].map((p) => at + p));
+    <div hidden><img src="/invisible.jpg"></div></article>`,
+    at,
+    { attachments: true },
+  );
+  assert.deepEqual(
+    page.attachments?.map((f) => f.url),
+    ["/real.png", "/lazy.jpg", "/big.jpg", "/two.png"].map((p) => at + p),
+  );
   assert.ok(!("embedded" in page));
 });
 
 test("a PDF is found although its address has no ending, by its address or by what the link says", () => {
-  const files = ["/pdf/1706.03762", "/article/12/pdf", "/show?id=3&format=pdf", "/get/4|View PDF", "/get/5|Annual report (PDF, 2 MB)", "/get/6|Full-text PDF"],
-    pages = ["/wiki/PDF|PDF", "/tool?title=Special:DownloadAsPdf|Download as PDF", "/pdfs-explained|How a PDF is built", "/view?next=pdf-tools|Tools"],
+  const files = [
+      "/pdf/1706.03762",
+      "/article/12/pdf",
+      "/show?id=3&format=pdf",
+      "/get/4|View PDF",
+      "/get/5|Annual report (PDF, 2 MB)",
+      "/get/6|Full-text PDF",
+    ],
+    pages = [
+      "/wiki/PDF|PDF",
+      "/tool?title=Special:DownloadAsPdf|Download as PDF",
+      "/pdfs-explained|How a PDF is built",
+      "/view?next=pdf-tools|Tools",
+    ],
     html = [...files, ...pages].map((f) => `<li><a href="${f.split("|")[0]}">${f.split("|")[1] ?? "The paper"}</a></li>`).join("");
   const page = readPage(`<article><p>Papers and pages.</p><ul>${html}</ul></article>`, at, { attachments: true });
-  assert.deepEqual(page.attachments?.map((f) => f.url), files.map((f) => at + f.split("|")[0]));
+  assert.deepEqual(
+    page.attachments?.map((f) => f.url),
+    files.map((f) => at + f.split("|")[0]),
+  );
 });
 
 test("the attachment list is bounded even on long galleries", () => {
@@ -317,6 +408,8 @@ test("a PDF of which one page is a picture comes whole and says what was read of
   );
   const sheet = await read(`${at}/sheet.png`, open);
   assert.deepEqual([words(sheet.markdown), sheet.kind, sheet.title, sheet.notes.length], [ALL, "picture", "sheet.png", 1]);
+  const scan = await read(`${at}/scan.tif`, open);
+  assert.deepEqual([words(scan.markdown), scan.pages, scan.notes.length], [`${ALL} ${LINES[1][0]}`, 2, 1]);
   await assert.rejects(
     read(`${at}/broken.png`, open),
     (e: Problem) => e.code === "unreadable" && /^this picture cannot be read: it is damaged/.test(e.message),

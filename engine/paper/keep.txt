@@ -13,6 +13,7 @@ pdf/document_metadata.blood
 pdf/page_tree.blood
 pdf/pdf_save.blood
 ~http.Client
+~extern service
 ~Resvg
 ~OcrServerHealth
 ~needs { Pdfium,

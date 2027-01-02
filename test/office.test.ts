@@ -203,6 +203,11 @@ test("a book is its chapters in their order, read as pages; what leads to anothe
   );
 });
 
+test("a book is known in whatever order its parts were packed", () => {
+  const { "=mimetype": kind, ...parts } = book;
+  assert.equal(said(zip({ ...parts, mimetype: kind })).markdown, said(EPUB).markdown);
+});
+
 test("a book can mix UTF-8 with UTF-16 chapters in either byte order", () => {
   const chapter = '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>海と氷</h1><p>Glaciers à vélo 🧊.</p></body></html>',
     expected = said(zip({ ...book, "OEBPS/second.xhtml": chapter }));
@@ -265,11 +270,14 @@ test("a single wide spreadsheet row fills the document budget without splitting 
     label = "🧊".repeat(5_000),
     row = '<c t="s"><v>0</v></c>'.repeat(402);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(file, zip({
-    ...workbook,
-    "xl/sharedStrings.xml": `${X}<sst ${S}><si><t>${label}</t></si></sst>`,
-    "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData><row>${row}</row></sheetData></worksheet>`,
-  }));
+  writeFileSync(
+    file,
+    zip({
+      ...workbook,
+      "xl/sharedStrings.xml": `${X}<sst ${S}><si><t>${label}</t></si></sst>`,
+      "xl/worksheets/sheet1.xml": `${X}<worksheet ${S}><sheetData><row>${row}</row></sheetData></worksheet>`,
+    }),
+  );
   const { markdown, notes } = await read(file);
   assert.ok(markdown.length === 3_999_999 || markdown.length === 4_000_000, String(markdown.length));
   assert.ok(markdown.isWellFormed());
@@ -282,6 +290,12 @@ test("from the disk, from a website and on a crawl it is read like a page", asyn
   writeFileSync(file, DOCX);
   const own = await read(file);
   assert.deepEqual([own.kind, own.via, own.title], ["document", "file", "The report"]);
+  const program = join(dir, "program.exe"),
+    wide = join(dir, "wide.txt");
+  writeFileSync(program, Buffer.from("MZ\x90\0\x03\0\0\0This program cannot be run in DOS mode.", "latin1"));
+  await assert.rejects(read(program), /neither a page nor a document/);
+  writeFileSync(wide, Buffer.from("\ufeffTwo bytes make a letter.", "utf16le"));
+  assert.match((await read(wide)).markdown, /Two bytes make a letter\./);
   const TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     site = http.createServer((q, s) => {
       if (q.url === "/robots.txt") return void s.writeHead(404).end();
