@@ -1,2 +1,2 @@
 /// Small shared types with no dependencies: the numbers of nodes, and interned names.
-Package { name: "base", version: "0.5.0", caps: [] }
+Package { name: "base", version: "0.5.1", caps: [] }

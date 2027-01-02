@@ -1,2 +1,2 @@
 /// The document tree: nodes, attributes, and where their letters stand in the page.
-Package { name: "dom", version: "0.5.0", caps: [], deps: [Dep { name: "base" }] }
+Package { name: "dom", version: "0.5.1", caps: [], deps: [Dep { name: "base" }] }

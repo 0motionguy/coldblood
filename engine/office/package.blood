@@ -1,7 +1,7 @@
 /// Office files to Markdown: the office part of bloodparse with one way in. No capabilities: it cannot open files or the network.
 Package {
     name: "office"
-    version: "0.5.0"
+    version: "0.5.1"
     caps: []
     /// What the sealed file hands out to its host. No native code is called: it imports nothing, which `npx coldblood proof` shows.
     ffi: Ffi { symbols: ["office_open", "office_size", "office_write"] }

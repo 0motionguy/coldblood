@@ -151,7 +151,7 @@ We picked forty of the findings only Coldblood made, at random, and checked them
 
 ```sh
 coldblood https://example.com                 # a page
-coldblood report.pdf table.xlsx talk.pptx      # files: also Word, OpenDocument, RTF, EPUB, CSV, saved pages
+coldblood report.pdf table.xlsx talk.pptx      # files: also Word, OpenDocument, RTF, EPUB, CSV, scans and pictures of print, saved pages
 coldblood crawl https://example.com --max 200 --out pages/
 coldblood autopsy stripe.com                  # what it is built with, and what its domain gives away
 coldblood drill discord.com/login --live      # deeper: its endpoints, WebSockets, libraries, routes, caching

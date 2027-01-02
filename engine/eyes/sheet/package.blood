@@ -1,7 +1,7 @@
 /// Pages of a PDF that are pictures: painted, read, and handed to the package that makes Markdown of words.
 Package {
     name: "sheet"
-    version: "0.5.0"
+    version: "0.5.1"
     src: "."
     caps: []
     deps: [Dep { name: "bpypdf", caps: [] }, Dep { name: "image", caps: [] }, Dep { name: "eyes", caps: [] }]

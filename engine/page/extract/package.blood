@@ -1,6 +1,6 @@
 Package {
     name: "extract"
-    version: "0.5.0"
+    version: "0.5.1"
     caps: []
     deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "html" }]
 }

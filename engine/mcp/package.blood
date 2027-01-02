@@ -1,7 +1,7 @@
 /// The agents' protocol, sealed. No capabilities: it cannot open files or the network.
 Package {
     name: "door"
-    version: "0.5.0"
+    version: "0.5.1"
     src: "."
     caps: []
     deps: [Dep { name: "mcp" }, Dep { name: "jsonrpc" }]
