@@ -69,6 +69,10 @@ before(async () => {
       const n = Number(/^\/(?:core|slow)\/(\d+)$/.exec(req.url!)?.[1] ?? NaN);
       if (req.url === "/robots.txt") return void res.writeHead(200, { "content-type": "text/plain" }).end("User-agent: *\nDisallow: /core/3$\n");
       if (req.url === "/large") return page("Long observations", LONG.repeat(900));
+      if (req.url === "/changing") {
+        const edition = asked.filter((s) => s === "/changing").length;
+        return page("Observations", `Edition ${edition}. ${LONG.repeat(8)} End of edition ${edition}.`);
+      }
       if (req.url === "/options")
         return void res.writeHead(200, { "content-type": "text/html" }).end(
           `<!doctype html><title>Station</title><main><h1>Station</h1><p>${LONG.repeat(16)} <a href="/cores">Index</a></p>
@@ -285,6 +289,48 @@ test("a continuation reuses only the matching reading and the cache evicts old p
   for (let i = 1; i <= 4; i++) await use("read_page", { ...small, url: at + "/core/" + i });
   await use("read_page", { ...small, from: 125 });
   assert.equal(asked.length, 9);
+});
+
+test("a clipped crawl continues the same edition and detects a change after eviction", async () => {
+  const url = at + "/changing";
+  asked.length = 0;
+  await use("read_page", { url, max_chars: 120 });
+  const first = await use("crawl_site", { url, max_pages: 1, max_chars_per_page: 120 });
+  assert.match(first.text, /Edition 2/);
+  const from = Number(/read_page with from=(\d+)/.exec(first.text)?.[1]);
+  const revision = /revision="(\w+)"/.exec(first.text)?.[1];
+  const tail = await use("read_page", { url, from, revision });
+  assert.match(tail.text, /End of edition 2/);
+  assert.deepEqual(asked, ["/changing", "/changing"]);
+  assert.ok(revision);
+  const original = await use("read_page", { url, from });
+  assert.match(original.text, /End of edition 1/);
+  assert.equal(asked.length, 2);
+  const part = await use("read_page", { url, from, revision, max_chars: 100 });
+  assert.ok(part.text.includes(`revision="${revision}"`));
+  for (let i = 1; i <= 4; i++) await use("crawl_site", { url: at + "/core/" + i, max_pages: 1, max_chars_per_page: 100 });
+  // A crawl must not evict an ordinary continuation that has no revision to check.
+  const still = await use("read_page", { url, from });
+  assert.match(still.text, /End of edition 1/);
+  const changed = await use("read_page", { url, from, revision });
+  assert.ok(changed.wrong && /changed/.test(changed.text), changed.text);
+  assert.doesNotMatch(changed.text, /End of edition/);
+});
+
+test("a crawl revision works with stripped links, including after a fresh read of unchanged text", async () => {
+  const url = at + "/options", options = { url, links: false, foot: true, sharp: true, attachments: true };
+  asked.length = 0;
+  const first = await use("crawl_site", { ...options, depth: 0, max_chars_per_page: 200 });
+  const revision = /revision="(\w+)"/.exec(first.text)?.[1];
+  assert.ok(revision);
+  const tail = await use("read_page", { ...options, from: 200, revision });
+  assert.ok(!tail.wrong && /observatory@example.org/.test(tail.text), tail.text);
+  assert.equal(asked.length, 1);
+  const other = await use("read_page", { ...options, from: 200, revision, links: true });
+  assert.ok(other.wrong && /changed/.test(other.text), other.text);
+  const again = await use("read_page", { ...options, from: 200, revision }, { here: { goesOn: false } });
+  assert.equal(again.text, tail.text);
+  assert.equal(asked.length, 2);
 });
 
 test("a single long page fits the crawl reply and read_page continues at the indicated offset", async () => {
