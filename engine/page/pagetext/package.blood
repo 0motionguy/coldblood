@@ -1,7 +1,9 @@
 /// Page to text: two exports, HTML bytes in, JSON out. No capabilities: it cannot open files or the network.
 Package {
     name: "pagetext"
+    version: "0.5.0"
     caps: []
     deps: [Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "html" }, Dep { name: "css" }, Dep { name: "extract" }]
+    /// What the sealed file hands out to its host. No native code is called: it imports nothing, which `npx coldblood proof` shows.
     ffi: Ffi { symbols: ["page_read", "page_open", "page_utf8", "page_select", "page_look", "page_check", "page_shown"] }
 }

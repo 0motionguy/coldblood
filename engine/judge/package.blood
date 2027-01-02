@@ -1,6 +1,8 @@
 /// Which blocks of a page are its content: two exports, Markdown in, traits or the kept Markdown out. No capabilities: it cannot open files or the network.
 Package {
     name: "judge"
+    version: "0.5.0"
     caps: []
+    /// What the sealed file hands out to its host. No native code is called: it imports nothing, which `npx coldblood proof` shows.
     ffi: Ffi { symbols: ["judge_traits", "judge_keep"] }
 }

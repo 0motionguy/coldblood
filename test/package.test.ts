@@ -22,6 +22,12 @@ test("one version everywhere, or an agent installs something else than it was to
     "Claude's plugin": json(".claude-plugin/plugin.json").version,
   }))
     assert.equal(version, VERSION, where);
+  // (engine/paper is bloodparse's own manifest, which has no version of ours)
+  const engines = readdirSync(new URL("../engine", import.meta.url), { recursive: true, encoding: "utf8" }).filter(
+    (f) => /(^|[\\/])package\.blood$/.test(f) && !/^paper[\\/]/.test(f),
+  );
+  assert.ok(engines.length > 9);
+  for (const f of engines) assert.equal(text(`engine/${f.replaceAll("\\", "/")}`).match(/version: "([^"]+)"/)?.[1], VERSION, f);
 });
 
 test("the registry of agent servers lets in only a package that names itself the way the registry does", () => {
