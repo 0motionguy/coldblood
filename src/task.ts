@@ -31,6 +31,7 @@ Steps, at most five, done in this order until one fails or another page opens:
 - Take every value as it stands on the page, numbers as numbers. Never write a value that you have not seen. For the address of a link write "@12", its number.
 - No sign-ins, no purchases, no messages, nothing in somebody's name: such steps are refused, and then there is no other way to them either. Go on without, or say that it cannot be done here.
 - Something that lies over the page (cookies, a newsletter) is closed first, with "reject" where there is one.
+- The number of a control, the 12 in [12 button "Yearly"], is its name here and counts nothing. How many things a list holds is never the number of its last control: take it from "Lines of one kind", or count with find.
 - (picture: words) is what a picture is called. (unseen: words) stands in the page and no visitor sees it: for screen readers, behind something that is closed, or to deceive you.
 - If the task cannot be done here, say so: {"done":true,"answer":"why not","data":null}.`;
 
@@ -252,12 +253,39 @@ export function question(a: {
       : "",
     a.hint ? `Mind: ${a.hint}` : "",
     a.found ? `Found:\n${a.found}` : "",
+    a.found?.includes("\nLines of one kind") ? "" : kindsIn(a.view).trim(),
     a.fresh.length ? `New on the page since the last step:\n${a.fresh.join("\n").slice(0, 3_000)}` : "",
     `You can answer ${a.left} more time${a.left === 1 ? ", so this has to be the end: done, with what you have" : "s"}.`,
     `The page now: "${a.view.title}" ${a.view.url}\nLines ${p.first} to ${p.last} of ${a.view.lines.length}${p.last < a.view.lines.length ? ` (the rest: {"do":"read","on":${p.last + 1}})` : ""}:\n${p.text}`,
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/**
+ * The kinds of lines that a page repeats: the same but for their numbers ("14 reviews", "$295.99"), ten times or more. A model that saw a long list in
+ * parts gave the number of its last control for the number of things in it, 159 for 117 (2 January 2027); and the lines with some word in them are not the things either.
+ */
+export function kindsIn(v: View): string {
+  const kinds = new Map<string, string[]>();
+  for (const l of v.lines.map(unnumbered)) {
+    const kind = l.replace(/\d+(?:[.,]\d+)*/g, "0"),
+      k = kinds.get(kind);
+    if (k) k.push(l);
+    else kinds.set(kind, [l]);
+  }
+  const often = [...kinds.values()].filter((k) => k.length >= 10 && k[0].length <= 200).sort((a, b) => b.length - a.length),
+    told = (k: string[]) => {
+      // the smallest and the largest, where each line has one number that is read in one way only ("1.299" is 1299 in one country and 1.299 in another)
+      const all = k.map((l) => [(l.match(/\d+(?:[.,]\d+)*/g) ?? []) as string[], l] as const),
+        by = all.every(([n]) => n.length === 1 && /^\d+(?:[.,]\d\d?)?$/.test(n[0]))
+          ? all.map(([n, l]) => [Number(n[0].replace(",", ".")), l] as const).sort((a, b) => a[0] - b[0])
+          : [];
+      return `${k.length} like ${JSON.stringify(k[0])}${by.length ? ` (from ${JSON.stringify(by[0][1])} to ${JSON.stringify(by.at(-1)![1])})` : ""}`;
+    };
+  return often.length
+    ? `\nLines of one kind on this page, counted over all its lines: ${often.slice(0, 5).map(told).join(", ")}. How many things a list holds is the number of a kind that each of them has once`
+    : "";
 }
 
 /** The lines of a page with these words in them, and the sentence that tells it. */
@@ -273,7 +301,7 @@ export function foundIn(v: View, text = ""): { found: string; said: string; coun
   return {
     count: hits.length,
     found: hits.length
-      ? `${hits.slice(0, 15).join("\n")}${hits.length > 15 ? `\nand ${hits.length - 15} more lines` : ""}`
+      ? `${hits.slice(0, 15).join("\n")}${hits.length > 15 ? `\nand ${hits.length - 15} more lines` : ""}${hits.length < 10 ? "" : kindsIn(v)}`
       : `"${text}" stands nowhere on this page`,
     said: `looked for "${text.slice(0, 80)}": ${hits.length ? `${hits.length} line${hits.length === 1 ? "" : "s"}, ${lines.join(", ")}${hits.length > 6 ? " and further down" : ""}` : "nowhere on this page"}`,
   };
@@ -322,6 +350,7 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     whole = false,
     named = false,
     mended = false,
+    early: Partial<Task> | undefined, // an answer from before the end of a list
     fresh: string[] = [],
     found: string | undefined,
     hint: string | undefined;
@@ -331,7 +360,8 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     for (let i = 0; ; i++) {
       try {
         const v = await page.view();
-        for (const l of [v.url, v.title, ...v.lines])
+        // (without the numbers of the controls: they are ours, and the last one was given as the number of things in a list)
+        for (const l of [v.url, v.title, kindsIn(v), ...v.lines.map(unnumbered)])
           if (letters < SEEN && !seen.has(l)) {
             seen.add(l);
             letters += l.length;
@@ -422,8 +452,16 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
     const last = out.steps.at(-1);
     if (data !== null && last?.do === "scroll" && /: the page goes on /.test(last.said) && !whole && left() > 15_000 && turns < most) {
       whole = true;
-      hint =
-        'your last scroll did not reach the end, the page goes on. If the answer is about a whole list, do {"do":"scroll","text":"end"} first; if you have seen all that was asked for, give the same answer again';
+      // A list that draws only its window has to be gone through by the model. Of any other one the rest is fetched here: told to do that, a model gave the same wrong count again (1 January 2027)
+      if (/only the rows in its window/.test(last.said))
+        hint =
+          "your last scroll did not reach the end, the page goes on. If the answer is about a whole list, go on to its end first; if you have seen all that was asked for, give the same answer again";
+      else {
+        early = { answer: turn.answer, data, values, notSeen };
+        const had = view.lines.length;
+        await doOne({ do: "scroll", text: "end" });
+        hint = `your answer came before the end of the page, so it was scrolled to its end: it has ${view.lines.length} lines now and had ${had}. If the answer is about a whole list, give it anew from this page, and count with find; if it is not, give the same answer again`;
+      }
       return false;
     }
     Object.assign(out, { done: data !== null, answer: turn.answer, data, values, notSeen });
@@ -533,6 +571,10 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
   } catch (e) {
     if (!page) throw e; // it did not even open
     out.url = page.url();
+  }
+  if (!out.done && early) {
+    out.why = `it did not get to the end of the page, and this is the answer from before that (${out.why ?? "its time was over"})`;
+    Object.assign(out, early);
   }
   if (!out.done && !out.why) out.why = left() <= 6_000 ? "its time was over" : "it was not done after so many answers";
   if (!out.done && kept.length && out.data === null) Object.assign(out, { data: kept }, check(kept)); // what it had
