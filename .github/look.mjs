@@ -1,0 +1,7 @@
+import { chromium } from "playwright-core"; import { mkdirSync } from "node:fs"; mkdirSync("shots");
+const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] }), at = process.argv[2];
+await Promise.all([["wide", 1440, 900, {}], ["tablet", 820, 1180, { hasTouch: true }], ["phone", 390, 844, { deviceScaleFactor: 2, isMobile: true, hasTouch: true }], ["tiny", 320, 568, { deviceScaleFactor: 2, isMobile: true, hasTouch: true }]].map(async ([name, w, h, o]) => {
+  const c = await b.newContext({ viewport: { width: w, height: h }, ...o }), p = await c.newPage(), said = []; p.on("pageerror", (e) => said.push(String(e))); p.on("console", (m) => m.type() === "error" && said.push(m.text()));
+  await p.goto(at, { waitUntil: "load" }); await p.waitForTimeout(6000); await p.screenshot({ path: `shots/${name}-top.jpg`, type: "jpeg", quality: 92 }); await p.screenshot({ path: `shots/${name}-bar.jpg`, type: "jpeg", quality: 95, clip: { x: 0, y: 0, width: Math.min(w, 480), height: 84 } });
+  console.log("LOOK", name, await p.evaluate(() => { const r = (s) => { const x = document.querySelector(s).getBoundingClientRect(); return [x.left, x.right, x.top, x.bottom].map(Math.round).join(" "); }; return `mark ${r(".mark")} | svg ${r(".mark svg")} | nav ${r(".bar nav")} | wide ${document.documentElement.scrollWidth} of ${innerWidth}`; }), "| said", said.join("; ") || "nothing");
+})); await b.close();
