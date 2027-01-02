@@ -260,8 +260,31 @@ export function question(a: {
     .join("\n\n");
 }
 
+/**
+ * The kinds of lines that a page repeats: the same but for their numbers ("14 reviews", "$295.99"), ten times or more. The lines with a word in them are not the things in a list: a laptop
+ * has its name in two lines and another one has it in none, so a model that counted by such a word said 159 for 117 (2 January 2027).
+ */
+export function kindsIn(v: View): string {
+  const kinds = new Map<string, { n: number; like: string }>();
+  for (const l of v.lines) {
+    const kind = l.replace(/\d+(?:[.,]\d+)*/g, "0"),
+      k = kinds.get(kind);
+    if (k) k.n++;
+    else kinds.set(kind, { n: 1, like: l });
+  }
+  const often = [...kinds.values()].filter((k) => k.n >= 10 && k.like.length <= 200).sort((a, b) => b.n - a.n);
+  return often.length
+    ? `\nLines of one kind on this page: ${often
+        .slice(0, 5)
+        .map((k) => `${k.n} like ${JSON.stringify(k.like)}`)
+        .join(
+          ", ",
+        )}. How many things a list holds is the number of a kind that each of them has once, not of the lines with some word in them`
+    : "";
+}
+
 /** The lines of a page with these words in them, and the sentence that tells it. */
-export function foundIn(v: View, text = ""): { found: string; said: string; count: number } {
+export function foundIn(v: View, text = ""): { found: string; said: string; count: number; kinds: string } {
   const words = text.toLowerCase().trim(),
     hits = words
       ? v.lines.flatMap((l, i) => {
@@ -269,11 +292,13 @@ export function foundIn(v: View, text = ""): { found: string; said: string; coun
           return p < 0 ? [] : [`${i + 1}: ${l.slice(Math.max(0, p - 150), p + 250)}`];
         })
       : [],
-    lines = hits.slice(0, 6).map((h) => h.split(":")[0]);
+    lines = hits.slice(0, 6).map((h) => h.split(":")[0]),
+    kinds = hits.length < 10 ? "" : kindsIn(v);
   return {
     count: hits.length,
+    kinds,
     found: hits.length
-      ? `${hits.slice(0, 15).join("\n")}${hits.length > 15 ? `\nand ${hits.length - 15} more lines` : ""}`
+      ? `${hits.slice(0, 15).join("\n")}${hits.length > 15 ? `\nand ${hits.length - 15} more lines` : ""}${kinds}`
       : `"${text}" stands nowhere on this page`,
     said: `looked for "${text.slice(0, 80)}": ${hits.length ? `${hits.length} line${hits.length === 1 ? "" : "s"}, ${lines.join(", ")}${hits.length > 6 ? " and further down" : ""}` : "nowhere on this page"}`,
   };
@@ -504,7 +529,7 @@ export async function task(address: string, words: string, o: TaskOptions): Prom
           const hits = foundIn(view, s.text);
           found = hits.found;
           done.push(hits.said);
-          seen.add(String(hits.count)); // (a number that was counted here stands on no page)
+          seen.add(`${hits.count}${hits.kinds}`); // (a number that was counted here stands on no page)
         } else if (s.do === "rows") {
           found = rowsIn(view, s);
           done.push(`looked at the rows by "${(s.text ?? "").slice(0, 80)}"`);

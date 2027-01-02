@@ -12,7 +12,7 @@ import { acts, judged, neverPressed, neverTyped, type Field, type Seen } from ".
 import { proven } from "../src/proven.ts";
 import { read } from "../src/read.ts";
 import { ordered } from "../src/table.ts";
-import { asking, jsonIn, lacking, question, stepOf, task, turnOf, type Ask, type TaskOptions } from "../src/task.ts";
+import { asking, foundIn, jsonIn, lacking, question, stepOf, task, turnOf, type Ask, type TaskOptions } from "../src/task.ts";
 import { end } from "../src/work.ts";
 
 // ---------- what is never done, and what is true: no browser ----------
@@ -75,6 +75,24 @@ test("nothing is bought, sent or signed up for: by its words, by its form, by wh
     neverTyped(f("City", { form: { post: true, search: false, person: false } }), true)!,
     /Enter is a press on the form's button/,
   );
+});
+
+test("a count of lines with some word says which kinds of lines the page repeats, and how often: the number of a list's things is one of these", () => {
+  // as the list of laptops is drawn on which a model said 159 for 117: a maker's name stands in the title and in the words below it, and some have none
+  const lines = ["Laptops", '[1 link "Home"]'];
+  for (let i = 0; i < 24; i++)
+    lines.push(
+      `$${300 + i}${i % 3 ? ".99" : ""}`,
+      `[${i + 2} link "${i % 2 ? "Asus" : "Dell"} ${"abcdefghijklmnopqrstuvwx"[i]}"]`,
+      `${i % 2 ? "Asus" : "Dell"} ${"abcdefghijklmnopqrstuvwx"[i]}, ${i} GB`,
+      `${i} reviews`,
+    );
+  const v = { doc: 1, url: "https://a.example/", title: "Laptops", lines, names: {} },
+    asus = foundIn(v, "asus");
+  assert.equal(asus.count, 24); // 12 laptops, two lines each
+  assert.match(asus.found, /Lines of one kind on this page: 24 like "\$300", 24 like "0 reviews"\. How many things/);
+  assert.equal(foundIn(v, "home").kinds, "", "no list was counted");
+  assert.equal(foundIn({ ...v, lines: lines.filter((l) => /^Asus|^Dell/.test(l)) }, "s").kinds, "", "nothing repeats");
 });
 
 test("the same in other languages, and what only looks like it is let through", () => {
@@ -1271,6 +1289,7 @@ test(
       /Mind: your answer came before the end of the page, so it was scrolled to its end: it has \d+ lines now and had \d+/,
     );
     assert.match(shown[3], /looked for "Part ": 16 lines, 1, 2, 3, 4, 5, 6 and further down/);
+    assert.match(shown[3], /Lines of one kind on this page: 16 like "Part 1"\. How many things/);
   },
 );
 
