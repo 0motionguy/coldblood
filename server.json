@@ -3,7 +3,7 @@
   "name": "io.github.0motionguy/coldblood",
   "title": "Coldblood",
   "description": "Web pages, PDFs, Office files as clean Markdown, and what a site is built with. Local, no key.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "websiteUrl": "https://coldblood.dev",
   "repository": { "url": "https://github.com/0motionguy/coldblood", "source": "github" },
   "packages": [
@@ -11,7 +11,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "coldblood",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "runtimeHint": "npx",
       "packageArguments": [{ "type": "positional", "value": "mcp" }],
       "transport": { "type": "stdio" }

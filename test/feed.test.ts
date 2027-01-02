@@ -32,6 +32,12 @@ const hits: string[] = [];
 const site = http.createServer((req, res) => {
   const path = req.url!;
   hits.push(path);
+  if (path === "/alternates") return res.end(`<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/reports/">
+    <entry><title>Rain</title><link href="rain"/><link rel="alternate" xml:base="papers/" href="rain.pdf"/></entry>
+    <entry xml:base="river/"><title>Ice</title><link xml:base="wrong/" href=""/>
+      <link href="mailto:editor@example.org"/><link rel="alternate" xml:base="winter/" href="ice"/></entry>
+    <entry><title>Snow</title><link xml:base="wrong/"/><link href="snow"/></entry>
+    </feed>`);
   if (path === "/podcast") return res.end(`<rss version="2.0"><channel>
     <item><enclosure url="/media/river.mp3?a=1&amp;b=2#t=10" type="audio/mpeg" length="9000"/>
       <title>River [live]</title><link>/rain</link><pubDate>2026-12-09</pubDate></item>
@@ -154,6 +160,16 @@ test("an Atom video description fills a missing body without displacing an artic
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("each Atom alternate uses its own base and the first usable article wins", async () => {
+  const r = await read(root + "/alternates", options);
+  assert.deepEqual(r.links, [
+    { url: root + "/reports/rain", text: "Rain" },
+    { url: root + "/reports/river/winter/ice", text: "Ice" },
+    { url: root + "/reports/snow", text: "Snow" },
+  ]);
+  for (const link of r.links) assert.ok(r.markdown.includes(`[${link.text}](${link.url})`));
 });
 
 test("a crawl starting at a feed follows its articles within the depth limit", async () => {
