@@ -1,0 +1,32 @@
+name: Check all four drafts in a clean install
+on:
+  push:
+    branches: [try-all-readers-078a]
+permissions: { contents: read }
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      matrix: { node: ["22.11.0", "24"] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: "${{ matrix.node }}" }
+      - run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run build
+          if [[ "${{ matrix.node }}" == "24" ]]; then
+            node --test test/sources.test.ts test/feed.test.ts test/agent.test.ts test/coldblood.test.ts
+          fi
+          mkdir "$RUNNER_TEMP/clean"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/clean" --json > packed.json
+          node -e 'const p=require("./packed.json")[0];console.log("Packed bytes",p.size);for(const f of ["dist/sources.js","dist/source-records.js","docs/sources/README.md"]) if(!p.files.some(a=>a.path===f))throw Error("missing "+f)'
+          cp installed.mjs bench/check-source-package.mjs "$RUNNER_TEMP/clean/"
+          cd "$RUNNER_TEMP/clean"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --offline --no-audit --no-fund ./coldblood-*.tgz
+          timeout 60 node check-source-package.mjs
+          timeout 60 node installed.mjs
