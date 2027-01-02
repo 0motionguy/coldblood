@@ -39,7 +39,7 @@ const site = process.env.SITE?.replace(/\/$/, ""),
 <meta property="og:site_name" content="Coldblood">
 <meta property="og:url" content="${site}/">
 <meta property="og:title" content="Coldblood: scrape in cold blood">
-<meta property="og:description" content="Web pages, PDFs, Office files and whole sites cut down to clean data, on your own machine. Open source, no key. The page measures its speed in your own tab.">
+<meta property="og:description" content="A whole website as clean data in seconds, on your own machine. PDFs, Office files and tech stacks too. Open source: no key, no account, no bill.">
 <meta property="og:image" content="${site}/card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
