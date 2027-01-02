@@ -12,7 +12,7 @@ import { acts, judged, neverPressed, neverTyped, type Field, type Seen } from ".
 import { proven } from "../src/proven.ts";
 import { read } from "../src/read.ts";
 import { ordered } from "../src/table.ts";
-import { asking, foundIn, jsonIn, lacking, question, stepOf, task, turnOf, type Ask, type TaskOptions } from "../src/task.ts";
+import { asking, foundIn, jsonIn, kindsIn, lacking, question, stepOf, task, turnOf, type Ask, type TaskOptions } from "../src/task.ts";
 import { end } from "../src/work.ts";
 
 // ---------- what is never done, and what is true: no browser ----------
@@ -77,8 +77,8 @@ test("nothing is bought, sent or signed up for: by its words, by its form, by wh
   );
 });
 
-test("a count of lines with some word says which kinds of lines the page repeats, and how often: the number of a list's things is one of these", () => {
-  // as the list of laptops is drawn on which a model said 159 for 117: a maker's name stands in the title and in the words below it, and some have none
+test("a page tells which kinds of lines the page repeats, and how often: the number of a list's things is one of these", () => {
+  // as the list of laptops is drawn on which a model said 159 for 117, the number of its last control
   const lines = ["Laptops", '[1 link "Home"]'];
   for (let i = 0; i < 24; i++)
     lines.push(
@@ -90,9 +90,17 @@ test("a count of lines with some word says which kinds of lines the page repeats
   const v = { doc: 1, url: "https://a.example/", title: "Laptops", lines, names: {} },
     asus = foundIn(v, "asus");
   assert.equal(asus.count, 24); // 12 laptops, two lines each
-  assert.match(asus.found, /Lines of one kind on this page: 24 like "\$300", 24 like "0 reviews"\. How many things/);
-  assert.equal(foundIn(v, "home").kinds, "", "no list was counted");
-  assert.equal(foundIn({ ...v, lines: lines.filter((l) => /^Asus|^Dell/.test(l)) }, "s").kinds, "", "nothing repeats");
+  assert.match(
+    asus.found,
+    /Lines of one kind on this page, counted over all its lines: 24 like "\$300" \(from "\$300" to "\$323\.99"\), 24 like "0 reviews" \(from "0 reviews" to "23 reviews"\)\. How many things/,
+  );
+  assert.doesNotMatch(foundIn(v, "home").found, /one kind/, "no list was counted");
+  assert.equal(kindsIn({ ...v, lines: ["Asus a", "Asus b", ...Array(9).fill("Add")] }), "", "nothing stands there ten times");
+  assert.match(
+    kindsIn({ ...v, lines: Array.from({ length: 12 }, (_, i) => `[${i + 40} button "Price ${i}.299"]`) }),
+    /: 12 like "\[button \\"Price 0\.299\\"\]"\. How/,
+    "no control's number is told, and no order of numbers that are read in two ways",
+  );
 });
 
 test("the same in other languages, and what only looks like it is let through", () => {
@@ -893,6 +901,8 @@ const PAGES: Record<string, () => string> = {
     `<title>Window</title><h1>Sixty rows</h1><div id="b" style="height:400px;width:600px;overflow-y:auto"><div id="l" style="position:relative;height:2400px"></div></div><script>const draw = () => { const from = Math.floor(b.scrollTop / 40); l.innerHTML = Array.from({ length: 11 }, (_, i) => from + i).filter((i) => i < 60).map((i) => "<p style='position:absolute;margin:0;height:40px;top:" + i * 40 + "px'>Row number " + (i + 1) + "</p>").join(""); }; b.addEventListener("scroll", () => requestAnimationFrame(draw)); draw();</script>`,
   "/late": () => `<title>Late</title><div id="r">Loading</div><script async src="/late.js"></script>`,
   "/heavy": () => `<title>Heavy</title>${words}<button>Go on</button><img src="/slow.png" width="9" height="9">`,
+  "/many": () =>
+    `<title>Many</title><p>All of them</p>${[..."abcdefghijklmnopqrstuvw"].map((x) => `<p><button>Show ${x}</button></p>`).join("")}`,
   "/blank": () => "<title>Blank</title><p>The page behind the link</p>",
   "/aside": () =>
     `<title>Aside</title><div style="position:fixed;left:0;top:0;width:280px;height:100vh"><a href="/blank">Guide</a></div><div style="position:fixed;top:0;left:0;right:0;height:130px">The company</div><h1>Aside</h1>${words}<button id="b">Show all 23</button><p>Two of them:</p><div><button>One</button></div><div><button>Two</button></div><div style="position:fixed;bottom:0;left:0;right:0;height:160px"><button>Reject all</button></div>`,
@@ -1312,6 +1322,18 @@ test(
     const v = await run("/pricing", "What does the Pro plan cost?");
     assert.match(shown[1], /Mind: these values stand on none of the pages you have seen: "777"/);
     assert.deepEqual([v.done, v.notSeen, v.asked.length, v.recipe], [true, ["777"], 2, undefined]);
+    const many = play(
+      () => ({ done: true, answer: "x", data: [{ things: 23 }] }),
+      () => ({ done: true, answer: "x", data: [{ things: 23 }] }),
+    );
+    const last = await run("/many", "How many things are there?");
+    assert.match(many[0], /\[23 button "Show w"\]/);
+    assert.match(
+      many[1],
+      /Mind: these values stand on none of the pages you have seen: "23"/,
+      "the number of a control is ours and stands on no page",
+    );
+    assert.deepEqual(last.notSeen, ["23"]);
     play(() => "I am sorry, I cannot help with that.");
     const none = await run("/pricing", "What does the Pro plan cost at all?");
     assert.deepEqual([none.done, none.why, none.asked.length], [false, "the model gave no usable answer", 3]);
