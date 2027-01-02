@@ -1,6 +1,7 @@
 /// Reads the lines of text in a picture. No capability: it cannot reach files, the network or the clock.
 Package {
     name: "eyes"
+    version: "0.5.0"
     src: "."
     caps: []
     deps: [Dep { name: "image", caps: [] }]

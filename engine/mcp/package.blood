@@ -1,8 +1,10 @@
 /// The agents' protocol, sealed. No capabilities: it cannot open files or the network.
 Package {
     name: "door"
+    version: "0.5.0"
     src: "."
     caps: []
     deps: [Dep { name: "mcp" }, Dep { name: "jsonrpc" }]
+    /// What the sealed file hands out to its host. No native code is called: it imports nothing, which `npx coldblood proof` shows.
     ffi: Ffi { symbols: ["door_new", "door_take", "door_give", "door_tell", "door_more"] }
 }

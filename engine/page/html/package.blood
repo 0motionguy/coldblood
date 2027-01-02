@@ -1,2 +1,2 @@
 /// HTML: the tokenizer and the tree builder of the standard, for a whole page in UTF-8.
-Package { name: "html", caps: [], deps: [Dep { name: "base" }, Dep { name: "dom" }] }
+Package { name: "html", version: "0.5.0", caps: [], deps: [Dep { name: "base" }, Dep { name: "dom" }] }
