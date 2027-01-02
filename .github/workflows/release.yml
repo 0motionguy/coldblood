@@ -30,5 +30,6 @@ jobs:
           curl -fsSL -o publisher.tgz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.63/mcp-publisher_linux_amd64.tar.gz
           echo "f941fe70294f400d98705b584c889d68172409eca22b392cc1e0a59eaf2ae043  publisher.tgz" | sha256sum -c -
           tar -xzf publisher.tgz mcp-publisher
+          ./mcp-publisher wait-for-npm # npm takes a few minutes before it shows a new version, and the registry looks there first
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
