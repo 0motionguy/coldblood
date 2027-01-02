@@ -26,7 +26,7 @@ export type ReadOptions = {
   headers?: Record<string, string>;
   /** Hand over the page's HTML as well. */
   html?: boolean;
-  /** List documents and content images. A crawl also follows them within its limits. */
+  /** List files. Crawls follow page attachments and only list feed enclosures. */
   attachments?: boolean;
   /** Also what stands only in the page's head and foot: hours, phone, mail, address. */
   foot?: boolean;
@@ -77,7 +77,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
       url = pathToFileURL(resolve(target)).href;
     if (isPdf(body)) return { ...(await pdf(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const what = documentKind(body, "", target);
-    if (what) return { ...office(body, what, url, 200, false), via: "file", ms: took() };
+    if (what) return { ...office(body, what, url, 200, false, o.attachments), via: "file", ms: took() };
     if (isPicture(body)) return { ...(await picture(body, url, 200, false, o, o.timeoutMs)), via: "file", ms: took() };
     const text = decode(body, ""),
       as = readPage(text, url, o),
@@ -126,7 +126,7 @@ export async function read(target: string, o: ReadOptions = {}): Promise<Result>
         if (got.status === 403 || got.status === 401) throw refused(got.url, got.status);
         throw new Problem(got.status === 404 || got.status === 410 ? "not-found" : "site-error", `${u.hostname} answers HTTP ${got.status}`, got.status);
       }
-      if (what) return { ...office(got.body, what, got.url, got.status, got.cut, got.type), via: "plain", ms: took() };
+      if (what) return { ...office(got.body, what, got.url, got.status, got.cut, o.attachments, got.type), via: "plain", ms: took() };
       if (isPicture(got.body)) return { ...(await picture(got.body, got.url, got.status, got.cut, o, left())), via: "plain", ms: took() };
       html = pageOf(got);
       s = await (o.see ?? seen)(html, got.url, got.status, o);
@@ -283,13 +283,13 @@ const bare = (url: string, markdown: string, status: number, notes: string[]) =>
   notes,
 });
 const MOST_LETTERS = 4_000_000;
-function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string, status: number, cut: boolean, type = ""): Omit<Result, "via" | "ms"> {
+function office(body: Uint8Array, what: OfficeKind | "rss" | "atom", url: string, status: number, cut: boolean, attachments = false, type = ""): Omit<Result, "via" | "ms"> {
   let got;
   try {
     if (cut && what !== "csv" && what !== "tsv") throw new Error("it is larger than 25 MB");
     if (what === "rss" || what === "atom") {
       const xml = isUtf8(body, type) ? body : new TextEncoder().encode(decode(body, type));
-      return readFeed(xml, what, url, status);
+      return readFeed(xml, what, url, status, attachments);
     }
     got = readOffice(body, what);
   } catch (e) {

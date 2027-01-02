@@ -15,6 +15,7 @@ const MB = 1_048_576,
 const WORK = 20_000_000_000n;
 const KINDS = ["office", "csv", "tsv", "epub"] as const;
 export type OfficeKind = (typeof KINDS)[number];
+const INPUTS = [...KINDS, "feed", "feed-files"] as const;
 export type Office = { title: string; markdown: string; notes: string[] };
 
 /** What such a file is, by its first bytes; undefined when it is none. A table as text has no such bytes: its type or its name says it. */
@@ -55,7 +56,7 @@ export function documentKind(file: Uint8Array, type: string, name: string): Offi
 }
 
 /** Throws with the reason when the file cannot be read: damaged, under a password, too large. */
-export function officeBytes(file: Uint8Array, kind: OfficeKind | "feed"): Uint8Array {
+export function officeBytes(file: Uint8Array, kind: (typeof INPUTS)[number]): Uint8Array {
   const e = start<OfficeEngine>("office", MEMORY, WORK),
     hold = (bytes: number) => {
       const at = e.blood_alloc(bytes, 16) >>> 0;
@@ -64,7 +65,7 @@ export function officeBytes(file: Uint8Array, kind: OfficeKind | "feed"): Uint8A
     }; // one instance a file: nothing stays behind
   const at = hold(file.length || 1);
   new Uint8Array(e.memory.buffer, at, file.length).set(file);
-  const text = e.office_open(at, file.length, kind === "feed" ? 4 : KINDS.indexOf(kind)),
+  const text = e.office_open(at, file.length, INPUTS.indexOf(kind)),
     n = e.office_size(text) >>> 0;
   if (n > MAX_TEXT) throw new Error("the text of this file is too long");
   let out = at;

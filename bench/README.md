@@ -18,48 +18,48 @@ One core, best and middle of seven runs, without the time it takes to fetch the 
 | Wikipedia, every Nvidia card | 3,634 KB | 804 KB | 61.1 ms | 63.7 ms |
 | NIST FIPS 203, a PDF of 56 pages | 1,252 KB | 124 KB | 64.2 ms | 68.1 ms |
 
-Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
+Twelve pages of the United States government, 155 KB each, out of memory, on one core. Of many rounds the best time of each page counts, for whatever else runs on a computer only makes a reading longer. It is a part of the public race of the chapter [Reading right](#reading-right-wcxb) ([the run](https://github.com/0motionguy/coldblood/actions/runs/53158308496)), on one of GitHub's machines. Beside it, how many of the 511 pages of that chapter each reads right:
 
 | Reader | Pages a second | Right of 511 |
 |---|---:|---:|
-| bloodstream, `minimal: true` | 3,685 | 363 |
-| firecrawl-blood (Firecrawl) | 863 | 383 |
-| **Coldblood** | 764 | 418 |
-| **Coldblood, `--sharp`** | 578 | 425 |
-| bleedability | 108 | 422 |
-| Beautiful Soup, `get_text()` | 72 | 247 |
-| LangChain, `Html2TextTransformer` | 49 | 253 |
-| html2text | 44 | 251 |
-| trafilatura, `favor_recall=True` | 39 | 401 |
-| MarkItDown (Microsoft) | 18 | 251 |
-| Docling (IBM) | 8.7 | 306 |
-| Crawl4AI, `fit_markdown` | 8.0 | 346 |
-| Unstructured | 6.0 | 325 |
-| Readability (Mozilla, Firefox's reader) with Turndown | 5.2 | 387 |
-| Defuddle (Obsidian) | 5.1 | 409 |
-| pandoc, without raw HTML | 3.4 | 324 |
+| bloodstream, `minimal: true` | 2,508 | 363 |
+| firecrawl-blood (Firecrawl) | 665 | 383 |
+| **Coldblood** | 563 | 418 |
+| **Coldblood, `--sharp`** | 434 | 425 |
+| bleedability | 84 | 422 |
+| Beautiful Soup, `get_text()` | 47 | 247 |
+| LangChain, `Html2TextTransformer` | 37 | 253 |
+| trafilatura, `favor_recall=True` | 31 | 401 |
+| html2text | 30 | 251 |
+| MarkItDown (Microsoft) | 15 | 251 |
+| Docling (IBM) | 6.2 | 306 |
+| Crawl4AI, `fit_markdown` | 6.0 | 346 |
+| Unstructured | 4.7 | 325 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 4.0 | 387 |
+| Defuddle (Obsidian) | 3.7 | 409 |
+| pandoc, without raw HTML | 3.5 | 324 |
 
 The page of this project reads the same twelve on the cores of your own machine and tells you the number.
 
 ## Bringing a whole website home
 
-**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them hold a sentence that stands nowhere else, and by that sentence it is seen whether a page came home. [The run](https://github.com/0motionguy/coldblood/actions/runs/53134846277) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
+**The race runs in the open.** The workflow [race of the crawlers](https://github.com/0motionguy/coldblood/actions/workflows/race-crawl.yml) puts the documentation of Python 3.15 into a box that has no way to the internet and lets every answer take 50 ms, like one from a server not far away. Each crawler gets a box of its own beside it, begins at the front page, follows the links and hands over what it hands over. The whole program counts, from its start to its end. Links lead to 575 pages; 518 of them contain a sentence that no other page has, and that sentence tells whether the page arrived. [The run](https://github.com/0motionguy/coldblood/actions/runs/53158317145) of 1 January 2027, the middle of three rounds, in each of which the order is turned:
 
 | Crawler | Version | Hands over | As it comes | Requests at once then | At most 16 at once | Pages | Right of 518 | Processor time | Memory |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.1 s | 20 |  | 575 | 515 | 1.5 s | 170 MB |
-| **Coldblood** | 0.3.0 | Markdown | 2.4 s | 16 | 2.3 s | 576 | 515 | 3.5 s | 287 MB |
-| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 3.9 s | 8 | 2.1 s | 575 | 512 | 0.8 s | 39 MB |
-| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 4.5 s | 10 | 3.6 s | 576 | 515 | 7.7 s | 145 MB |
-| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 22 s | 8 | 23 s | 575 | 515 | 14.9 s | 185 MB |
-| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 34 s | 1 | 3.1 s | 574 | 514 | 6.8 s | 183 MB |
-| Scrapy with html2text | 2.20.0 | Markdown | 38 s | 8 | 38 s | 575 | 515 | 28.2 s | 184 MB |
-| wget, recursive | 1.25 | HTML | 40 s | 1 |  | 575 | 515 | 8.4 s | 13 MB |
-| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 59 s | 10 | 59 s | 575 | 515 | 20.8 s | 1,123 MB |
-| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 61 s | 5 | 48 s | 575 | 515 | 42.6 s | 503 MB |
-| Crawl4AI, with its browser | 0.9.7 | Markdown | 190 s | 347 | 165 s | 574 | 514 | 367.3 s | 866 MB |
+| [Spider](https://github.com/spider-rs/spider) | 2.55.2 | HTML | 2.2 s | 20 |  | 575 | 515 | 1.9 s | 163 MB |
+| **Coldblood** | 0.4.0 | Markdown | 2.6 s | 16 | 2.6 s | 576 | 515 | 4.4 s | 322 MB |
+| [Firecrawl](https://github.com/firecrawl/firecrawl-blood), `fcb crawl` | 0.6.0 | Markdown | 4.0 s | 8 | 2.1 s | 575 | 512 | 1.0 s | 40 MB |
+| [Katana](https://github.com/projectdiscovery/katana) (ProjectDiscovery) | 1.9.0 | HTML | 5.0 s | 10 | 4.3 s | 576 | 515 | 10.6 s | 170 MB |
+| [Scrapy](https://github.com/scrapy/scrapy) (Zyte) | 2.20.0 | HTML | 33 s | 8 | 35 s | 575 | 515 | 25.5 s | 187 MB |
+| [Colly](https://github.com/gocolly/colly) | 2.3.0 | HTML | 35 s | 1 | 3.9 s | 574 | 514 | 8.6 s | 194 MB |
+| wget, recursive | 1.25 | HTML | 41 s | 1 |  | 575 | 515 | 9.6 s | 13 MB |
+| Scrapy with html2text | 2.20.0 | Markdown | 57 s | 8 | 58 s | 575 | 515 | 47.9 s | 186 MB |
+| [Crawlee](https://github.com/apify/crawlee) (Apify) | 4.0.2 | HTML | 61 s | 10 | 61 s | 575 | 515 | 25.8 s | 1,159 MB |
+| [Crawl4AI](https://github.com/unclecode/crawl4ai), without a browser | 0.9.7 | Markdown | 79 s | 5 | 65 s | 575 | 515 | 60.0 s | 502 MB |
+| Crawl4AI, with its browser | 0.9.7 | Markdown | 226 s | 193 | 200 s | 574 | 514 | 462.6 s | 819 MB |
 
-AMD EPYC 9V74 80-Core Processor, three processors for the crawler and one for the website. Started as they come, Coldblood is the first of those that hand over clean text. Spider is quicker and hands over the HTML. With 16 requests at once for both, Firecrawl's is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to. Neither does Coldblood since 0.3.0: this run is its default, and `--robots` follows the file. So it brings one page more, the one that robots.txt closes here; its time holds that page.
+AMD EPYC 7763, three processors for the crawler and one for the website. On default settings Coldblood is the first of those that return clean text. Spider is quicker and returns the HTML. With 16 requests at a time for both, Firecrawl is quicker than Coldblood, which goes up to 16 by itself for as long as a site stays quick. What takes Scrapy with html2text and Crawl4AI their time is not the website but turning the pages into Markdown. Crawlee has its last page after half of its time and Crawl4AI with its browser after two thirds; both then wait for more before they end. Colly and wget ask for one page after the other as they come, and Katana does not look at robots.txt unless it is told to. Neither does Coldblood since 0.3.0: this run is its default, and `--robots` follows the file. So it brings one page more, the one that robots.txt closes here; its time holds that page. Version 0.4.0 takes as long as 0.3.0: fetched in turns on [five machines](https://github.com/0motionguy/coldblood/actions/runs/53164915762), the two differ by less than 2 %.
 
 To repeat it: press "Run workflow" in a fork of your own, or at home on Linux with Docker
 
@@ -122,16 +122,16 @@ Each is called as its README shows it, with its defaults for a computer without 
 
 ## What a website is built with
 
-Sixty websites drawn by lot out of the hosts of WCXB's development pages. Each front page was asked once, on 31 December 2026, and the same answer was given to all four programs in a box without a network:
+Sixty websites picked at random from the hosts of WCXB's development pages. Each front page was asked once, on 31 December 2026, and the same answer was given to all four programs in a box without a network:
 
-| Program | Products it names | Of those that two others agree on |
+| Program | Products it finds | Of those that two others agree on |
 |---|---:|---:|
 | **Coldblood**, the page alone | 789 | 276 of 312 |
 | httpx 1.13.1, `-td` | 433 | 276 of 290 |
 | webanalyze 0.4.6, with the open list of webappanalyzer | 278 | 238 of 370 |
 | WhatWeb 0.6.4, `--aggression 1` | 119 | 100 of 394 |
 
-All four together name 874, and [the page](https://coldblood.dev/#race) plays that back, website after website: Coldblood has 90 of a hundred of them, httpx 50, webanalyze 32, WhatWeb 14. With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: forty were drawn by lot and looked up by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
+All four together find 874, and [the page](https://coldblood.dev/#race) plays that back, website after website: Coldblood has 90 of a hundred of them, httpx 50, webanalyze 32, WhatWeb 14. With the public name records of the domain, which `coldblood autopsy` asks for as well, it is 1,233. Every finding says where it stands. Of those from the page alone 418 only Coldblood has: we picked forty of them at random and checked them by hand, and 39 are right. What it misses of the things two others agree on are above all names that follow from another finding ("Amazon Web Services" where it says CloudFront). Thirty-one of its findings come from signs that were added after a first look at this comparison; those were tried on 2,008 other pages for false ones. Two names of one thing count once; a header, or a language that only follows from another finding, counts for nobody. WhatWeb hung on one page and answered for 53 of the 60.
 
 ```sh
 npm run build && node bench/stack.mjs record pages/ hosts.txt    # your own hosts, one a line
@@ -167,29 +167,29 @@ node bench/doors.mjs count kept/ katana=katana/ draw=40
 
 [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) is a public benchmark of 2,008 web pages with their content marked by hand: articles, documentation, forums, products, listings. These are its 511 test pages and its own formula: the words a reader found against the words that belong to the content (F1).
 
-**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53130514715) of 1 January 2027 (AMD EPYC 9V74, four of its cores, Node 22.24.0, Python 3.14.4):
+**The race runs in the open.** The workflow [race](https://github.com/0motionguy/coldblood/actions/workflows/race.yml) lets every reader read the same pages on one of GitHub's own machines, one reader after the other and one page after the other, and counts with the benchmark's formula. This is [the run](https://github.com/0motionguy/coldblood/actions/runs/53158308496) of 1 January 2027 (Intel Xeon Platinum 8370C, four of its cores, Node 22.24.0, Python 3.14.4):
 
 | Reader | Version | F1 | Precision | Words kept | Right of 511 | All 511 in | Of the twelve pages a second |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **Coldblood, `--sharp`** | 0.2.2 | 0.888 | 0.846 | 0.974 | 425 | 0.96 s | 578 |
-| bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 3.1 s | 108 |
-| **Coldblood** | 0.2.2 | 0.881 | 0.833 | 0.979 | 418 | 0.65 s | 764 |
-| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 9.3 s | 39 |
-| Defuddle (Obsidian) | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 63 s | 5.1 |
-| firecrawl-blood (Firecrawl) | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.64 s | 863 |
-| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 59 s | 5.2 |
-| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.14 s | 3,685 |
-| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 42 s | 8.0 |
-| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 70 s | 3.4 |
-| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 94 s | 6.0 |
-| Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 39 s | 8.7 |
-| MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 23 s | 18 |
-| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 8.6 s | 49 |
-| html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 9.6 s | 44 |
-| Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 5.9 s | 72 |
-| Jina Reader, a cloud |  | 0.712 | 0.604 | 0.971 | 253 | 189 s |  |
+| **Coldblood, `--sharp`** | 0.4.0 | 0.888 | 0.846 | 0.974 | 425 | 1.1 s | 434 |
+| bleedability | 0.1.0 | 0.886 | 0.875 | 0.931 | 422 | 4.0 s | 84 |
+| **Coldblood** | 0.4.0 | 0.881 | 0.833 | 0.979 | 418 | 0.87 s | 563 |
+| trafilatura, `favor_recall=True` | 2.4.0 | 0.867 | 0.875 | 0.897 | 401 | 12 s | 31 |
+| Defuddle (Obsidian) | 0.19.13 | 0.863 | 0.868 | 0.905 | 409 | 82 s | 3.7 |
+| firecrawl-blood (Firecrawl) | 0.6.0 | 0.842 | 0.773 | 0.978 | 383 | 0.86 s | 665 |
+| Readability (Mozilla, Firefox's reader) with Turndown | 0.6.0 | 0.837 | 0.878 | 0.852 | 387 | 78 s | 4.0 |
+| bloodstream, `minimal: true` | 0.3.0 | 0.817 | 0.751 | 0.960 | 363 | 0.20 s | 2,508 |
+| Crawl4AI, `fit_markdown` | 0.9.7 | 0.795 | 0.725 | 0.944 | 346 | 58 s | 6.0 |
+| pandoc, without raw HTML | 3.9 | 0.785 | 0.701 | 0.976 | 324 | 81 s | 3.5 |
+| Unstructured | 0.27.40 | 0.777 | 0.701 | 0.955 | 325 | 121 s | 4.7 |
+| Docling (IBM) | 2.159.2 | 0.756 | 0.667 | 0.964 | 306 | 56 s | 6.2 |
+| MarkItDown (Microsoft) | 0.1.10 | 0.721 | 0.611 | 0.988 | 251 | 28 s | 15 |
+| LangChain, `Html2TextTransformer` | 0.4.2 | 0.720 | 0.610 | 0.986 | 253 | 11 s | 37 |
+| html2text | 2025.4.15 | 0.719 | 0.609 | 0.986 | 251 | 13 s | 30 |
+| Jina Reader, a cloud |  | 0.716 | 0.608 | 0.977 | 254 | 186 s |  |
+| Beautiful Soup, `get_text()` | 4.15.0 | 0.714 | 0.612 | 0.963 | 247 | 8.8 s | 47 |
 
-The seconds are for the reading alone, out of memory. The last column is one core over the twelve pages of the speed test, the best time of each. A cloud's time holds the way there and back. The seconds depend on the machine that GitHub hands out: on [five of them](https://github.com/0motionguy/coldblood/actions/runs/53132153816) Coldblood read between 590 and 1,030 of the twelve pages a second, firecrawl-blood between 650 and 1,060; the answers are the same on each. Jina's line comes from [the run before](https://github.com/0motionguy/coldblood/actions/runs/53119746542): in this one its service, asked without a key, refused nearly all pages. The last ones in the table turn the whole page into text and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count.
+The seconds are for the reading alone, out of memory. The last column is one core over the twelve pages of the speed test, the best time of each. A cloud's time holds the way there and back. The seconds depend on the machine that GitHub hands out, and this one is a slower one: every reader that runs on it took longer than in [an earlier run](https://github.com/0motionguy/coldblood/actions/runs/53130514715), most of them by about a third, and got the same pages right. It is the machine and not the version: in turns on [five others](https://github.com/0motionguy/coldblood/actions/runs/53158326174), 0.4.0 and 0.3.0 differ by less than 3 %. On those five Coldblood read between 746 and 952 of the twelve pages a second, firecrawl-blood between 785 and 966. The last ones in the table turn the whole page into text and do not choose, so they keep nearly every word and much else. The bar of 0.8 was fixed before the count.
 
 Measured on our own computer with the same formula: rs-trafilatura 0.2, by the author of the benchmark, 0.891 and 430 right as plain text, 0.856 and 411 as Markdown; trafilatura as it comes, without `favor_recall`, 0.862 and 396; readability-lxml 0.9 with markdownify 0.765 and 358; node-html-markdown 2.0.0 0.720 and 253.
 

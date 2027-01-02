@@ -58,8 +58,40 @@ priv fn atom_body(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { Off
     feed_field(mut out, key, s[start..end])
 }
 
-priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool) fails { OfficeError } {
+/// Add a plain summary last. The reader keeps the first nonempty summary and prefers the article itself.
+priv fn media_summary(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "description") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    feed_value(s, mut x, mut out, 'b')?
+                    return
+                }
+                x.skip(s)
+            }
+            .End => return
+            .Text => {}
+            .Done => fail .Unreadable("the feed ends inside a media group")
+        }
+    }
+}
+
+/// Each enclosure carries its own base. A separate field keeps it out of the article links.
+priv fn feed_enclosure(s: [u8], x: XmlScan, mut out: std.bytes.Bytes, mut checked: u64, attr: str) {
+    if checked > 256 { return }
+    checked += 1
+    if checked > 256 { feed_field(mut out, '?', b""); return }
+    let url = x.text_of(s, attr)
+    if url.is_empty() || url.len() > 4096 { return }
+    let base = x.text_of(s, "base")
+    if base.len() > 4096 { return }
+    feed_field(mut out, 'E', base)
+    feed_field(mut out, 'e', url)
+}
+
+priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool, files: bool, mut checked: u64) fails { OfficeError } {
     feed_field(mut out, 'i', x.text_of(s, "base"))
+    let media = XmlScan {}
     while true {
         match x.next(s) {
             .Start => {
@@ -68,7 +100,12 @@ priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool
                     if rel == "alternate" || rel.is_empty() {
                         feed_field(mut out, 'L', x.text_of(s, "base"))
                         feed_field(mut out, 'l', x.text_of(s, "href"))
+                    } else if files && rel == "enclosure" {
+                        feed_enclosure(s, x, mut out, mut checked, "href")
                     }
+                    x.skip(s)
+                } else if files && !atom && x.is(s, "enclosure") {
+                    feed_enclosure(s, x, mut out, mut checked, "url")
                     x.skip(s)
                 } else if x.is(s, "link") && x.attribute(s, "href").is_none() {
                     feed_value(s, mut x, mut out, 'l')?
@@ -83,12 +120,19 @@ priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool
                 }
                 else if x.is(s, "encoded") { feed_value(s, mut x, mut out, 'h')? }
                 else if x.is(s, "description") { feed_value(s, mut x, mut out, 's')? }
+                else if atom && x.is(s, "group") && x.from >= 7 && s[x.from - 7..x.from] == b"<media:" {
+                    media = x
+                    x.skip(s)
+                }
                 else if atom && (x.is(s, "content") || x.is(s, "summary")) && x.text_of(s, "url").is_empty() {
                     atom_body(s, mut x, mut out)?
                 } else { x.skip(s) }
             }
             .End => {
-                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) { return }
+                if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
+                    if media.at != 0 { media_summary(s, mut media, mut out)? }
+                    return
+                }
                 fail .Unreadable("mismatched entry in the feed")
             }
             .Text => {}
@@ -97,7 +141,7 @@ priv fn feed_entry(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, atom: bool
     }
 }
 
-fn read_feed(s: [u8], mut out: std.bytes.Bytes) fails { OfficeError } {
+fn read_feed(s: [u8], mut out: std.bytes.Bytes, files: bool) fails { OfficeError } {
     let x = XmlScan {}
     if !x.next_element(s) { fail .Unreadable("no feed was found") }
     let atom = x.is(s, "feed")
@@ -105,13 +149,14 @@ fn read_feed(s: [u8], mut out: std.bytes.Bytes) fails { OfficeError } {
     out.push_byte('+')
     feed_field(mut out, 'B', x.text_of(s, "base"))
     let count: u64 = 0
+    let checked: u64 = 0
     while true {
         match x.next(s) {
             .Start => {
                 if x.is(s, "title") { feed_value(s, mut x, mut out, 'T')? }
                 else if (atom && x.is(s, "entry")) || (!atom && x.is(s, "item")) {
                     if count == 500 { feed_field(mut out, '!', b""); return }
-                    feed_entry(s, mut x, mut out, atom)?
+                    feed_entry(s, mut x, mut out, atom, files, mut checked)?
                     count += 1
                 } else { x.skip(s) }
             }

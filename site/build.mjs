@@ -119,11 +119,9 @@ const files = () => {
             `<div${n === second ? ' class="us"' : ""}><dt><svg data-icon="${l.icon}"></svg>${named(l)}${l.tool ? ` <small>${words(l.tool)}</small>` : ""}</dt><dd>${said}</dd><svg viewBox="0 0 1000 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h${((1000 * n) / second).toFixed(1)}v1H0z"/></svg></div>`;
         return `id="beside">${[line({ ...ours, tool: "" }, `${Math.round(second)} <small>a second</small>`, second), ...beside.map((l) => line(l, `${Math.round(second / l.second)} <small>times slower</small>`, l.second))].join("")}</dl>`;
       })
-      // (the clock of the race stands at what ours took, and says beside it how long the last one needed)
-      .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${ours.seconds.toFixed(1)}</b> <span id="pacing">seconds for Coldblood, ${Math.round(Math.max(...lanes.map((l) => l.seconds)))} for the last</span>`)
       .replaceAll("{{ran}}", NUMBER[ran])
       .replaceAll("{{blooded}}", NUMBER[blooded])
-      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} quicker, and ${quicker.length === 1 ? "loses" : "lose"} more`)
+      .replaceAll("{{quicker}}", `${big(quicker.join(" and "))} ${quicker.length === 1 ? "is" : "are"} faster but ${quicker.length === 1 ? "loses" : "lose"} more`)
       .replaceAll("{{faster}}", `${big(faster.join(" and "))} ${faster.length === 1 ? "is" : "are"} quicker${level.length ? ` and ${level.join(" and ")} as quick` : ""}, and ${faster.length + level.length === 1 ? "loses" : faster.length + level.length === 2 ? "both lose" : "all lose"} more`)
       .replaceAll("{{day}}", day)
       .replaceAll("{{run}}", run)
@@ -134,8 +132,8 @@ const files = () => {
     stack = JSON.parse(readFileSync(at("site/sample/race-stack.json"), "utf8")),
     PROGRAMS = { coldblood: ["Coldblood", "autopsy", "blood"], httpx: ["httpx", "-td", "go"], webanalyze: ["webanalyze", "-crawl 0", "go"], whatweb: ["WhatWeb", "--aggression 1", "ruby"] };
   const more = (html) => {
-    const lane = ({ name, tool, icon, code, home, raw }, i, big, small, first) =>
-        `<li${i ? (first ? "" : raw ? ' class="raw"' : "") : ' class="us"'} data-name="${words(name)}"${home ? ` data-home="${home}"` : ""}><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
+    const lane = ({ name, tool, icon, code, raw }, i, big, small, first) =>
+        `<li${i ? (first ? "" : raw ? ' class="raw"' : "") : ' class="us"'} data-name="${words(name)}"><strong><svg data-icon="${icon}"></svg>${words(name)}</strong> <span>${code && tool ? `<code>${words(tool)}</code>` : words(tool)}</span> <i></i> <b${first ? ' class="first"' : ""}>${big}</b> <time>${small}</time></li>`,
       took = (s) => (s < 9.95 ? s.toFixed(1) : String(Math.round(s))),
       fill = (race, of, rows) => {
         html = html.replace(new RegExp(`(<ol class="field" data-race="${race}"[^>]*data-of=")\\d+("[^>]*>)`), (_, a, b) => `${a}${of}${b}\n      ${rows.join("\n      ")}\n    `);
@@ -144,15 +142,21 @@ const files = () => {
     const [ours, ...others] = site.lanes;
     if (others.some((l) => l.text && l.seconds <= ours.seconds)) throw new Error("the words on the page do not know that another crawler brings clean text first");
     if (stack.lanes.some((l, i) => i && l.right >= stack.lanes[0].right)) throw new Error("the words on the page do not know that another program names more");
-    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, raw: !l.text, code: l.id === "coldblood" || l.id === "firecrawl-blood", home: site.came[i].filter(([, ms]) => ms <= ours.seconds * 1000).length }, i, took(l.seconds), site.came[i].length, !i))); // (`home`: how far each was when ours was home);
+    fill("site", site.pages.length, site.lanes.map((l, i) => lane({ ...l, raw: !l.text, code: l.id === "coldblood" || l.id === "firecrawl-blood" }, i, site.came[i].filter(([, ms]) => ms <= ours.seconds * 1000).length, `${took(l.seconds)} s`, !i))); // (how far each was when ours was home, and when it had everything);
     fill("stack", stack.finds.length, stack.lanes.map(({ id, right }, i) => lane({ name: PROGRAMS[id][0], tool: PROGRAMS[id][1], icon: PROGRAMS[id][2], code: true }, i, right, `${Math.round((100 * right) / stack.finds.length)} %`, !i)));
     return html
+      // (without a script the clock stands at what ours took)
+      .replace(/<b id="clock">[^<]*<\/b> <span id="pacing">[^<]*<\/span>/, () => `<b id="clock">${took(ours.seconds)}</b> <span id="pacing">seconds, and Coldblood has the whole site</span>`)
+      .replaceAll("{{home}}", took(ours.seconds))
+      .replace(/\{\{took:([\w-]+)\}\}/g, (_, id) => took(by(id).seconds))
       .replaceAll("{{finds}}", String(stack.finds.length))
       .replaceAll("{{stackday}}", stack.at)
       .replaceAll("{{siteday}}", site.at)
       .replaceAll("{{siterun}}", site.run)
-      .replaceAll("{{crawlers}}", NUMBER[site.crawlers])
+      .replaceAll("{{setups}}", NUMBER[site.lanes.length])
       .replaceAll("{{spider}}", took(by("spider").seconds))
+      .replaceAll("{{oursonce}}", String(ours.once))
+      .replaceAll("{{fireonce}}", String(by("firecrawl-blood").once))
       .replaceAll("{{fire16}}", by("firecrawl-blood").at16.toFixed(1))
       .replaceAll("{{ours16}}", ours.at16.toFixed(1));
   };

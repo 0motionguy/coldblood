@@ -403,6 +403,9 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
     grown = 0,
     busy = false,
     quiet = still,
+    resting = false,
+    lively = 0,
+    marked = 0,
     sized = "",
     W = 1,
     H = 1; // (W and H: asked of the canvas in every picture they would have the whole page measured anew)
@@ -412,12 +415,12 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
   function size() {
     const x = canvas.clientWidth,
       y = canvas.clientHeight,
-      is = `${x} ${y} ${easy} ${devicePixelRatio}`;
+      is = `${x} ${y} ${easy} ${devicePixelRatio} ${resting}`;
     if (is === sized) return;
     sized = is;
     W = x;
     H = y;
-    renderer.setDrawingBufferSize(x, y, Math.min(devicePixelRatio, x < 700 ? 1.75 : 1.5) * [1, 0.72, 0.5, 0.5][easy]);
+    renderer.setDrawingBufferSize(x, y, Math.min(devicePixelRatio, x < 700 ? 1.75 : 1.5) * (resting ? 1 : [1, 0.72, 0.5, 0.5][easy]));
     camera.aspect = x / y;
     wide = y / x > 1.2 ? 1.6 : 1;
     camera.fov = shot[6] * wide;
@@ -465,7 +468,7 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
     const past = last ? (t - last) / 1000 : 0,
       dt = Math.min(0.05, Math.max(0, past));
     last = t;
-    if (!busy && !quiet) {
+    if (!busy && !quiet && !resting) {
       // (counted in time: one that draws a picture a second must not have to draw eighty first)
       seen++;
       spent += past;
@@ -537,7 +540,14 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
     dark.visible = shot[8] > 0.004 || shot[15] > 0.004;
     if (net) net.group.visible = shot[9] > 0.001;
     each?.(t);
-    if (tray) tray.uniforms.uTime.value = U.uTime.value;
+    if (tray) {
+      tray.uniforms.uTime.value = U.uTime.value;
+      if (tray.uniforms.uSince.value !== marked) {
+        marked = tray.uniforms.uSince.value;
+        lively = t + 400;
+      }
+    } // (another cell stands out now, and takes a moment for it)
+    if (resting && t > lively) return;
     renderer.render(scene, camera);
     frames++;
   }
@@ -644,6 +654,14 @@ export function stream(canvas, { rows, font, cells = 2000, still = false, race }
     },
     set busy(x) {
       busy = x;
+    },
+    /** Nothing moves: a computer that cannot keep up then draws the picture once with all its points, and rests until something moves again. */
+    set resting(on) {
+      const is = on && easy > 0 && !quiet;
+      if (is === resting) return;
+      resting = is;
+      lively = last + 250;
+      size();
     },
     get easy() {
       return easy;

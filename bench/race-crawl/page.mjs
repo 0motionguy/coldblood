@@ -21,7 +21,7 @@ const SHOWN = [
 ];
 const [ours, ...others] = SHOWN.map(([id, name, tool, icon]) => {
   const { hands_over, as_it_comes: a, at_16 } = of.get(id);
-  return { id, name, tool, icon, text: hands_over !== "HTML", seconds: a.seconds, at16: at_16?.seconds, keeps: a.obeys_robots, log: a.log };
+  return { id, name, tool, icon, text: hands_over !== "HTML", seconds: a.seconds, once: a.at_once, at16: at_16?.seconds, keeps: a.obeys_robots, log: a.log };
 });
 others.sort((a, b) => b.text - a.text || a.seconds - b.seconds); // (those that bring clean text first)
 const all = [ours, ...others],

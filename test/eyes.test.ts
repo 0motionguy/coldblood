@@ -292,6 +292,14 @@ test("the page reader chooses one source per image, including lazy and responsiv
   assert.ok(!("embedded" in page));
 });
 
+test("a PDF is found although its address has no ending, by its address or by what the link says", () => {
+  const files = ["/pdf/1706.03762", "/article/12/pdf", "/show?id=3&format=pdf", "/get/4|View PDF", "/get/5|Annual report (PDF, 2 MB)", "/get/6|Full-text PDF"],
+    pages = ["/wiki/PDF|PDF", "/tool?title=Special:DownloadAsPdf|Download as PDF", "/pdfs-explained|How a PDF is built", "/view?next=pdf-tools|Tools"],
+    html = [...files, ...pages].map((f) => `<li><a href="${f.split("|")[0]}">${f.split("|")[1] ?? "The paper"}</a></li>`).join("");
+  const page = readPage(`<article><p>Papers and pages.</p><ul>${html}</ul></article>`, at, { attachments: true });
+  assert.deepEqual(page.attachments?.map((f) => f.url), files.map((f) => at + f.split("|")[0]));
+});
+
 test("the attachment list is bounded even on long galleries", () => {
   const html = "<main>" + Array.from({ length: 80 }, (_, i) => `<img alt="Print" data-src="/${i}.png" src="data:,">`).join("") + "</main>";
   const page = readPage(html, at, { attachments: true });

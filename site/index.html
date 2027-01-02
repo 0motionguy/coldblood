@@ -51,8 +51,8 @@
     <button type="button" class="cmd" data-copy="npx coldblood crawl https://docs.python.org/3/ --include /3/ --max 400 --out pages/"><code><i>$</i> coldblood crawl docs.python.org/3/</code><span class="said">Copy</span></button>
     <div class="beside">
       <h3>A copy of this site on a GitHub machine, each crawler as it comes:</h3>
-      <dl class="facts less"><div><dt>Coldblood</dt><dd>2.4 s</dd></div><div><dt>Firecrawl</dt><dd>3.9 s</dd></div><div><dt>Scrapy</dt><dd>22 s</dd></div><div><dt>Crawl4AI</dt><dd>61 s</dd></div></dl>
-      <p>Spider (2.1&nbsp;s), Scrapy and Crawlee (59&nbsp;s) bring HTML, the others clean text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All nine, on GitHub</a></p>
+      <dl class="facts less"><div><dt>Coldblood</dt><dd>{{took:coldblood}} s</dd></div><div><dt>Firecrawl</dt><dd>{{took:firecrawl-blood}} s</dd></div><div><dt>Scrapy</dt><dd>{{took:scrapy}} s</dd></div><div><dt>Crawl4AI</dt><dd>{{took:crawl4ai-http}} s</dd></div></dl>
+      <p>Spider ({{took:spider}}&nbsp;s), Scrapy and Crawlee ({{took:crawlee}}&nbsp;s) bring HTML, the others clean text. <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">All nine, on GitHub</a></p>
     </div>
   </div>
 </section>
@@ -139,12 +139,12 @@
 <section id="race" data-shot="plates" data-pace="0.1" aria-labelledby="h-race">
   <div class="wide">
     <div class="start">
-      <h2 id="h-race" data-cut=".2">Least blood lost</h2>
+      <h2 id="h-race" data-cut=".2">First one&nbsp;clean</h2>
       <p class="clock"><b id="clock">106.1</b> <span id="pacing">seconds, one page at a time</span></p>
       <button type="button" class="go" id="again">Race again</button>
     </div>
-    <div class="tabs" role="group" aria-label="Which race" id="races"><button type="button" value="pages" aria-pressed="true">511 <span>web </span>pages</button><button type="button" value="site" aria-pressed="false">575-page <span>web</span>site</button><button type="button" value="stack" aria-pressed="false">60 <span>tech </span>stacks</button></div>
-    <div class="rows"><p class="heads" aria-hidden="true" data-race="pages"><span>right of 511, best first</span> <span>time</span></p><p class="heads" aria-hidden="true" data-race="site" hidden><span>seconds, clean text first</span> <span>pages</span></p><p class="heads" aria-hidden="true" data-race="stack" hidden><span>named of {{finds}}, most first</span> <span>share</span></p><ol class="field" id="field" data-race="pages" data-title="Least blood lost" data-places="512" data-of="511" aria-label="Nine readers, the same 511 pages: how many each read right, and in what time, one page after the other">
+    <div class="tabs" role="group" aria-label="Which race" id="races"><button type="button" value="site" aria-pressed="true">575-page <span>web</span>site</button><button type="button" value="stack" aria-pressed="false">60 <span>tech </span>stacks</button><button type="button" value="pages" aria-pressed="false">511 <span>web </span>pages</button></div>
+    <div class="rows"><p class="heads" aria-hidden="true" data-race="pages" hidden><span>pages right, of 511</span> <span>time</span></p><p class="heads" aria-hidden="true" data-race="site"><span>pages at {{home}} s</span> <span>finish</span></p><p class="heads" aria-hidden="true" data-race="stack" hidden><span>products found, of {{finds}}</span> <span>share</span></p><ol class="field" id="field" data-race="pages" data-title="Least blood&nbsp;lost" data-places="512" data-of="511" aria-label="Nine readers, the same 511 pages: how many each read right, and in what time, one page after the other" hidden>
       <li class="us"><strong>Coldblood <code>--sharp</code></strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b class="first">425</b> <time>1.3 s</time></li>
       <li><strong>bleedability</strong> <span><svg data-icon="blood"></svg>Blood</span> <i></i> <b>422</b> <time>4.8 s</time></li>
       <li><strong>Defuddle</strong> <span><svg data-icon="javascript"></svg>JavaScript</span> <i></i> <b>409</b> <time>101 s</time></li>
@@ -155,21 +155,22 @@
       <li><strong>Crawl4AI</strong> <span><svg data-icon="python"></svg>Python</span> <i></i> <b>346</b> <time>72 s</time></li>
       <li><strong>MarkItDown</strong> <span><svg data-icon="python"></svg>Python</span> <i></i> <b>251</b> <time>44 s</time></li>
     </ol>
-    <ol class="field" data-race="site" data-title="First one clean" data-places="576" data-of="575" aria-label="Eleven ways to crawl one website of 575 pages: in how many seconds each was through, and how many pages it brought home" hidden></ol>
-    <ol class="field" data-race="stack" data-title="The deepest cut" data-places="880" data-of="0" aria-label="Four programs, the same sixty front pages: how many of the products that any of them names each one names" hidden></ol>
-    <svg id="thread" aria-hidden="true"><polyline pathLength="1"/></svg></div>
+    <ol class="field" data-race="site" data-title="First one&nbsp;clean" data-places="576" data-of="575" aria-label="Eleven ways to crawl one website of 575 pages: how many pages each had fetched when Coldblood was done, and how many seconds it took for all of them"></ol>
+    <ol class="field" data-race="stack" data-title="The deepest&nbsp;cut" data-places="880" data-of="0" aria-label="Four programs, the same sixty front pages: how many of all the products they found each one found" hidden></ol>
+    <svg id="thread" aria-hidden="true"><defs><marker id="dot" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="6" refY="6"><circle cx="6" cy="6" r="4"/></marker></defs><polyline pathLength="1" marker-start="url(#dot)" marker-mid="url(#dot)"/></svg></div>
     <p class="which" id="which" aria-hidden="true"></p>
     <div class="after">
-      <p class="claim" data-race="pages">A cell is a page, <span class="mouse">point at</span><span class="touch">tap</span> one. Ice: content found. Red: lost. {{quicker}}.</p>
-      <p class="how" data-race="pages">511 pages of <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, run publicly on {{day}}, played back here: <a href="{{run}}">the run</a>, <a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb">all {{ran}} readers</a>. Right: F1 from 0.8. Without <code>--sharp</code> Coldblood has {{plain}}, and <b>rs-trafilatura</b> 430 as plain text.</p>
-      <p class="claim" data-race="site" hidden>A cell is a page brought home. Ice: clean text. Red: raw HTML, still to be cut. Spider has all of that at {{spider}}&nbsp;s.</p>
-      <p class="how" data-race="site" hidden>Python’s documentation, every answer after 50&nbsp;ms, each crawler as it comes, run publicly on {{siteday}}, played back here: <a href="{{siterun}}">the run</a>, <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">{{crawlers}} crawlers in eleven ways</a>. At 16 requests at once Firecrawl takes {{fire16}}&nbsp;s, Coldblood {{ours16}}.</p>
-      <p class="claim" data-race="stack" hidden>A cell is a product on one of sixty websites drawn by lot. Ice: named. White: nobody else did. Red: missed.</p>
-      <p class="how" data-race="stack" hidden>The same front pages for all four, recorded on {{stackday}}: <a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with">how it was counted</a>. Of forty only Coldblood named, looked up by hand, 39 were right.</p>
+      <p class="claim" data-race="pages" hidden>A cell is a page: <span class="mouse">point at</span><span class="touch">tap</span> one. Ice: right. Red: lost. {{quicker}}.</p>
+      <p class="how" data-race="pages" hidden>511 pages of <a href="https://github.com/Murrough-Foley/web-content-extraction-benchmark">WCXB</a>, run publicly on {{day}} and played back here: <a href="{{run}}">the run</a>, <a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-right-wcxb">all {{ran}} readers</a>. Right: F1 of 0.8 or more. Without <code>--sharp</code> Coldblood gets {{plain}}; <b>rs-trafilatura</b> gets 430 as plain text.</p>
+      <p class="claim" data-race="site">A cell is a page: <span class="mouse">point at</span><span class="touch">tap</span> one. Ice is clean text, red is raw HTML. Spider has all the HTML after {{spider}}&nbsp;s.</p>
+      <p class="how" data-race="site">Python’s docs, 50&nbsp;ms per answer, every crawler on its defaults, run publicly on {{siteday}} and played back here: <a href="{{siterun}}">the run</a>, <a href="https://github.com/0motionguy/coldblood/tree/main/bench#bringing-a-whole-website-home">all {{setups}} setups</a>. Coldblood sends {{oursonce}} requests at once, Firecrawl {{fireonce}}. At 16 each: Firecrawl {{fire16}}&nbsp;s, Coldblood {{ours16}}.</p>
+      <p class="claim" data-race="stack" hidden>A cell is a product on one of sixty random websites. Ice: found. White: nobody else found it. Red: missed.</p>
+      <p class="how" data-race="stack" hidden>All four programs got the same front pages, saved on {{stackday}}: <a href="https://github.com/0motionguy/coldblood/tree/main/bench#what-a-website-is-built-with">how we counted</a>. Of the products only Coldblood found, we checked forty by hand: 39 were right.</p>
       <nav class="races" aria-label="More races, on GitHub">
         <a class="all" href="https://github.com/0motionguy/coldblood/tree/main/bench"><svg data-icon="github"></svg><b>More on GitHub</b> <span>every race, with its command</span></a>
         <ul>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#reading-pdfs-olmocr-bench"><b>40 ms</b> <span>PDF page, 80 % right</span> <small>IBM 1.6 s, 49 %</small> <small>MinerU 3.2 s, 85 %</small></a></li>
+          <li><a href="https://github.com/0motionguy/coldblood#deeper-drill"><b>0.28 s</b> <span>738 scripts read</span> <small>60 MB, one core</small></a></li>
           <li><a href="https://github.com/0motionguy/coldblood/tree/main/bench#which-addresses-a-website-asks-for-its-data"><b>385</b> <span>API endpoints on 15 websites</span> <small>LinkFinder 312</small></a></li>
         </ul>
       </nav>
