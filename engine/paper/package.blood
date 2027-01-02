@@ -1,8 +1,9 @@
-/// bloodparse's own reader of PDFs with one way in. Its code says what it would do with files, a clock and the network if it had them; it is handed stand-ins that hold nothing,
-/// and the finished file asks its host for nothing at all.
+/// bloodparse's own reader of PDFs with one way in. Its code says what it would do with files, a clock and other programs if it were given them. It is given a stand-in that holds no file (coldblood.blood),
+/// and this package has no power to give it more. The one power named is for work in several threads; in WebAssembly there is one, and the finished file asks its host for nothing at all.
 Package {
     name: "bloodparse"
     toolchain: "0.0.30"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    ffi: Ffi { symbols: ["paper_read", "FPDF*", "FORM_*", "atan2f", "bloodparse_*", "resvg_*", "Tess*", "Ort*", "memcpy", "realloc", "free"] }
+    caps: [.Scheduler]
+    /// What the sealed file hands out to its host. No native code is called: it imports nothing, which `npx coldblood proof` shows.
+    ffi: Ffi { symbols: ["paper_read"] }
 }
