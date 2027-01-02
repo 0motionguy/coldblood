@@ -1,4 +1,5 @@
 // What the tools of an agent do. mcp.ts talks to the agent and brings this in with the first question that needs it, so that a server nobody asks anything stays small.
+import { createHash } from "node:crypto";
 import { webAddress } from "./address.ts";
 import { withAttachments } from "./attachments.ts";
 import { autopsy } from "./autopsy.ts";
@@ -18,8 +19,9 @@ type Work = (a: Args, o: Around, here: Here) => Promise<string | object>;
 export const WORK: Record<string, Work> = {
   async read_page(a, o, here) {
     const url = web(a.url),
-      key = `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${url}`,
-      before = here.goesOn && a.from > 0 ? pages.get(key) : undefined;
+      key = pageKey(here, a, url, a.revision),
+      cache = a.revision ? clips : pages,
+      before = here.goesOn && a.from > 0 ? cache.get(key) : undefined;
     let page: Saved;
     if (before) page = before;
     else {
@@ -36,16 +38,12 @@ export const WORK: Record<string, Work> = {
       });
       page = { head: headOf(r), markdown: withAttachments(r) };
     }
+    if (a.revision && a.revision !== revision(page, a.links))
+      throw new Error("the page or its options changed: read_page again from the beginning without revision");
     const text = a.links ? page.markdown : (page.plain ??= unlinked(page.markdown));
-    if (!before && here.goesOn) {
-      forget(key);
-      if (text.length > a.from + a.max_chars) {
-        if (pages.size >= MOST_PAGES) forget(pages.keys().next().value!);
-        page.timer = setTimeout(forget, KEPT_MS, key).unref();
-        pages.set(key, page);
-      }
-    }
-    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again")}`;
+    if (!before && here.goesOn) remember(cache, key, page, text.length > a.from + a.max_chars);
+    const flags = a.revision ? ` revision="${a.revision}"` : "";
+    return `${page.head}\n\n${cut(text, a.from, a.max_chars, "ask again", flags)}`;
   },
   crawl_site: crawled,
   inspect_site: (a, o, here) => autopsy(web(a.url), { signal: o.signal, private: here.private }),
@@ -75,12 +73,29 @@ export const WORK: Record<string, Work> = {
 const lastSource = new WeakMap<NonNullable<Here["sources"]>,
   { key: string; text: string; until: number; timer: ReturnType<typeof setTimeout> }>();
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
-type Saved = { head: string; markdown: string; plain?: string; timer?: ReturnType<typeof setTimeout> };
+type Saved = { head: string; markdown: string; plain?: string; digest?: string; timer?: ReturnType<typeof setTimeout> };
 const pages = new Map<string, Saved>(),
-  MOST_PAGES = 4;
-function forget(key: string): void {
-  clearTimeout(pages.get(key)?.timer);
-  pages.delete(key);
+  clips = new Map<string, Saved>(),
+  MOST_PAGES = 4,
+  CLIP_CHARS = 250_000;
+const pageKey = (here: Here, a: Args, url: string, edition = "") =>
+  `${here.private} ${here.browser} ${!!a.sharp} ${!!a.foot} ${!!a.look} ${!!a.attachments} ${a.embed} ${edition} ${url}`;
+/** A crawl may have more clipped pages than we can keep. Check the text before resuming a fresh reading. */
+function revision(page: Saved, links: boolean): string {
+  page.digest ??= createHash("sha256").update(page.head).update("\0").update(page.markdown).digest("hex").slice(0, 16);
+  return (links ? "l" : "p") + page.digest;
+}
+/** A large crawl must not push ordinary reads out of memory. Keep at most a million extra characters. */
+function remember(cache: Map<string, Saved>, key: string, page: Saved, more: boolean): void {
+  forget(cache, key);
+  if (!more || (cache === clips && page.head.length + page.markdown.length + (page.plain?.length ?? 0) > CLIP_CHARS)) return;
+  if (cache.size >= MOST_PAGES) forget(cache, cache.keys().next().value!);
+  page.timer = setTimeout(forget, KEPT_MS, cache, key).unref();
+  cache.set(key, page);
+}
+function forget(cache: Map<string, Saved>, key: string): void {
+  clearTimeout(cache.get(key)?.timer);
+  cache.delete(key);
 }
 const reach = (o: Around, here: Here) => ({ signal: o.signal, private: here.private, browser: here.browser ? "auto" : "never" }) as const;
 
@@ -164,11 +179,18 @@ function begun(a: Args, o: Around, here: Here): Run {
     exclude: a.exclude,
     signal: run.stop.signal,
     onPage: (p) => {
-      const head = `---\n${headOf(p)}\n\n`,
-        all = withAttachments(p),
-        body = a.links === false ? unlinked(all) : all,
+      const page: Saved = { head: headOf(p), markdown: withAttachments(p) },
+        head = `---\n${page.head}\n\n`,
+        body = a.links === false ? (page.plain = unlinked(page.markdown)) : page.markdown,
         room = here.goesOn ? Math.max(1, here.letters - head.length - 256) : Infinity,
-        text = head + cut(body, 0, Math.min(room, a.max_chars_per_page), "read_page", flags);
+        most = Math.min(room, a.max_chars_per_page);
+      let resume = flags;
+      if (body.length > most) {
+        const edition = revision(page, a.links !== false);
+        resume += ` revision="${edition}"`;
+        if (here.goesOn) remember(clips, pageKey(here, a, p.url, edition), page, true);
+      }
+      const text = head + cut(body, 0, most, "read_page", resume);
       run.texts.push(text);
       run.unread += text.length;
       run.at = p.url;
@@ -425,7 +447,7 @@ async function done(h: Held, word: string, steps: string[], o: Around): Promise<
 /** The agent is gone, and may not wait for this program to end: crawls that went on by themselves, pages it had open, the browser, open lines. */
 export async function end(): Promise<void> {
   releaseReader();
-  for (const key of pages.keys()) forget(key);
+  for (const cache of [pages, clips]) for (const key of cache.keys()) forget(cache, key);
   for (const word of [...runs.keys()]) drop(word);
   for (const h of held.values()) h.close();
   await closeChrome(true);

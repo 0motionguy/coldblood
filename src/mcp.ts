@@ -84,6 +84,7 @@ const toolsOf = (here: Here): Tool[] => [
         description: "PDFs only: also read the pictures in the text. Use when a table or figure is missing or words are garbled; 1+ s per picture",
         default: false,
       },
+      revision: str("Pass this with from to resume the same crawl text"),
     },
   },
   {

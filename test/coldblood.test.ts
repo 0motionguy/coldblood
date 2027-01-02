@@ -241,6 +241,18 @@ test("an index of thousands of entries leads to every page it names, not only to
   }
 });
 
+test("the first thousand links count resolved addresses before switching to distinct pages", () => {
+  const index = Array.from({ length: 998 }, (_, i) => `<a href="/${i}#one">Link ${i}</a>`).join("");
+  const { links } = readPage(
+    index + '<a href="https://münchen.example/">First</a><a href="https://xn--mnchen-3ya.example/">Same</a>' +
+      '<a href="/0#two">Thousandth</a><a href="/0#three">Old page</a><a href="/new#four">New page</a>' +
+      '<a href="/new#five">Same page</a>',
+    "https://docs.example/",
+  );
+  assert.equal(links.length, 1001);
+  assert.deepEqual(links.slice(-3).map((l) => l.text), ["First", "Thousandth", "New page"]);
+});
+
 test("links start where the page says they do", () => {
   const body = `<main><h1>Packages</h1><p>${"Twelve packages, built this morning and signed before noon. ".repeat(6)}<a href="crates/ice">The ice crate</a></p></main>`,
     of = (base: string) => readPage(`<html><head><title>T</title>${base}</head><body>${body}</body></html>`, "https://docs.example/a/b");
@@ -989,6 +1001,38 @@ test("duplicate articles contribute their different links, whichever arrives fir
       assert.deepEqual(c.skipped, [{ url: base + (reverse ? "/a" : "/b"), why: "the same text as another page" }]);
       assert.deepEqual(asked.sort(), depth === 2 ? ["/a", "/b", "/east", "/start", "/west"] : ["/a", "/b", "/start"]);
       reverse = !reverse;
+    }
+  } finally {
+    own.closeAllConnections();
+    own.close();
+  }
+});
+
+test("matching feed text keeps distinct enclosures only when requested, without fetching the files", async () => {
+  const asked: string[] = [];
+  const own = http.createServer((q, a) => {
+    const path = q.url!;
+    asked.push(path);
+    if (path === "/index")
+      return void a.writeHead(200, { "content-type": "text/html" }).end(
+        '<main><h1>Radio stations</h1><p>Hear each morning forecast from the coast.</p>' +
+          '<a href="/east">East</a> <a href="/west">West</a> <a href="/copy">Copy</a></main>',
+      );
+    const recording = path === "/east" ? "east" : "west";
+    a.setHeader("content-type", "application/rss+xml");
+    a.end(`<rss version="2.0"><channel><item><title>Morning</title><enclosure url="/${recording}.mp3"/></item></channel></rss>`);
+  });
+  await new Promise<void>((done) => own.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(own.address() as AddressInfo).port}`;
+  try {
+    for (const attachments of [false, true]) {
+      asked.length = 0;
+      const c = await crawl(base + "/index", { ...open, atOnce: 1, attachments });
+      assert.deepEqual(asked, ["/index", "/east", "/west", "/copy"]);
+      assert.equal(c.pages.length, attachments ? 3 : 2);
+      const files = c.pages.flatMap((p) => p.attachments?.map((f) => f.url) ?? []);
+      assert.deepEqual(files, attachments ? [base + "/east.mp3", base + "/west.mp3"] : []);
+      assert.equal(c.skipped.length, attachments ? 1 : 2);
     }
   } finally {
     own.closeAllConnections();
