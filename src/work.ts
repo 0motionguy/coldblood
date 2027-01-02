@@ -52,7 +52,26 @@ export const WORK: Record<string, Work> = {
   find_contacts: (a, o, here) => contacts(web(a.url), reach(o, here)),
   open_page: openedPage,
   use_page: usedPage,
+  async query_source(a, o, here) {
+    if (!here.sources?.includes(a.source)) throw new Error("Source not enabled");
+    const { question, querySource } = await import("./sources.ts");
+    const q = question(a.source, a.job, a.subject), key = JSON.stringify(q);
+    if (a.from > 0) {
+      const before = lastSource.get(here.sources);
+      if (!before || before.key !== key || before.until < Date.now()) throw new Error("No matching continuation. No new request sent");
+      return cut(before.text, a.from, here.letters, "continue with the same arguments");
+    }
+    const result = await querySource(q, { signal: o.signal }), text = JSON.stringify(result);
+    if (text.length <= here.letters || !here.goesOn) return result;
+    const owner = here.sources;
+    clearTimeout(lastSource.get(owner)?.timer);
+    const timer = setTimeout(() => lastSource.delete(owner), KEPT_MS).unref();
+    lastSource.set(owner, { key, text, until: Date.now() + KEPT_MS, timer });
+    return cut(text, 0, here.letters, "continue with the same arguments");
+  },
 };
+const lastSource = new WeakMap<NonNullable<Here["sources"]>,
+  { key: string; text: string; until: number; timer: ReturnType<typeof setTimeout> }>();
 /** What was read last and has more to tell than fitted into one answer, for whoever asks for the next part of it. */
 type Saved = { head: string; markdown: string; plain?: string; digest?: string; timer?: ReturnType<typeof setTimeout> };
 const pages = new Map<string, Saved>(),

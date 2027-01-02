@@ -4,6 +4,8 @@ Coldblood runs on your computer and has no server of its own. It knows no accoun
 
 What leaves your computer when you use it:
 
+- **Optional data sources.** Only `data` or an explicitly enabled `query_source` tool sends a public question and your provider credential to Monid or Treg. Both providers use free routes only. A saved provider response is read offline. See [optional public data](docs/sources/README.md).
+
 - **The questions to the websites you name.** The address, the program's name and version, and what every request carries (your internet address, the language "en-US"). A crawl from the site root can request sitemaps and `robots.txt` for sitemap locations. With `robots` enabled, a crawl checks `robots.txt` before it starts. `drill` asks for the programs the page loads and for five files that stand there for visitors like it (such as `llms.txt` and `security.txt`). A page that needs scripts is opened in your own Chrome, Edge, Brave or Chromium, without a window and with an empty profile that is deleted afterwards: none of your cookies, logins or extensions are in it. That browser loads what the page itself loads, also from others.
 - **Names of domains, to Cloudflare's name service 1.1.1.1.** `autopsy` and `drill` ask it for the public records of the domain you name. All other names are looked up the way your computer always does it; only when a VPN answers every name with a private address is 1.1.1.1 asked for the true one.
 

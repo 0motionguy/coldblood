@@ -6,6 +6,8 @@ import { NAME, VERSION } from "./version.ts";
 
 /** Where the tools run. */
 export type Here = {
+  /** Third-party data is off unless the server operator enables a named source. */
+  sources?: import("./sources.ts").Source[];
   /** Pages made by scripts can be opened in a browser. */
   browser: boolean;
   /** How many pages one crawl may read. */
@@ -163,6 +165,20 @@ const toolsOf = (here: Here): Tool[] => [
         },
       ]
     : []),
+  ...(here.sources?.length ? [{
+    name: "query_source",
+    title: "Ask a public data provider",
+    acts: true,
+    description: "Send a public subject to the named provider on its free route. No private data. Replies and search hits may be partial.",
+    fields: {
+      source: str(here.sources.join(" or ")),
+      job: str(["community, comments, captions", ...(here.sources.includes("monid") ? ["reddit (search), post on Monid"] : []),
+        ...(here.sources.includes("treg") ? ["web (search) on Treg"] : [])].join(", ")),
+      subject: str("Subreddit, Reddit post URL, YouTube video or search phrase"),
+      from: { type: "integer" as const, description: "Continue a long answer at this character", default: 0, minimum: 0 },
+    },
+    needs: ["source", "job", "subject"],
+  }] : []),
 ];
 
 type McpEngine = Common & {
@@ -185,7 +201,12 @@ function openDoor(here: Here) {
     input: { type: "object", properties: fields, required: needs ?? ["url"], additionalProperties: false },
     ...(output && { output }),
   }));
-  const words = tools.some((t) => t.name === "use_page") ? FOR + USES : FOR,
+  const intro = here.sources?.length
+    ? FOR.replace("Web search is unavailable.", here.sources.includes("treg")
+      ? "query_source sends public questions to external sources, including Treg web search."
+      : "query_source sends public questions to Monid. Web search is unavailable.")
+    : FOR;
+  const words = tools.some((t) => t.name === "use_page") ? intro + USES : intro,
     spec = enc.encode(JSON.stringify({ name: NAME, title: "Coldblood", version: VERSION, words, tools }));
   let e: McpEngine,
     door = 0n,
